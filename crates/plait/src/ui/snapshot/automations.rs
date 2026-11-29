@@ -331,7 +331,7 @@ fn automation_form_entry_points_validation_and_prefill() {
         assert!(p.automation_form.is_none());
         p.open_automation_form_from_thread(THREAD.into(), w, cx);
         assert!(p.automation_form.is_none());
-        p.open_thread_menu(THREAD.into(), w, cx);
+        p.open_row_menu(THREAD.into(), w, cx);
     });
     h.draw();
     #[cfg(debug_assertions)]
@@ -361,7 +361,7 @@ fn automation_form_entry_points_validation_and_prefill() {
                 |item| item.title.as_ref() == "Make automation from this thread" && item.enabled
             )
         );
-        p.open_thread_menu(THREAD.into(), w, cx);
+        p.open_row_menu(THREAD.into(), w, cx);
     });
     h.draw();
     #[cfg(debug_assertions)]

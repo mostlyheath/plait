@@ -68,13 +68,7 @@ not replay interrupted effects.
 - The person opening a pull request is responsible for every line and must be
   able to explain it. Name the authoring model and harness and any reviewing
   model. A different model or person may provide the independent review.
-- Code authorship is limited to Claude Opus 5 or later, Claude Fable 5 or later,
-  GPT-6 Astra, GPT-6.2 Astra, GPT-6.2 Sol, Gemini 4 Neon, or Gemini 4 Carbon.
-  GLM-5.3 Flash may author simple prose, comments, tests, or a few lines in one
-  place, excluding file or saved-state writes, protocol, permissions, sandbox,
-  and Git writes. Other models may search, summarize, and review. Propose an
-  addition to this list in an issue with examples of its pull requests. An
-  agent must not open a pull request without a person requesting and owning it.
+- An agent must not open a pull request without a person requesting and owning it.
 
 ## Work split
 

@@ -302,6 +302,7 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
     h.draw();
 
     let project = item(h, 0);
+    let first_thread = item(h, 1);
     let action = point(project.right() - px(11.), project.center().y);
     hover(h, action);
     h.draw();
@@ -313,8 +314,25 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
         )
     });
     h.capture(&format!("cards-project-menu-{suffix}"));
+    assert_eq!(
+        item(h, 1),
+        first_thread,
+        "the open menu must not move the list"
+    );
     #[cfg(debug_assertions)]
-    assert_menu_actions(h, &["Project settings…", "Remove from sidebar"]);
+    {
+        assert_menu_actions(h, &["Project settings…", "Remove from sidebar"]);
+        let frame = h.draw_a11y();
+        let heading = frame
+            .nodes
+            .iter()
+            .find(|n| n.path.contains("project-menu-heading"))
+            .expect("project menu heading");
+        assert!(
+            (project.bottom()..project.bottom() + px(32.)).contains(&heading.bounds.top()),
+            "the menu opens under its row"
+        );
+    }
 
     h.update(|p, _, cx| {
         p.navigation.menu = None;
@@ -634,6 +652,80 @@ fn card_evidence_keeps_fixture_paths_out_of_the_window() {
             );
         });
     }
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn project_menu_opens_issues_for_its_own_row() {
+    if !isolated("cards::project_menu_opens_issues_for_its_own_row") {
+        return;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let repo = fixture_repository(&home.join("project-menu"));
+    let other = home.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let mut h = Harness::with_host(&repo, None, 900., 600., None);
+    h.connect(&repo, false);
+    h.update(|p, window, cx| {
+        reset(p);
+        p.host.connection.threads_mut()[1].checkout = other.clone();
+        // The host has already identified both rows; opening Issues needs no new probe.
+        p.tabs.identity.checkouts.insert(
+            other.clone(),
+            plait_client::tabs::DirectoryIdentity {
+                device: 1,
+                inode: 2,
+            },
+        );
+        rebuild_scene_projects(p, cx);
+        window.activate_window();
+        p.focus_composer(window, cx);
+    });
+    let row = h
+        .draw_a11y()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.role == Role::TreeItem
+                && node
+                    .label
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("other project,"))
+        })
+        .expect("other project row")
+        .bounds;
+    click(&mut h, row.center(), MouseButton::Right);
+    h.draw();
+    h.update(|p, window, _| {
+        assert_eq!(p.host.thread.selected.as_deref(), Some(THREAD));
+        assert!(p.navigation.menu_focus.as_ref().unwrap().is_focused(window));
+    });
+    h.keystroke("escape");
+    h.update(|p, window, cx| {
+        assert!(p.navigation.menu.is_none());
+        assert!(
+            p.visible_composer()
+                .unwrap()
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    h.draw();
+    click(&mut h, row.center(), MouseButton::Right);
+    let action = h
+        .draw_a11y()
+        .nodes
+        .iter()
+        .find(|node| node.role == Role::Button && node.label.as_deref() == Some("Linear issues"))
+        .expect("project menu action")
+        .bounds;
+    click(&mut h, action.center(), MouseButton::Left);
+    undo::wait(&mut h, |p| p.issues_visible());
+    h.update(|p, _, _| {
+        assert!(p.navigation.menu.is_none());
+        let tab = p.tabs.model.get(p.tabs.model.active().unwrap()).unwrap();
+        assert_eq!(tab.session().target().checkout().root, other);
+    });
 }
 
 #[core::prelude::v1::test]

@@ -91,7 +91,7 @@ the connection returns.
 
 ## Projects, threads, tabs, and drafts
 
-Opening a repository adds it to the sidebar. Selecting a thread switches its conversation, draft, and Git workspace together. Hovering or focusing a project row reveals **+** for a new thread; its **…** menu opens **Project settings…**, **Worktrees**, **Linear issues**, or hides the project (its host threads stay intact; use **Show Hidden Projects** in the **Thread** menu or the palette to list them again). Missing folders stay visible as **Missing** with readable history.
+Opening a repository adds it to the sidebar. Selecting a thread switches its conversation, draft, and Git workspace together. Hover or focus a project row to show **+** for a new thread. Click its **…** or right-click the row to open the project menu there. Escape closes the menu and returns focus. The menu opens **Project settings…**, **Worktrees**, **Linear issues**, or hides the project (its host threads stay intact; use **Show Hidden Projects** in the **Thread** menu or the palette to list them again). Missing folders stay visible as **Missing** with readable history.
 
 Choose **New thread** to open a draft. **Needs you** opens Every thread. Its sidebar count includes unread activity, pending approvals, failures, and interrupted runs, excluding archived threads. **Find anything** opens the palette to search threads and commands. Expand a project to see its threads and their states, or fold it to see its count. **Open project…** is below the list.
 

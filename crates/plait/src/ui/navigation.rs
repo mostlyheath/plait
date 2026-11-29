@@ -27,7 +27,7 @@ pub(super) struct Navigation {
     pub archived: bool,
     pub rename: Option<(String, Entity<TextField>)>,
     pub menu: Option<String>,
-    /// A thread menu takes focus on its first item when it opens, so Escape
+    /// A row menu takes focus on its first item when it opens, so Escape
     /// reaches it before the message box's bindings. Escape gives focus back to
     /// `menu_return`. The handle is made on first use.
     pub menu_focus: Option<FocusHandle>,
@@ -212,6 +212,17 @@ pub(super) enum Row {
 /// One-line title that gives way to the trailing state.
 fn title(text: impl Into<SharedString>) -> Div {
     div().flex_1().min_w_0().truncate().child(text.into())
+}
+
+/// Draw above later rows without taking space from the sidebar list.
+fn anchored_row_menu(panel: Div) -> AnyElement {
+    deferred(
+        anchored()
+            .anchor(Anchor::TopRight)
+            .snap_to_window_with_margin(px(8.))
+            .child(panel),
+    )
+    .into_any_element()
 }
 
 fn card_detail_line() -> Div {
@@ -414,7 +425,9 @@ impl Plait {
     ) -> AnyElement {
         let project = &self.state.projects[pi];
         let checkout = project.checkout.clone();
-        let hide = checkout.clone();
+        let menu_id = format!("project:{}", checkout.display());
+        let menu_open = self.navigation.menu.as_ref() == Some(&menu_id);
+        let context_id = menu_id.clone();
         let start = checkout.clone();
         let group = SharedString::from(format!("project-row-{pi}"));
         let expanded = !self.project_collapsed(&checkout);
@@ -425,6 +438,15 @@ impl Plait {
             .child(
                 row()
                     .group(group.clone())
+                    .relative()
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            if event.button == MouseButton::Right {
+                                this.open_row_menu(context_id.clone(), window, cx);
+                                window.prevent_default();
+                            }
+                        },
+                    ))
                     .h(px(26.))
                     .gap_0()
                     .child(
@@ -498,14 +520,23 @@ impl Plait {
                             format!("Actions for {} project", project.name),
                         )
                         .size(px(22.))
-                        .opacity(if focused { 1. } else { 0. })
+                        .opacity(if focused || menu_open { 1. } else { 0. })
                         .group_hover(group, |s| s.opacity(1.))
                         .focus_visible(|s| s.border_color(rgb(colors().blue)).opacity(1.))
-                        .on_activate(cx, move |this, _, cx| {
-                            this.navigation.menu = Some(format!("project:{}", hide.display()));
-                            cx.notify();
+                        .on_activate(cx, move |this, window, cx| {
+                            this.open_row_menu(menu_id.clone(), window, cx);
+                            cx.stop_propagation();
                         }),
-                    ),
+                    )
+                    .when(menu_open, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .top(px(26.))
+                                .right_0()
+                                .child(self.project_menu(pi, cx)),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -644,7 +675,7 @@ impl Plait {
             .capture_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Right && this.host.protocol() >= 3 {
-                        this.open_thread_menu(context_id.clone(), window, cx);
+                        this.open_row_menu(context_id.clone(), window, cx);
                         window.prevent_default();
                     }
                 }),
@@ -752,7 +783,7 @@ impl Plait {
                     .group_hover("thread-card", |s| s.opacity(1.))
                     .focus_visible(|s| focused_control(s).opacity(1.))
                     .on_activate(cx, move |this, window, cx| {
-                        this.open_thread_menu(menu_id.clone(), window, cx);
+                        this.open_row_menu(menu_id.clone(), window, cx);
                         cx.stop_propagation();
                     }),
                 )
@@ -1015,61 +1046,75 @@ impl Plait {
             })
     }
 
-    fn navigation_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(id) = &self.navigation.menu else {
-            return div().into_any_element();
-        };
-        let mut panel = column()
-            .mx_2()
-            .mb_2()
-            .p_2()
-            .gap_2()
-            .border_1()
-            .border_color(rgb(colors().edge))
-            .rounded(px(SURFACE_CORNER))
-            .shadow(floating_shadow())
-            .bg(rgb(colors().raised));
-        // The machine menu opens above its control in the foot.
-        // Thread menus are drawn by their card (`thread_menu`).
-        if id == "machines" || !id.starts_with("project:") {
-            return div().into_any_element();
-        }
-        if let Some(path) = id.strip_prefix("project:") {
-            let checkout = PathBuf::from(path);
-            let select = checkout.clone();
-            let configure = checkout.clone();
-            let trees = checkout.clone();
-            let issues = checkout.clone();
-            let graph = checkout.clone();
-            let hide = checkout.clone();
-            panel = panel.child(tag("project-menu-heading", "Project", colors().muted))
-                .child(button("project-open", "Open project").on_activate(cx, move |this, window, cx| { this.navigation.menu = None; this.change_checkout(select.clone(), window, cx); }))
-                .child(button("project-worktrees", "Worktrees").on_activate(cx, move |this,window,cx| this.open_worktrees(trees.clone(),window,cx)))
-                .child(button("project-issues", "Linear issues").on_activate(cx, move |this,window,cx| this.open_issues(issues.clone(),window,cx)))
-                .when(self.graph_supported(), |el| {
-                    el.child(button("project-graph", "Graph").on_activate(cx, move |this, window, cx| {
-                        this.open_graph(graph.clone(), window, cx)
-                    }))
+    fn project_menu(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let project = &self.state.projects[index];
+        let checkout = &project.checkout;
+        let action =
+            |control: Control, open: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>)| {
+                let path = checkout.clone();
+                control.on_activate(cx, move |this, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    open(this, path.clone(), window, cx);
                 })
-                .child(button("project-settings", "Project settings…").on_activate(cx, move |this, window, cx| {
-                    this.navigation.menu = None;
-                    this.show_settings_for_project(configure.clone(), window, cx);
-                }))
-                .child(button("project-hide", "Remove from sidebar").on_activate(cx, move |this, _, cx| {
-                    if this.project_of(&this.host.creation.checkout) == hide { this.navigation.error = Some("Open another project before removing this one. Host threads are kept.".into()); }
-                    else { this.update_lists(|lists| lists.hide(&hide), cx); this.rebuild_projects(cx); }
-                    this.navigation.menu = None; cx.notify();
-                }))
-                .child(tag("project-menu-note", "Removing a project keeps its host threads.", colors().subtle));
-        }
-        panel
+            };
+        let first = button("project-open", "Open project")
+            .when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
+                el.track_focus(focus)
+            });
+        let owner = format!("project:{}", checkout.display());
+        let panel = self
+            .row_menu_panel(owner, false, cx)
             .child(
-                button("navigation-menu-close", "Close").on_activate(cx, |this, _, cx| {
-                    this.navigation.menu = None;
-                    cx.notify();
-                }),
+                tag(
+                    "project-menu-heading",
+                    project.name.clone(),
+                    colors().strong,
+                )
+                .truncate(),
             )
-            .into_any_element()
+            .child(action(first, Self::change_checkout))
+            .child(action(
+                button("project-worktrees", "Worktrees"),
+                Self::open_worktrees,
+            ))
+            .child(action(
+                button("project-issues", "Linear issues"),
+                Self::open_issues,
+            ))
+            .when(self.graph_supported(), |el| {
+                el.child(action(button("project-graph", "Graph"), Self::open_graph))
+            })
+            .child(action(
+                button("project-settings", "Project settings…"),
+                Self::show_settings_for_project,
+            ))
+            .child(action(
+                button("project-hide", "Remove from sidebar"),
+                Self::hide_project_from_sidebar,
+            ))
+            .child(tag(
+                "project-menu-note",
+                "Removing a project keeps its host threads.",
+                colors().subtle,
+            ));
+        anchored_row_menu(panel)
+    }
+
+    fn hide_project_from_sidebar(
+        &mut self,
+        checkout: PathBuf,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_of(&self.host.creation.checkout) == checkout {
+            self.navigation.error = Some(
+                "Open another project before removing this one. Host threads are kept.".into(),
+            );
+        } else {
+            self.update_lists(|lists| lists.hide(&checkout), cx);
+            self.rebuild_projects(cx);
+        }
+        cx.notify();
     }
 
     /// Show a thread's card: open the sidebar, unfold its project, include
@@ -1153,36 +1198,8 @@ impl Plait {
                     )
                 })
         };
-        let panel = column()
-            .w(px(240.))
-            .p_2()
-            .gap_2()
-            .border_1()
-            .border_color(rgb(colors().edge))
-            .rounded(px(SURFACE_CORNER))
-            .shadow(floating_shadow())
-            .bg(rgb(colors().raised))
-            .occlude()
-            .when_some(self.navigation.menu_panel.as_ref(), |el, focus| {
-                el.track_focus(focus)
-            })
-            .when(!open_thread, |el| {
-                el.on_action(|_: &super::RenameThread, _, cx| cx.stop_propagation())
-                    .on_action(|_: &super::ArchiveThread, _, cx| cx.stop_propagation())
-            })
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.dismiss_thread_menu(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                if this.navigation.menu.as_ref() == Some(&owner) {
-                    this.navigation.menu = None;
-                    this.navigation.menu_return = None;
-                    cx.notify();
-                }
-            }))
+        let panel = self
+            .row_menu_panel(owner, open_thread, cx)
             .child(tag("thread-menu-title", self.thread_title(id), colors().strong).truncate())
             .child(keyed(
                 button("thread-rename", "Rename thread…")
@@ -1245,13 +1262,46 @@ impl Plait {
                         }),
                 )
             });
-        deferred(
-            anchored()
-                .anchor(Anchor::TopRight)
-                .snap_to_window_with_margin(px(8.))
-                .child(panel),
-        )
-        .into_any_element()
+        anchored_row_menu(panel)
+    }
+
+    /// A menu for a different row must not rename or archive the selected thread.
+    fn row_menu_panel(
+        &self,
+        owner: String,
+        allow_thread_shortcuts: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        column()
+            .w(px(240.))
+            .p_2()
+            .gap_2()
+            .border_1()
+            .border_color(rgb(colors().edge))
+            .rounded(px(SURFACE_CORNER))
+            .shadow(floating_shadow())
+            .bg(rgb(colors().raised))
+            .occlude()
+            .when_some(self.navigation.menu_panel.as_ref(), |el, focus| {
+                el.track_focus(focus)
+            })
+            .when(!allow_thread_shortcuts, |el| {
+                el.on_action(|_: &super::RenameThread, _, cx| cx.stop_propagation())
+                    .on_action(|_: &super::ArchiveThread, _, cx| cx.stop_propagation())
+            })
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.dismiss_row_menu(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                if this.navigation.menu.as_ref() == Some(&owner) {
+                    this.navigation.menu = None;
+                    this.navigation.menu_return = None;
+                    cx.notify();
+                }
+            }))
     }
 
     /// Switching between popovers keeps the return target from before the first one.
@@ -1268,14 +1318,14 @@ impl Plait {
         }
     }
 
-    pub(super) fn open_thread_menu(
+    pub(super) fn open_row_menu(
         &mut self,
         id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.save_popover_return_focus(window, cx);
-        // The Rename button tracks this handle, so it must keep its tab stop.
+        // The first button tracks this handle, so it must keep its tab stop.
         let focus = self
             .navigation
             .menu_focus
@@ -1300,8 +1350,8 @@ impl Plait {
         cx.notify();
     }
 
-    /// Escape in a thread menu: close it and give focus back.
-    fn dismiss_thread_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape in a row menu: close it and give focus back.
+    fn dismiss_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigation.menu = None;
         let focus = self
             .navigation
@@ -1863,7 +1913,6 @@ impl Plait {
             .child(self.actions(cx))
             .child(self.navigation_controls())
             .child(self.tree(cx))
-            .child(self.navigation_menu(cx))
             .child(div().px_2().child(self.open_project_row(cx)))
             .child(self.sidebar_foot(cx))
             .when(self.navigation.menu.as_deref() == Some("machines"), |el| {
