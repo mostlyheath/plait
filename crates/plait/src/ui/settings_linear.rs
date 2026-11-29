@@ -362,6 +362,7 @@ impl Plait {
             return;
         }
         let checkout = self.settings_checkout().to_owned();
+        let project = checkout.clone();
         self.linear_task(
             move |client| {
                 let (id, key, name) = match team {
@@ -371,7 +372,16 @@ impl Plait {
                 linear::bind_project(client, checkout, id, key, name)
                     .map_err(|error| linear::classify(&error, false))
             },
-            move |this, result, _| this.linear.team.bound(generation, result),
+            move |this, result, _| {
+                let confirmed = result.as_ref().ok().map(|reply| reply.binding.clone());
+                let current = this.linear.team.bound(generation, result);
+                // The Issues tab keeps its own copy of the link; hand it the
+                // new one so it does not wait for a reconnect to notice.
+                if current && let Some(binding) = confirmed {
+                    this.issues.view.adopt_binding(&project, binding);
+                }
+                current
+            },
             cx,
         );
     }
