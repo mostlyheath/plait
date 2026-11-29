@@ -1,5 +1,5 @@
 pub mod write;
-pub use write::{Backup, WriteOp, WriteOutcome};
+pub use write::{Backup, FileState, WriteOp, WriteOutcome};
 pub mod branch;
 pub mod counts;
 pub mod log;
