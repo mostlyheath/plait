@@ -352,9 +352,9 @@ When a turn finished, everything between its request and its final reply
 - A turn with no rows before its final reply has no such row.
 - The current Find match opens the fold that holds it. A fold the person
   opened stays open while the tab is open.
-- This replaces folding five or more tool calls of a finished turn. It does
-  not replace [folded earlier turns](#earlier-turns-fold--built), which fold
-  a whole turn.
+- Opening the work shows the latest five calls per request. Open the earlier
+  steps to see the rest. [Folded earlier turns](#earlier-turns-fold--built)
+  fold a whole turn.
 - Settings → Appearance has `Fold finished work`, on by default.
 
 ### Closing line — Planned (step 20)
@@ -1286,8 +1286,8 @@ none of their content.
   turn's rows between its request and its final reply form one fold, with
   the rules [above](#folded-work--planned-step-20): outcome `Finished` only,
   never a running turn, opened by Find and by the person, the setting off
-  shows everything. `Runs::plan` no longer groups a finished turn's tools;
-  it still folds a running turn's earlier steps. The fold's label is the
+  shows the individual work rows. In either state, `Runs::plan` keeps the
+  latest five calls for each request outside the earlier-steps disclosure. The fold's label is the
   summary `summary()` writes today. Tests for each rule, for a turn with no
   work, for a turn whose final reply is not loaded, and for steered turns.
 - **Preference:** `fold_finished_work`, optional, default on, with `Fold

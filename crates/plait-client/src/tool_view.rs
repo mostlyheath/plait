@@ -718,11 +718,13 @@ mod tests {
             ThreadStatus::AwaitingApproval,
             ThreadStatus::Idle,
         ] {
-            let snapshot = thread("u read! a edit read read read command u edit", status);
+            let mut snapshot = thread("u read! a edit read read read command u edit", status);
+            snapshot.messages[1].reasoning = "Inspect the result".into();
+            snapshot.live_reasoning = "Check the latest edit".into();
             let runs = Runs::plan(&snapshot);
             assert_eq!(
                 shape(&runs),
-                [(1, 6, 1, "1 earlier step · 1 read"), (9, 1, 0, "")]
+                [(1, 6, 1, "1 earlier step · 1 read"), (10, 1, 0, "")]
             );
             let first = runs.place("t1").unwrap();
             assert!(first.leads() && first.folded());
