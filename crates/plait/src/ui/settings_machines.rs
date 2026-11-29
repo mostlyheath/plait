@@ -444,6 +444,13 @@ impl Plait {
             self.machines.parked_creations.remove(id);
             self.machines.confirm_remove = None;
             self.set_preferences(value, PreferenceGroup::Machines, cx);
+            // Tabs kept on this Mac for a machine that is gone have nowhere to return.
+            if let Some(journal) = self.session.journal.clone() {
+                let record = super::tab_persistence::unsaved_tabs_record(id);
+                cx.background_executor()
+                    .spawn(async move { journal.remove_record(&record) })
+                    .detach();
+            }
         }
         cx.notify();
     }

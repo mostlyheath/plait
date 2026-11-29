@@ -74,7 +74,16 @@ pub(super) struct SaveRequest {
     target: Target,
     gate: Arc<WriteGate>,
     revision: u64,
+    /// The machine these tabs belong to, naming its unsaved copy on this Mac.
+    machine: MachineId,
 }
+
+/// The journal record that keeps a machine's tab document (and so its commit
+/// messages) when its host could not take it, until the host accepts a save.
+pub(super) fn unsaved_tabs_record(machine: &MachineId) -> String {
+    format!("unsaved-tabs-{}", machine.as_str())
+}
+
 #[cfg(test)]
 impl Persistence {
     pub(super) fn save_revision(&self) -> u64 {
@@ -168,7 +177,29 @@ impl SaveRequest {
             .lock()
             .map_err(|_| "Tab writer is unavailable.")?;
         if last.as_ref() != Some(&bytes) {
-            write_target(&self.target, &bytes)?;
+            let unsaved = unsaved_tabs_record(&self.machine);
+            match write_target(&self.target, &bytes) {
+                Ok(()) => {
+                    if matches!(self.target, Target::Host { .. }) {
+                        let _ = self.journal.remove_record(&unsaved);
+                    }
+                }
+                // A host that is unreachable (an SSH drop, say) must not lose what was
+                // typed: keep the document on this Mac until the host takes a save.
+                Err(error) if matches!(self.target, Target::Host { .. }) => {
+                    // The host's copy is unknown now: the next save must reach it even if
+                    // it matches the last one accepted, so the kept copy gets cleared.
+                    *last = None;
+                    return match self
+                        .journal
+                        .write_record_bytes(&unsaved, &bytes, HOST_TABS_LIMIT)
+                    {
+                        Ok(()) => Err(format!("{error} Kept on this Mac until the host is back.")),
+                        Err(_) => Err(error),
+                    };
+                }
+                Err(error) => return Err(error),
+            }
             *last = Some(bytes);
         }
         // Only the record this saver wrote earlier is removed; restored and parked
@@ -237,23 +268,35 @@ impl Plait {
         let client = self.host_client();
         let local = self.host_is_local();
         let request = self.tab_read();
+        let journal = self.session.journal.clone();
+        let unsaved = unsaved_tabs_record(&self.machines.active);
         let task = cx.background_executor().spawn({
             let client = client.clone();
             let device = device.clone();
-            async move { plait_client::host::device::get_field(&client, &device, "tabs") }
+            async move {
+                let result = plait_client::host::device::get_field(&client, &device, "tabs");
+                // Tabs this Mac couldn't hand to the host are newer than the host's copy.
+                let kept = journal
+                    .and_then(|journal| journal.read_record_bytes(&unsaved, HOST_TABS_LIMIT).ok())
+                    .flatten();
+                (result, kept)
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
+            let (result, kept) = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.tab_read() != request {
                     return;
                 }
+                let resave = result.is_ok() && kept.is_some();
                 let state = &mut this.tabs.persistence;
                 state.host_loaded = true;
                 state.host_loading = false;
                 match result {
                     Ok((revision, tabs)) => {
-                        if tabs.is_some() || !local {
+                        if let Some(kept) = kept {
+                            state.bytes = Some(kept);
+                        } else if tabs.is_some() || !local {
                             state.bytes = tabs;
                         }
                         state.target = Some(Target::Host {
@@ -271,6 +314,10 @@ impl Plait {
                     }
                 }
                 this.try_restore_tabs(window, cx);
+                // Hand the kept copy to the host now; success removes it from this Mac.
+                if resave {
+                    this.queue_tab_save(cx);
+                }
             });
         })
         .detach();
@@ -638,6 +685,7 @@ impl Plait {
             journal: self.session.journal.clone()?,
             gate: state.gate.clone(),
             revision: state.gate.revision.load(Ordering::Acquire),
+            machine: self.machines.active.clone(),
         })
     }
 
