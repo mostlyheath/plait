@@ -3,6 +3,30 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.86
+
+### Added
+
+- Preview users can update to the official release when it is published.
+
+### Changed
+
+- A thread's actions menu now opens beside the thread instead of at the bottom of the sidebar. Switching from a thread menu or archive confirmation to another thread’s menu keeps the original focus target for Escape. Right-clicking a thread closes Show All Tabs. Only the open thread’s menu shows keyboard shortcuts. Cmd-Option-R renames the open thread and Cmd-Option-A archives or unarchives it. Archiving by shortcut, the Thread menu, or the palette asks first; tick Remember this setting to stop asking, or change it under Settings → Keyboard.
+- The installer and install script describe Plait as a release rather than a preview, and no longer say remote hosts are unavailable.
+- Per-thread build caches are now removed when a thread is archived (once idle) and automatically capped at the smaller of 20 GB or 10% of free disk space using oldest-used eviction, never removing an active thread's cache. Settings → Machines shows the current machine's build-cache size with a confirmed Clear control for idle threads.
+- The sidebar machine menu shows saved addresses and offers reconnect, host updates, and switch retries. Switch machines by name in the command palette or by number with Ctrl-1 through Ctrl-9. The menu keeps your highlighted machine when connection status changes and closes when focus moves away. Switching machines dismisses the previous machine’s pickers and dialogs. Retrying an unconfirmed thread creation uses its original machine, checkout identity and request. Retrying the switch to This Mac after a confirmed removal completes that removal. Choosing This Mac during a startup connection saves that choice. Machine palette hints follow the installed shortcuts, and removing the active remote returns to the saved local machine.
+
+### Fixed
+
+- A commit message typed just before a remote machine dropped its connection is no longer lost when you switch machines. Plait keeps it on this Mac and gives it back when you return.
+- Stage All Changes leaves other projects alone in Worktrees. Undo in a commit field stays within its tab. Long Find queries no longer block tab switching, very long file lines use less memory, and Quick Open explains when a checkout is empty or its files could not be listed.
+- Plait shows dirty-file warnings in large checkouts and checks worktrees without running submodule filters. Closing a Tailscale link frees its connection. Linux host updates work without the SQLite command-line tool. Choosing Push in the Git menu can no longer pull changes.
+- After an interrupted Linear account switch, Plait no longer shows the previous account’s cached teams or issues, even when offline.
+- After saving a Linear edit, Plait shows the refreshed version alongside your draft if the text differs. If it cannot verify the save, it tells you and keeps your draft.
+- Changes now stays up to date when files are staged or unstaged outside Plait in a linked worktree.
+- Switching machines restores each machine’s own tabs. Automation cards update after placement and scheduled runs, and show Delete errors beside the confirmation.
+- Undo after a discard no longer overwrites a change you saved to that file afterwards. Plait leaves the newer edit in place and says why. A remote machine gets this once its host is updated.
+
 ## v0.1.0-preview.85
 
 ### Added
