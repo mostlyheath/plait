@@ -1006,3 +1006,93 @@ fn saving_and_switching_stay_within_budget() {
         "switch took {best_switch:?}"
     );
 }
+
+/// #228: a host that can't take the tab document (an SSH drop, say) during a
+/// switch must not lose the commit message typed since the last save. The
+/// document is kept on this Mac until the host accepts a save.
+#[core::prelude::v1::test]
+fn an_unreachable_host_keeps_the_commit_message_on_this_mac() {
+    if !isolated("saved_work::an_unreachable_host_keeps_the_commit_message_on_this_mac") {
+        return;
+    }
+    scene("unsaved-tabs", |p, repo, window, cx| {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let reachable = Arc::new(AtomicBool::new(false));
+        let flag = reachable.clone();
+        let client = plait_client::host::Client::with_test_reads(move |request| {
+            if !flag.load(Ordering::SeqCst) {
+                return serde_json::json!({"ok": false, "error": {"code": "unavailable", "message": "SSH connection lost."}});
+            }
+            match request["op"].as_str() {
+                Some("device_state_set") => {
+                    serde_json::json!({"ok": true, "result": {"revision": 2}})
+                }
+                Some("device_state_get") => {
+                    serde_json::json!({"ok": true, "result": {"revision": 1, "state": null}})
+                }
+                _ => {
+                    serde_json::json!({"ok": false, "error": {"code": "invalid_request", "message": "unused"}})
+                }
+            }
+        });
+        assert!(p.open_thread_tab(THREAD.into(), repo.to_owned(), cx));
+        p.verify_identity_for_test(fixture_host());
+        p.tabs.persistence.restored = true;
+        p.tabs.persistence.writable = true;
+        p.tabs.persistence.target = Some(crate::ui::tab_persistence::Target::Host {
+            client,
+            device: "device-a".into(),
+            revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        });
+        p.workspace
+            .commit_message
+            .update(cx, |field, cx| field.restore_text("Keep this message", cx));
+        let journal = p.session.journal.clone().unwrap();
+        let record = crate::ui::tab_persistence::unsaved_tabs_record(&p.machines.active);
+        let error = p
+            .flush_tab_preferences(Some(window), cx)
+            .expect("a save request")
+            .write()
+            .unwrap_err();
+        assert!(error.contains("Kept on this Mac"), "{error}");
+        let kept = journal
+            .read_record_bytes(&record, 64 * 1024)
+            .unwrap()
+            .expect("the document is kept on this Mac");
+        // The document is JSON; the active tab's bookmark carries the message inline.
+        assert!(
+            String::from_utf8_lossy(&kept).contains("Keep this message"),
+            "the kept document holds the commit message"
+        );
+        // Clearing the message returns the tabs to what the host last accepted; that
+        // save must still reach the host, or the kept message would come back later.
+        p.workspace
+            .commit_message
+            .update(cx, |field, cx| field.restore_text("", cx));
+        assert!(
+            p.flush_tab_preferences(Some(window), cx)
+                .expect("a save request")
+                .write()
+                .is_err(),
+            "the host is still unreachable"
+        );
+        let kept = journal
+            .read_record_bytes(&record, 64 * 1024)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !String::from_utf8_lossy(&kept).contains("Keep this message"),
+            "the cleared message is not kept"
+        );
+        // Once the host takes a save, the copy on this Mac is removed.
+        reachable.store(true, Ordering::SeqCst);
+        p.flush_tab_preferences(Some(window), cx)
+            .expect("a save request")
+            .write()
+            .unwrap();
+        assert_eq!(journal.read_record_bytes(&record, 64 * 1024).unwrap(), None);
+    });
+}
