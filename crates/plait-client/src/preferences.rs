@@ -198,6 +198,11 @@ pub struct Preferences {
     pub fold_earlier_turns: Option<bool>,
     #[serde(deserialize_with = "lenient_bool")]
     pub fold_finished_work: Option<bool>,
+    #[serde(
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_reasoning_traces: Option<bool>,
     /// The harness a new thread's draft starts in, when it is ready. Never `Other`:
     /// one this client does not know reads, and is written, as Pi.
     #[serde(deserialize_with = "lenient_harness", serialize_with = "known_harness")]
@@ -321,6 +326,10 @@ impl Preferences {
     /// for files saved before the preference existed.
     pub fn fold_earlier_turns(&self) -> bool {
         self.fold_earlier_turns.unwrap_or(true)
+    }
+
+    pub fn show_reasoning_traces(&self) -> bool {
+        self.show_reasoning_traces.unwrap_or(false)
     }
 
     pub fn fold_finished_work(&self) -> bool {
@@ -841,6 +850,25 @@ mod tests {
         let merged = merge_startup(off, &untouched).unwrap();
         assert!(!merged.fold_earlier_turns());
         assert!(merged.hide_changed_files);
+    }
+
+    #[test]
+    fn reasoning_is_opt_in_even_for_older_preferences() {
+        for json in ["{}", r#"{"show_reasoning_traces":"unknown"}"#] {
+            assert!(
+                !serde_json::from_str::<Preferences>(json)
+                    .unwrap()
+                    .show_reasoning_traces
+                    .unwrap_or(false)
+            );
+        }
+        let on = Preferences {
+            show_reasoning_traces: Some(true),
+            ..Default::default()
+        };
+        let restored: Preferences =
+            serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert_eq!(restored.show_reasoning_traces, Some(true));
     }
 
     #[test]

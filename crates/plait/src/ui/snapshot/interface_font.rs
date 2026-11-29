@@ -67,9 +67,28 @@ fn show_appearance(harness: &mut Harness) {
         plait.show_settings(true, window, cx);
         plait.settings_tab = SettingsTab::Appearance;
     });
-    // Scroll after layout so both font rows are visible at the narrow size.
     harness.draw();
     harness.update(|plait, _, _| plait.settings_scroll.scroll_to_bottom());
+    // Frame the font controls, not the end of the page. More settings can
+    // follow them than fit in a narrow window.
+    #[cfg(debug_assertions)]
+    {
+        let frame = harness.draw_a11y();
+        let font = frame
+            .nodes
+            .iter()
+            .find(|node| node.label.as_deref() == Some("Interface font: Plex Sans"))
+            .expect("interface font control")
+            .bounds;
+        harness.update(|plait, _, _| {
+            let scroll = &plait.settings_scroll;
+            let offset = scroll.offset();
+            scroll.set_offset(point(
+                offset.x,
+                offset.y + scroll.bounds().center().y - font.center().y,
+            ));
+        });
+    }
 }
 
 fn capture_choice(harness: &mut Harness, choice: InterfaceFont, name: &str, suffix: &str) {
