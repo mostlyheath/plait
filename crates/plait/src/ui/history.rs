@@ -198,6 +198,7 @@ impl Plait {
         let revision = self.workspace.history.revision;
         let cache = self.workspace.history.cache.clone();
         let enabled = self.workspace.history.enabled;
+        let show_traces = self.preferences.value.show_reasoning_traces();
         let previous = self.workspace.formatted.clone();
         let records = self.workspace.turn_records.data.clone();
         let record_generation = self.workspace.turn_records.data_generation;
@@ -225,11 +226,12 @@ impl Plait {
                     || view_cancelled.load(std::sync::atomic::Ordering::Acquire) {
                     return None;
                 }
-                let display = if enabled {
-                    cache.project(&snapshot)
+                let display = if enabled && cache.loaded {
+                    Arc::new(cache.project(&snapshot))
                 } else {
-                    (*snapshot).clone()
+                    snapshot.clone()
                 };
+                let display = history::visible_snapshot(display, show_traces);
                 let stored = cache
                     .entries
                     .iter()
@@ -264,7 +266,7 @@ impl Plait {
                 let lines = if cache.detached { history::records::project_detached(&display, &snapshot, &records) } else { history::records::project(&display, &records, true) };
                 return Some(Ok((
                     Arc::new(cache),
-                    Arc::new(display),
+                    display,
                     Arc::new(formatted),
                     Arc::new(lines),
                     retained,

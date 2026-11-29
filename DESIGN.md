@@ -325,9 +325,9 @@ the tokens; change nothing else.
 
 Reasoning and tool calls are single rows, 26 high, 12-point: a 13-point glyph
 or the running mark, the verb, the target in the code font, and facts
-(`+66`, `40 lines`, `Failed`). A row opens in place to its detail. While a
-turn runs, its rows show as built: the latest three stay visible and earlier
-ones fold to `N earlier steps`. The state line under a running turn says what
+(`+66`, `40 lines`, `Failed`). A row opens in place to its detail. In a group
+of tool calls, the latest five stay visible and earlier ones fold to `N earlier
+steps`. Reasoning rows are hidden unless Show reasoning traces is on. The state line under a running turn says what
 the host reports (`Thinking…`, `Writing…`, `Running tools…`, `Waiting for the
 model…`) beside the running mark.
 

@@ -119,6 +119,22 @@ pub struct History {
     /// Newer rows were evicted while reading backward. Jump to latest reopens them.
     pub detached: bool,
 }
+/// The watch and stored pages keep the traces. Filter the display copy before
+/// planning rows so hidden traces take no space and cannot enter a selection.
+pub fn visible_snapshot(mut snapshot: Arc<Snapshot>, show_traces: bool) -> Arc<Snapshot> {
+    if !show_traces
+        && (!snapshot.live_reasoning.is_empty()
+            || snapshot.messages.iter().any(|m| !m.reasoning.is_empty()))
+    {
+        let display = Arc::make_mut(&mut snapshot);
+        display.live_reasoning = String::new();
+        for message in &mut display.messages {
+            message.reasoning = String::new();
+        }
+    }
+    snapshot
+}
+
 impl History {
     pub fn retained_bytes(&self) -> usize {
         use std::mem::size_of;
@@ -868,6 +884,20 @@ mod tests {
         cache.latest(page(&["x", "y"], Some("gap")));
         assert_eq!(ids(&cache.project(&live(&["y"]))), ["x", "y"]);
         assert_eq!(cache.older, Some(Some("gap".into())));
+    }
+
+    #[test]
+    fn hiding_live_and_saved_traces_keeps_the_answer_and_source() {
+        let mut source = live(&["answer"]);
+        source.messages[0].reasoning = "saved trace".into();
+        source.live_reasoning = "live trace".into();
+        let source = Arc::new(source);
+        let display = visible_snapshot(source.clone(), false);
+        assert_eq!(transcript::layout(&display), [transcript::Slot::Message(0)]);
+        assert_eq!(display.messages[0].text, source.messages[0].text);
+        let display = visible_snapshot(source, true);
+        assert_eq!(display.messages[0].reasoning, "saved trace");
+        assert_eq!(display.live_reasoning, "live trace");
     }
 
     #[test]

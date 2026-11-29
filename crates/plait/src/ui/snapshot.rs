@@ -587,7 +587,9 @@ fn long_run(snapshot: &mut Snapshot, running: bool) {
         ThreadStatus::Idle
     };
     snapshot.live_text.clear();
-    let names = ["read", "read", "edit", "command", "read", "edit", "command"];
+    let names = [
+        "read", "read", "edit", "command", "read", "edit", "command", "read", "command",
+    ];
     snapshot.tools = names
         .iter()
         .enumerate()
@@ -2051,7 +2053,7 @@ fn a_saved_code_font_outlasts_settings_opening_before_the_preferences_load() {
     let path = plait_client::preferences::default_path().expect("scratch preferences");
     std::fs::create_dir_all(path.parent().expect("a folder")).unwrap();
     std::fs::write(&path, r#"{"code_font":"Menlo"}"#).unwrap();
-    harness.update(|plait, _, cx| plait.load_preferences(cx));
+    harness.update(|plait, window, cx| plait.load_preferences(window, cx));
     let deadline = Instant::now() + Duration::from_secs(10);
     while mono().as_ref() != "Menlo" {
         assert!(Instant::now() < deadline, "the saved font was not drawn");
@@ -5098,14 +5100,17 @@ fn stored_page(
 }
 
 fn install_history(plait: &mut Plait, cache: plait_client::history::History) {
-    let snapshot = cache.project(plait.host.thread.snapshot.as_ref().unwrap());
+    let snapshot = plait_client::history::visible_snapshot(
+        Arc::new(cache.project(plait.host.thread.snapshot.as_ref().unwrap())),
+        plait.preferences.value.show_reasoning_traces(),
+    );
     let stored = snapshot.tools.iter().map(|tool| tool.id.clone()).collect();
     plait.workspace.formatted = Arc::new(plait_client::markdown::Transcript::update_stored(
         &plait.workspace.formatted,
         &snapshot,
         &stored,
     ));
-    let previous = plait.workspace.history.display.replace(Arc::new(snapshot));
+    let previous = plait.workspace.history.display.replace(snapshot);
     plait.workspace.history.cache = Arc::new(cache);
     plait.workspace.history.enabled = true;
     plait
@@ -5159,6 +5164,7 @@ fn history_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     ]
     };
     harness.update(|plait, _, _| {
+        plait.preferences.value.show_reasoning_traces = Some(true);
         let mut cache = History::default();
         cache.latest(stored_page(items(), None));
         install_history(plait, cache);
@@ -5323,6 +5329,7 @@ fn history_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.workspace.history.now = 2000;
     });
     harness.capture(&format!("history-retry-{suffix}"));
+    harness.update(|plait, _, _| plait.preferences.value.show_reasoning_traces = None);
 }
 
 #[core::prelude::v1::test]

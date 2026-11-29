@@ -714,6 +714,35 @@ impl Plait {
         )
     }
 
+    fn reasoning_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let show = self.preferences.value.show_reasoning_traces();
+        let mut choices = segmented();
+        for (index, (label, value)) in [("On", true), ("Off", false)].into_iter().enumerate() {
+            let selected = value == show;
+            choices = choices.child(
+                segment(("reasoning-traces", index), label, selected)
+                    .role(Role::RadioButton)
+                    .aria_label(format!("Show reasoning traces: {label}"))
+                    .aria_toggled(if selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .on_activate(cx, move |this, window, cx| {
+                        let mut prefs = this.preferences.value.clone();
+                        prefs.show_reasoning_traces = Some(value);
+                        this.set_preferences(prefs, PreferenceGroup::View, cx);
+                        this.conversation_changed(window, cx);
+                    }),
+            );
+        }
+        super::settings::setting(
+            "Show reasoning traces",
+            "Include the agent’s live and saved reasoning in the conversation.",
+            choices,
+        )
+    }
+
     fn finished_work_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let enabled = self.preferences.value.fold_finished_work();
         let mut choices = segmented();
@@ -858,6 +887,7 @@ impl Plait {
             .child(self.code_font_setting(cx))
             .child(self.code_size_setting(cx))
             .child(self.turns_setting(cx))
+            .child(self.reasoning_setting(cx))
             .child(self.fold_earlier_turns_setting(cx))
             .child(self.finished_work_setting(cx))
     }

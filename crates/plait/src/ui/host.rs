@@ -767,7 +767,12 @@ impl Plait {
     }
 
     pub(super) fn refresh_live_list(&mut self, previous: Option<&Snapshot>) {
-        self.workspace.history.display = self.host.thread.snapshot.clone();
+        self.workspace.history.display = self.host.thread.snapshot.clone().map(|snapshot| {
+            plait_client::history::visible_snapshot(
+                snapshot,
+                self.preferences.value.show_reasoning_traces(),
+            )
+        });
         self.reconcile_live_list(previous);
     }
 

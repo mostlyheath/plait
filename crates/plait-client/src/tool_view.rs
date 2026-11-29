@@ -12,8 +12,8 @@ use crate::{
 };
 use std::collections::HashMap;
 
-/// A run still in progress keeps this many of its latest calls in view.
-pub const LIVE_VISIBLE: usize = 3;
+/// Opening a group reveals its older calls without moving the newest into it.
+const VISIBLE_CALLS: usize = 5;
 /// Lines of a file shown for `read`.
 const PREVIEW_LINES: usize = 12;
 /// UTF-16 units of each tool string that the host keeps, from its end.
@@ -290,7 +290,7 @@ fn raw(tool: &Tool, stored: bool) -> Vec<Section> {
     sections
 }
 
-/// Consecutive tool calls with no message between them.
+/// The calls after one request, including calls separated by agent commentary.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Run {
     /// Tool IDs in conversation order.
@@ -353,41 +353,33 @@ impl Runs {
             + self.members.capacity() * (size_of::<(String, (usize, usize))>() + 2)
             + self.members.keys().map(String::capacity).sum::<usize>()
     }
-    /// Within the active turn, earlier runs may group fully and the last
-    /// run keeps its newest calls visible. Closed turns own their disclosures.
+    /// Plan each group in display order so a reply between calls stays in place.
     pub fn plan(snapshot: &Snapshot) -> Self {
         let layout = transcript::layout(snapshot);
-        let last_message = layout
-            .iter()
-            .rposition(|slot| matches!(slot, Slot::Message(_)));
-        let last_request = layout.iter().rposition(|slot| {
-            matches!(slot, Slot::Message(ix) if snapshot.messages[*ix].role == crate::host::MessageRole::User)
-        });
         let mut spans: Vec<(usize, Vec<&Tool>)> = Vec::new();
         let mut open = false;
         for (row, slot) in layout.iter().enumerate() {
-            let tool = match slot {
-                Slot::Tool(index) => snapshot.tools.get(*index),
-                _ => None,
-            };
-            match (tool, open) {
-                (Some(tool), true) => spans.last_mut().expect("open run").1.push(tool),
-                (Some(tool), false) => spans.push((row, vec![tool])),
-                (None, _) => {}
+            match *slot {
+                Slot::Message(ix)
+                    if snapshot.messages[ix].role == crate::host::MessageRole::User =>
+                {
+                    open = false
+                }
+                Slot::Tool(ix) => {
+                    let tool = &snapshot.tools[ix];
+                    if open {
+                        spans.last_mut().expect("open run").1.push(tool);
+                    } else {
+                        spans.push((row, vec![tool]));
+                        open = true;
+                    }
+                }
+                _ => {}
             }
-            open = tool.is_some();
         }
         let mut plan = Self::default();
         for (first_row, tools) in spans {
-            let active = snapshot.status.busy() && last_request.is_none_or(|row| first_row > row);
-            let live = active && last_message.is_none_or(|row| first_row > row);
-            let grouped = if live && tools.len() > LIVE_VISIBLE + 1 {
-                tools.len() - LIVE_VISIBLE
-            } else if active && tools.len() > LIVE_VISIBLE + 1 {
-                tools.len()
-            } else {
-                0
-            };
+            let grouped = tools.len().saturating_sub(VISIBLE_CALLS);
             let run = plan.runs.len();
             for (position, tool) in tools.iter().enumerate() {
                 plan.members.insert(tool.id.clone(), (run, position));
@@ -398,7 +390,7 @@ impl Runs {
                 summary: if grouped == 0 {
                     String::new()
                 } else {
-                    summary(&tools[..grouped], live)
+                    summary(&tools[..grouped], true)
                 },
                 failed: tools[..grouped]
                     .iter()
@@ -424,7 +416,7 @@ impl Runs {
 }
 
 /// The count and the kinds of call, in the order each kind first appears.
-pub(crate) fn summary(tools: &[&Tool], live: bool) -> String {
+pub(crate) fn summary(tools: &[&Tool], earlier: bool) -> String {
     if tools.is_empty() {
         return "0 steps".into();
     }
@@ -439,7 +431,7 @@ pub(crate) fn summary(tools: &[&Tool], live: bool) -> String {
         .iter()
         .map(|(name, count)| format!("{count} {name}"))
         .collect();
-    let steps = match (tools.len(), live) {
+    let steps = match (tools.len(), earlier) {
         (1, false) => "1 step".to_owned(),
         (count, false) => format!("{count} steps"),
         (1, true) => "1 earlier step".to_owned(),
@@ -707,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_turns_never_group_tools_separately() {
+    fn five_calls_need_no_disclosure() {
         for status in [
             ThreadStatus::Idle,
             ThreadStatus::Stopped,
@@ -720,43 +712,24 @@ mod tests {
     }
 
     #[test]
-    fn a_running_turn_keeps_its_latest_steps_in_view() {
-        let script = "u a read read read read read a read edit read command edit read";
-        let running = Runs::plan(&thread(script, ThreadStatus::Running));
-        assert_eq!(
-            shape(&running),
-            [
-                // Followed by a message, so no longer the latest work.
-                (2, 5, 5, "5 steps · 5 read"),
-                (8, 6, 3, "3 earlier steps · 2 read, 1 edit"),
-            ]
-        );
-        let previous = Runs::plan(&thread(
-            "u read read read read read a u read read read read read",
+    fn each_request_keeps_its_five_latest_calls_across_replies() {
+        for status in [
             ThreadStatus::Running,
-        ));
-        assert_eq!(
-            shape(&previous)[0].2,
-            0,
-            "tools in the previous turn stay individual"
-        );
-        let latest = running.place("t13").unwrap();
-        assert!(!latest.folded());
-        assert!(running.place("t10").unwrap().folded());
-        assert!(!running.place("t11").unwrap().folded());
-
-        // One hidden call would cost a line and save none.
-        let four = Runs::plan(&thread("u read read read read", ThreadStatus::Running));
-        assert_eq!(shape(&four)[0].2, 0);
-        let waiting = Runs::plan(&thread(
-            "u read read read read read",
             ThreadStatus::AwaitingApproval,
-        ));
-        assert_eq!(shape(&waiting)[0].2, 2);
-
-        // The turn owns its work disclosure once it ends.
-        let finished = Runs::plan(&thread(script, ThreadStatus::Idle));
-        assert_eq!(shape(&finished)[1], (8, 6, 0, ""));
+            ThreadStatus::Idle,
+        ] {
+            let snapshot = thread("u read! a edit read read read command u edit", status);
+            let runs = Runs::plan(&snapshot);
+            assert_eq!(
+                shape(&runs),
+                [(1, 6, 1, "1 earlier step · 1 read"), (9, 1, 0, "")]
+            );
+            let first = runs.place("t1").unwrap();
+            assert!(first.leads() && first.folded());
+            assert_eq!(first.run.failed, 1);
+            assert!(!runs.place("t3").unwrap().folded());
+            assert!(!runs.place("t7").unwrap().folded());
+        }
     }
 
     #[test]

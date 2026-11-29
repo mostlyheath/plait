@@ -98,15 +98,15 @@ impl Plait {
     }
 
     /// Read the file in the background. Until it loads, the default applies.
-    pub(super) fn load_preferences(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
             let path = preferences::default_path();
             let loaded = path.as_deref().map(preferences::load);
             (path, loaded)
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let (path, loaded) = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let state = &mut this.preferences;
                 state.path = path;
                 state.loaded = true;
@@ -137,6 +137,9 @@ impl Plait {
                 super::actions::install(cx, &this.preferences.value.keymap);
                 this.apply_theme(cx);
                 this.apply_code_size(cx);
+                if edited.show_reasoning_traces != this.preferences.value.show_reasoning_traces {
+                    this.conversation_changed(window, cx);
+                }
                 this.reconcile_live_folding();
                 // Settings opened before this read shows the default font.
                 this.show_code_font(cx);

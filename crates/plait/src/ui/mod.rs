@@ -498,7 +498,7 @@ impl Plait {
             .detach();
         }
         this.pump(cx);
-        this.load_preferences(cx);
+        this.load_preferences(window, cx);
         this.observe_appearance(window, cx);
         this.apply_theme(cx);
         this.apply_code_size(cx);
