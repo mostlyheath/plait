@@ -310,14 +310,7 @@ impl Plait {
         self.load_write_support(cx);
         if self.issues.view.needs_binding() {
             let generation = self.issues.view.start_binding();
-            self.linear_task(
-                move |client| {
-                    linear::get_project_binding(client, checkout)
-                        .map_err(|error| linear::classify(&error, false))
-                },
-                move |this, result, _| this.issues.view.binding_reply(generation, result),
-                cx,
-            );
+            self.load_issue_binding(checkout, generation, cx);
         }
         if self.issues.view.needs_list() {
             self.load_issue_list(false, cx);
@@ -1439,7 +1432,27 @@ impl Plait {
         );
     }
 
+    fn load_issue_binding(&mut self, checkout: PathBuf, generation: u64, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        self.linear_task(
+            move |client| {
+                linear::get_project_binding(client, checkout)
+                    .map_err(|error| linear::classify(&error, false))
+            },
+            move |this, result, _| this.issues.view.binding_reply(generation, result),
+            cx,
+        );
+    }
+
+    /// Reads the link too: it may have changed on another device, or the last
+    /// read failed. A new team replaces the list once the host answers.
     fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        if let Some(generation) = self.issues.view.reread_binding() {
+            let checkout = self.visible_project_checkout().to_owned();
+            self.load_issue_binding(checkout, generation, cx);
+        }
         self.load_issue_list(true, cx);
         if let Some((id, generation)) = self.issues.view.reload_detail() {
             self.load_issue_detail(id, generation, cx);
@@ -1502,6 +1515,15 @@ enum Blocked {
     OlderHost,
     SignedOut,
     Unlinked,
+    /// The project's link could not be read.
+    Failed,
+}
+
+impl Blocked {
+    /// Refresh reads the link again, so it helps only when the link is the problem.
+    fn refreshable(&self) -> bool {
+        matches!(self, Blocked::Unlinked | Blocked::Failed)
+    }
 }
 
 impl Plait {
@@ -1514,6 +1536,9 @@ impl Plait {
             Auth::OlderHost => return Some(Blocked::OlderHost),
             Auth::SignedOut | Auth::KeyRejected => return Some(Blocked::SignedOut),
             Auth::SignedIn { .. } => {}
+        }
+        if self.issues.view.binding_failed() {
+            return Some(Blocked::Failed);
         }
         match &self.issues.view.binding {
             None => Some(Blocked::Checking),
@@ -1542,6 +1567,7 @@ impl Plait {
                 "Link this project to a Linear team to see its issues.",
                 Some(("Project settings…", false)),
             ),
+            Blocked::Failed => return self.issues_link_failed_view(cx),
         };
         column()
             .gap_3()
@@ -1567,6 +1593,24 @@ impl Plait {
                     ),
                 )
             })
+    }
+
+    /// Says why, in the host's classified words, and offers another read.
+    fn issues_link_failed_view(&self, cx: &mut Context<Self>) -> Div {
+        let note = self
+            .issues
+            .view
+            .list_note
+            .clone()
+            .unwrap_or_else(|| "Couldn’t read this project’s Linear team.".into());
+        column()
+            .gap_3()
+            .p_4()
+            .child(tag("issues-blocked", note, colors().amber).line_height(px(18.)))
+            .child(
+                toned_button("issues-blocked-action", "Try again", Tone::Filled)
+                    .on_activate(cx, |this, _, cx| this.refresh_issues(cx)),
+            )
     }
 
     fn issue_row(&self, index: usize, issue: &IssueSummary, cx: &mut Context<Self>) -> AnyElement {
@@ -1980,7 +2024,7 @@ impl Plait {
             )
             .child(
                 button("issues-refresh", "Refresh")
-                    .disabled(self.issues_blocked().is_some())
+                    .disabled(self.issues_blocked().is_some_and(|b| !b.refreshable()))
                     .on_activate(cx, |this, _, cx| this.refresh_issues(cx)),
             );
         let body = if let Some(blocked) = self.issues_blocked() {

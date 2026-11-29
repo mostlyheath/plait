@@ -217,7 +217,7 @@ fn image_read(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 10] {
+fn scenes() -> [Scene; 11] {
     [
         (
             "issues-signed-out",
@@ -236,6 +236,21 @@ fn scenes() -> [Scene; 10] {
                 })
             },
             &["Project settings…"],
+        ),
+        (
+            "issues-link-failed",
+            |h| {
+                h.update(|p, _, _| {
+                    p.linear.account.auth = Auth::SignedIn {
+                        workspace: "Acme".into(),
+                        viewer: "Alex".into(),
+                    };
+                    p.issues.view.binding_load = plait_client::linear_issues::Load::Failed;
+                    p.issues.view.list_note =
+                        Some("Linear could not be reached. Try again.".into());
+                })
+            },
+            &["Try again", "Refresh"],
         ),
         (
             "issues-list",

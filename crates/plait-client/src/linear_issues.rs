@@ -209,6 +209,18 @@ impl IssuesView {
         next(&mut self.binding_generation)
     }
 
+    /// Reads the link again on Refresh: another device may have changed it.
+    /// What is shown stays until the host answers. `None` while a read runs.
+    pub fn reread_binding(&mut self) -> Option<u64> {
+        (self.checkout.is_some() && self.binding_load != Load::Loading)
+            .then(|| self.start_binding())
+    }
+
+    /// The link could not be read and no answer is shown yet.
+    pub fn binding_failed(&self) -> bool {
+        self.binding.is_none() && self.binding_load == Load::Failed
+    }
+
     pub fn binding_reply(
         &mut self,
         generation: u64,
@@ -220,12 +232,7 @@ impl IssuesView {
         match result {
             Ok(project) => {
                 self.binding_load = Load::Idle;
-                let changed =
-                    self.team().map(|b| &b.team_id) != project.binding.as_ref().map(|b| &b.team_id);
-                self.binding = Some(project.binding);
-                if changed {
-                    self.clear_list();
-                }
+                self.apply_binding(project.binding);
             }
             Err(error) => {
                 self.binding_load = Load::Failed;
@@ -233,6 +240,32 @@ impl IssuesView {
             }
         }
         true
+    }
+
+    /// Takes a link the host just confirmed for `checkout` from Project
+    /// settings, so the tab shows it without waiting for a reconnect.
+    /// Returns whether this view is that project's.
+    pub fn adopt_binding(&mut self, checkout: &Path, binding: Option<Binding>) -> bool {
+        if self.checkout.as_deref() != Some(checkout) {
+            return false;
+        }
+        // A read in flight began before this change; its answer is older.
+        next(&mut self.binding_generation);
+        self.binding_load = Load::Idle;
+        self.apply_binding(binding);
+        true
+    }
+
+    fn apply_binding(&mut self, binding: Option<Binding>) {
+        let changed = self.team().map(|b| &b.team_id) != binding.as_ref().map(|b| &b.team_id);
+        self.binding = Some(binding);
+        if changed {
+            self.clear_list();
+            // Workflow states belong to the team that was linked.
+            next(&mut self.states_generation);
+            self.states = None;
+            self.states_load = Load::Idle;
+        }
     }
 
     fn clear_list(&mut self) {
@@ -1297,6 +1330,68 @@ mod tests {
         assert!(matches!(view.binding, Some(None)));
         assert!(!view.needs_list());
         assert_eq!(view.start_list(false), None);
+    }
+
+    #[test]
+    fn a_team_linked_in_settings_shows_without_a_reconnect() {
+        let mut view = IssuesView::default();
+        view.target(1, Path::new("/repo"), None);
+        let g = view.start_binding();
+        view.binding_reply(g, Ok(bound(None)));
+        assert!(!view.needs_binding() && !view.needs_list());
+        // Another project's link leaves this view alone.
+        assert!(!view.adopt_binding(Path::new("/other"), bound(Some("T")).binding));
+        assert!(view.adopt_binding(Path::new("/repo"), bound(Some("T")).binding));
+        assert_eq!(view.team().map(|b| b.team_id.as_str()), Some("T"));
+        assert!(view.needs_list());
+    }
+
+    #[test]
+    fn a_read_from_before_the_link_changed_is_dropped() {
+        let mut view = IssuesView::default();
+        view.target(1, Path::new("/repo"), None);
+        let g = view.start_binding();
+        view.adopt_binding(Path::new("/repo"), bound(Some("T")).binding);
+        assert!(!view.binding_reply(g, Ok(bound(None))));
+        assert_eq!(view.team().map(|b| b.team_id.as_str()), Some("T"));
+    }
+
+    #[test]
+    fn another_team_starts_the_list_and_states_over() {
+        let mut view = linked();
+        let request = view.start_list(false).unwrap();
+        view.list_reply(&request, Ok(page(&["a"], false)));
+        view.writes = Some(true);
+        let s = view.start_states();
+        view.adopt_binding(Path::new("/repo"), bound(Some("U")).binding);
+        assert!(view.issues.is_empty() && view.needs_list());
+        let mut teams = cache();
+        teams["teams"] = json!([]);
+        assert!(!view.states_reply(s, Ok(serde_json::from_value(teams).unwrap())));
+        assert!(view.needs_states());
+        // The same team again keeps what is shown.
+        let request = view.start_list(false).unwrap();
+        view.list_reply(&request, Ok(page(&["b"], false)));
+        view.adopt_binding(Path::new("/repo"), bound(Some("U")).binding);
+        assert_eq!(view.issues.len(), 1);
+    }
+
+    #[test]
+    fn refresh_reads_the_link_again_and_a_failure_can_be_retried() {
+        let mut view = IssuesView::default();
+        assert_eq!(view.reread_binding(), None, "no project yet");
+        view.target(1, Path::new("/repo"), None);
+        let g = view.start_binding();
+        assert_eq!(view.reread_binding(), None, "one read at a time");
+        view.binding_reply(g, Err(Rejection::Offline));
+        assert!(view.binding_failed() && !view.needs_binding());
+        let g = view.reread_binding().unwrap();
+        assert!(view.binding_reply(g, Ok(bound(None))));
+        // Linked from another device: Refresh finds it.
+        let g = view.reread_binding().unwrap();
+        assert!(matches!(view.binding, Some(None)), "kept until the answer");
+        view.binding_reply(g, Ok(bound(Some("T"))));
+        assert!(view.needs_list());
     }
 
     #[test]
