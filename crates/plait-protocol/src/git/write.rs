@@ -70,6 +70,22 @@ pub struct Backup {
     pub path: PathBuf,
     pub blob: String,
     pub executable: bool,
+    /// The file as the discard left it, so `Restore` can refuse to overwrite
+    /// an edit made since. Absent from a backup made by an older host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<FileState>,
+}
+
+/// A worktree file's state, compared before Undo writes over it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum FileState {
+    /// No file at the path.
+    Missing,
+    /// A regular file whose bytes have this SHA-256, in lowercase hex.
+    Sha256 { digest: String },
+    /// Something other than a regular file, or too large to compare.
+    Other,
 }
 
 /// What a write did, in words for the user.

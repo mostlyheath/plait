@@ -2455,6 +2455,7 @@ fn walk(output: Option<&Path>) {
                 path: "src/review.rs".into(),
                 blob: "0".repeat(40),
                 executable: false,
+                after: None,
             });
         });
         harness.capture(&format!("changes-undo-{suffix}"));

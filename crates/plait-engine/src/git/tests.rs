@@ -1416,6 +1416,104 @@ fn discarding_a_file_keeps_its_staged_side_and_undo_restores_it() {
 }
 
 #[test]
+fn undo_refuses_to_overwrite_an_edit_made_after_the_discard() {
+    let repo = Repo::new();
+    repo.write("a.txt", numbered(10, &[]));
+    repo.commit();
+    repo.write("a.txt", numbered(10, &[3]));
+    let backup = write(&repo.0, &discard_op("a.txt", false, None))
+        .unwrap()
+        .backup
+        .unwrap();
+    assert!(matches!(backup.after, Some(FileState::Sha256 { .. })));
+    // An editor saves a different change after the discard.
+    repo.write("a.txt", numbered(10, &[7]));
+    let error = write(&repo.0, &WriteOp::Restore(backup.clone())).unwrap_err();
+    assert!(error.contains("changed after the discard"), "{error}");
+    assert_eq!(
+        fs::read_to_string(repo.0.join("a.txt")).unwrap(),
+        numbered(10, &[7])
+    );
+    // The check compares bytes, not timing: as the discard left it, the engine restores.
+    repo.write("a.txt", numbered(10, &[]));
+    write(&repo.0, &WriteOp::Restore(backup)).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.0.join("a.txt")).unwrap(),
+        numbered(10, &[3])
+    );
+}
+
+#[test]
+fn undo_of_a_hunk_discard_refuses_a_later_edit_and_restores_otherwise() {
+    let repo = Repo::new();
+    repo.write("a.txt", numbered(30, &[]));
+    repo.commit();
+    repo.write("a.txt", numbered(30, &[1, 25]));
+    let shown = diff(&repo.0, &tracked("a.txt"), DiffMode::Unstaged).unwrap();
+    let backup = write(&repo.0, &reviewed_discard("a.txt", &shown))
+        .unwrap()
+        .backup
+        .unwrap();
+    let left = fs::read_to_string(repo.0.join("a.txt")).unwrap();
+    repo.write("a.txt", format!("{left}one more line\n"));
+    let error = write(&repo.0, &WriteOp::Restore(backup.clone())).unwrap_err();
+    assert!(error.contains("changed after the discard"), "{error}");
+    repo.write("a.txt", left);
+    write(&repo.0, &WriteOp::Restore(backup)).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.0.join("a.txt")).unwrap(),
+        numbered(30, &[1, 25])
+    );
+}
+
+#[test]
+fn undo_of_a_deleted_untracked_file_refuses_once_the_path_is_reused() {
+    let repo = Repo::new();
+    repo.write("a.txt", "a\n");
+    repo.commit();
+    repo.write("new.txt", "mine\n");
+    let backup = write(&repo.0, &discard_op("new.txt", true, None))
+        .unwrap()
+        .backup
+        .unwrap();
+    assert_eq!(backup.after, Some(FileState::Missing));
+    repo.write("new.txt", "someone else's\n");
+    let error = write(&repo.0, &WriteOp::Restore(backup.clone())).unwrap_err();
+    assert!(error.contains("changed after the discard"), "{error}");
+    assert_eq!(
+        fs::read_to_string(repo.0.join("new.txt")).unwrap(),
+        "someone else's\n"
+    );
+    fs::remove_file(repo.0.join("new.txt")).unwrap();
+    write(&repo.0, &WriteOp::Restore(backup)).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.0.join("new.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
+fn a_backup_from_an_older_host_still_restores() {
+    // An older host's backup has no "after" field on the wire.
+    let older = serde_json::to_value(Backup {
+        path: PathBuf::from("a.txt"),
+        blob: "78981922613b2afb6025042ff6bd878ac1994e85".into(),
+        executable: false,
+        after: None,
+    })
+    .unwrap();
+    assert!(older.get("after").is_none());
+    let backup: Backup = serde_json::from_value(older).unwrap();
+    assert_eq!(backup.after, None);
+    let repo = Repo::new();
+    repo.write("a.txt", "a\n");
+    repo.commit();
+    repo.write("a.txt", "edited\n");
+    write(&repo.0, &WriteOp::Restore(backup)).unwrap();
+    assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\n");
+}
+
+#[test]
 fn discarding_one_hunk_leaves_the_others() {
     let repo = Repo::new();
     repo.write("a.txt", numbered(30, &[]));
@@ -1472,6 +1570,7 @@ fn restore_never_writes_through_a_symlink() {
         // The committed "a\n" blob exists, so only the symlink can stop this.
         blob: "78981922613b2afb6025042ff6bd878ac1994e85".into(),
         executable: false,
+        after: None,
     };
     let mut inside = backup.clone();
     inside.path = PathBuf::from("restored.txt");

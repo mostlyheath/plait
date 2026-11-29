@@ -33,7 +33,7 @@ const ERROR_TEXT_LIMIT: usize = 2000;
 pub(super) const BUSY: &str =
     "Another Git process is using this repository. Try again when it finishes.";
 
-pub use plait_protocol::git::write::{Backup, WriteOp, WriteOutcome};
+pub use plait_protocol::git::write::{Backup, FileState, WriteOp, WriteOutcome};
 
 /// Whether this write updates shared repository metadata (refs, upstream config,
 /// or branch checkout state) stored under `--git-common-dir`.
@@ -232,12 +232,55 @@ fn discard(
             format!("Discarded a hunk of {name}")
         }
     };
+    // Record what the discard left, so Undo never writes over a later edit.
+    let backup = backup.map(|mut backup| {
+        backup.after = Some(file_state(root, path));
+        backup
+    });
     Ok(WriteOutcome {
         summary,
         commit: None,
         backup,
     })
 }
+
+/// The file at `path` as it is now, without following a final symlink.
+fn file_state(root: &Path, path: &Path) -> FileState {
+    let file = match open_beneath(root, path, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+        Ok(file) => file,
+        // open_beneath reports errors as text; ask the filesystem whether it's absent.
+        Err(_) => {
+            return match std::fs::symlink_metadata(root.join(path)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => FileState::Missing,
+                _ => FileState::Other,
+            };
+        }
+    };
+    let mut file = file;
+    match sha256_of(&mut file) {
+        Ok(Some(digest)) => FileState::Sha256 { digest },
+        _ => FileState::Other,
+    }
+}
+
+/// The SHA-256 of an open regular file within the backup limit; `None` otherwise.
+fn sha256_of(file: &mut std::fs::File) -> Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    match file.metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= BACKUP_LIMIT as u64 => {}
+        Ok(_) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    }
+    let mut bytes = Vec::new();
+    file.take(BACKUP_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok((bytes.len() <= BACKUP_LIMIT).then(|| format!("{:x}", Sha256::digest(&bytes))))
+}
+
+const CANNOT_COMPARE: &str = "Plait can't check this file against the discard (it isn't a regular file), so Undo won't overwrite it.";
+const CHANGED_SINCE_DISCARD: &str = "This file changed after the discard, so Undo would overwrite the newer edit. Plait left it as it is.";
 
 /// Copy the file's bytes into the object store, unfiltered. A missing file or
 /// a symlink has nothing to save.
@@ -281,6 +324,7 @@ fn save(root: &Path, path: &Path, untracked: bool) -> Result<Option<Backup>> {
         path: path.to_owned(),
         blob,
         executable: meta.permissions().mode() & 0o111 != 0,
+        after: None,
     }))
 }
 
@@ -297,9 +341,39 @@ fn restore(root: &Path, backup: &Backup) -> Result<WriteOutcome> {
         return Err(failure_text(&raw));
     }
     let mode = if backup.executable { 0o755 } else { 0o644 };
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC;
-    let mut file = open_beneath(root, &backup.path, flags, mode)
-        .map_err(|e| format!("Cannot restore the file: {e}"))?;
+    let mut file = match &backup.after {
+        // A backup from an older host has no recorded state; it restores as before.
+        None => open_beneath(
+            root,
+            &backup.path,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+            mode,
+        )
+        .map_err(|e| format!("Cannot restore the file: {e}"))?,
+        Some(FileState::Other) => return Err(CANNOT_COMPARE.into()),
+        // The discard deleted it: create it only if nothing has appeared since.
+        Some(FileState::Missing) => open_beneath(
+            root,
+            &backup.path,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            mode,
+        )
+        .map_err(|_| match file_state(root, &backup.path) {
+            FileState::Missing => "Cannot restore the file.".to_owned(),
+            _ => CHANGED_SINCE_DISCARD.to_owned(),
+        })?,
+        // Compare and write through one descriptor, so a save in between can't be lost.
+        Some(FileState::Sha256 { digest }) => {
+            let mut file = open_beneath(root, &backup.path, libc::O_RDWR | libc::O_NONBLOCK, 0)
+                .map_err(|_| CHANGED_SINCE_DISCARD.to_owned())?;
+            if sha256_of(&mut file)?.as_deref() != Some(digest.as_str()) {
+                return Err(CHANGED_SINCE_DISCARD.into());
+            }
+            file.set_len(0).map_err(|e| e.to_string())?;
+            std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
+            file
+        }
+    };
     file.write_all(&raw.out.bytes).map_err(|e| e.to_string())?;
     let name = backup
         .path

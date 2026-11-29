@@ -192,6 +192,7 @@ fn every_write_survives_the_wire() {
             path: odd.clone(),
             blob: "a".repeat(40),
             executable: true,
+            after: Some(git::FileState::Missing),
         }),
         WriteOp::CreateBranch("topic".into()),
         WriteOp::SwitchBranch("main".into()),
