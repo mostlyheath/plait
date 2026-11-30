@@ -3,6 +3,21 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.87
+
+### Added
+
+- Automations: the sidebar's Automations section runs instructions on a schedule on the host, even with the app closed. Make one with New automation…, from a thread's ⋯ menu, or by asking Pi for something on a schedule and pressing Review and create. Each automation has Run now, Pause, Edit and Delete.
+
+### Changed
+
+- The project’s **…** menu opens beside its sidebar row, like the thread menu. You can also right-click the project to open it.
+- The conversation shows the latest five calls in each group of tools. Expand the group to see earlier calls. To see reasoning traces, turn on Show reasoning traces in Appearance settings.
+
+### Fixed
+
+- After you link a project to a Linear team, its Issues tab shows the team’s issues straight away, without restarting Plait. Refresh also checks the link again, and if the link can’t be read the tab offers Try again.
+
 ## v0.1.0-preview.86
 
 ### Added
