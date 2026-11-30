@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { existsSync, renameSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { projectKind, rootIdentity } from '../safety.ts';
 import { join } from 'node:path';
@@ -7,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { validateAdmission, type Start, type Admission } from '../admission.ts';
 import { fail, HostError, validate, type Snapshot } from '../protocol.ts';
 import { defaultCatchUpMs, dueOccurrences, nextOccurrences, validateSchedule, type Schedule } from './schedule.ts';
-import { schema } from './schema.ts';
+import { importLegacy, importLegacyFolderChecks, legacyFile, schema, storeFile } from './schema.ts';
 
 type Send = (request: Record<string, unknown>) => Promise<unknown>;
 type Definition = Pick<Start, 'harness' | 'provider' | 'model_id' | 'mode' | 'thinking' | 'approval'> & {
@@ -21,7 +22,6 @@ const fields: Record<string, string[]> = {
   delete_automation: ['id'], run_automation_now: ['id', 'request_id', 'received_at_ms'],
 };
 const settle = 60_000;
-const folderPending = 'Folder placement requires the newer automation runtime.';
 const drift = 'Settings changed outside the automation';
 function key(value: unknown) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) fail('invalid_request', 'Invalid ID.');
@@ -62,6 +62,8 @@ export class Automations {
   private send: Send;
   private accepted: (thread: string, request: string) => boolean;
   private runs = new Map<string, Promise<unknown>>();
+  // Which automation each started run belongs to.
+  private starting = new Map<string, string>();
   private timer?: NodeJS.Timeout;
   private running = false;
   private ticking?: Promise<void>;
@@ -76,42 +78,51 @@ export class Automations {
     this.probe = probe;
     this.send = send;
     this.accepted = accepted;
-    this.db = new DatabaseSync(join(directory, 'automations.sqlite'));
+    this.db = new DatabaseSync(join(directory, storeFile));
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL');
-    this.transaction(() => {
-      this.db.exec(schema);
-      if (this.db.prepare('PRAGMA table_info(automation_claims)').all().some(column => column.name === 'catch_up_ms')) {
-        this.db.exec(`INSERT OR IGNORE INTO automation_claim_windows SELECT id,catch_up_ms
-          FROM automation_claims WHERE occurrence IS NOT NULL AND catch_up_ms IS NOT NULL;
-          ALTER TABLE automation_claims DROP COLUMN catch_up_ms`);
-      }
-      this.db.exec(`INSERT OR IGNORE INTO automation_unknown_windows
-        SELECT c.id FROM automation_claims c LEFT JOIN automation_claim_windows w USING(id)
-        WHERE c.occurrence IS NOT NULL AND w.id IS NULL`);
-      this.db.prepare(`UPDATE automation_placements SET error=?
-        WHERE error IS NULL AND id IN (SELECT id FROM automation_creations
-          WHERE json_extract(definition,'$.target.kind')='directory')`).run(folderPending);
-      // Rebuild the click timeline in due order, including claims made during rollback.
-      this.db.exec('DELETE FROM automation_click_ranges');
-      for (const claim of this.db.prepare(`SELECT c.automation_id,c.id,c.due,w.catch_up_ms
-        FROM automation_claims c LEFT JOIN automation_claim_windows w USING(id)
-        LEFT JOIN automation_unknown_windows u USING(id) WHERE w.id IS NOT NULL OR u.id IS NOT NULL
-        ORDER BY c.due`).all())
-        this.indexWindow(String(claim.automation_id), String(claim.id), Number(claim.due),
-          claim.catch_up_ms === null ? null : Number(claim.catch_up_ms));
-      for (const a of this.list()) this.protectEditedWindow(a.id, a.definition.catch_up_ms);
-      // A prior timer retries every claim without a receipt, even after downgrade.
-      const unknown = this.db.prepare(`SELECT c.* FROM automation_claims c JOIN automation_unknown_windows u USING(id)
-        WHERE NOT EXISTS (SELECT 1 FROM automation_occurrences WHERE automation_id=c.automation_id AND request_id=c.id)`).all();
-      for (const claim of unknown) {
-        const a = this.get(String(claim.automation_id));
-        if (!this.reconcileAccepted(a, String(claim.id), Number(claim.due), Number(claim.revision))) {
-          this.db.prepare("INSERT INTO automation_occurrences VALUES (?,?,?,?,'missed','Unknown legacy catch-up window.')")
-            .run(a.id, claim.id, claim.revision, claim.due);
-          this.db.prepare('UPDATE automations SET missed_count=missed_count+1 WHERE id=?').run(a.id);
-        }
-      }
-    });
+    this.db.exec(schema);
+    this.adoptLegacy(join(directory, legacyFile));
+  }
+  /**
+   * Import an earlier build's store once, then set it aside so an older build
+   * after a rollback starts empty. A locked file is tried again at the next
+   * start; a file that cannot be read is left where it is.
+   */
+  private adoptLegacy(path: string) {
+    const outcome = this.db.prepare("SELECT value FROM automation_store WHERE key='legacy'").get()?.value;
+    if (outcome === 'imported') return this.setAside(path);
+    if (outcome !== undefined) return;
+    if (!existsSync(path)) return this.markLegacy('none');
+    this.db.exec('PRAGMA busy_timeout=5000');
+    let attached = false;
+    try {
+      this.db.prepare('ATTACH DATABASE ? AS legacy').run(path);
+      attached = true;
+      this.transaction(() => {
+        this.db.exec(importLegacy);
+        if (this.db.prepare("SELECT 1 FROM legacy.sqlite_master WHERE name='automation_folder_checks'").get())
+          this.db.exec(importLegacyFolderChecks);
+        this.markLegacy('imported');
+      });
+    } catch (error) {
+      console.error('Automation store import:', error);
+      const code = (error as { errcode?: number }).errcode;
+      // SQLITE_BUSY and SQLITE_LOCKED pass; anything else will not.
+      if (code !== 5 && code !== 6) this.markLegacy('unreadable');
+      return;
+    } finally {
+      if (attached) this.db.exec('DETACH DATABASE legacy');
+    }
+    this.setAside(path);
+  }
+  private markLegacy(outcome: string) {
+    this.db.prepare("INSERT OR REPLACE INTO automation_store VALUES ('legacy', ?)").run(outcome);
+  }
+  /** Rename the imported file, also after a stop between the import and the rename. */
+  private setAside(path: string) {
+    // Once set aside, any automations.sqlite is an older build's own, made after a rollback.
+    if (!existsSync(path) || existsSync(path + '.imported')) return;
+    try { renameSync(path, path + '.imported'); } catch (error) { console.error('Automation store import:', error); }
   }
   handles(input: unknown) { return Object.hasOwn(fields, (input as { op?: string } | null)?.op ?? ''); }
   private list() { return this.db.prepare('SELECT * FROM automations ORDER BY rowid').all().map(decode); }
@@ -126,7 +137,7 @@ export class Automations {
       JOIN automation_creations c USING(id) ORDER BY p.rowid`).all().map(row => ({
       id: String(row.id), definition: JSON.parse(String(row.definition)) as Definition,
       cursor: Number(row.cursor), submitted: Boolean(row.submitted),
-      error: row.error === null || row.error === folderPending ? null : String(row.error),
+      error: row.error === null ? null : String(row.error),
     }));
   }
   private progress(p: ReturnType<Automations['pending']>[number], fromHost = false) {
@@ -203,8 +214,7 @@ export class Automations {
       if (!isDeepStrictEqual(JSON.parse(String(saved.definition)), d)) fail('conflict', 'Creation request already used.');
     } else this.transaction(() => {
       this.db.prepare('INSERT INTO automation_creations VALUES (?,?)').run(id, JSON.stringify(d));
-      this.db.prepare('INSERT INTO automation_placements(id,cursor,error) VALUES (?,?,?)').run(id, Date.now(),
-        d.target.kind === 'directory' ? folderPending : null);
+      this.db.prepare('INSERT INTO automation_placements(id,cursor) VALUES (?,?)').run(id, Date.now());
     });
     const pending = this.pending().find(p => p.id === id);
     return pending ? this.progress(pending) : this.summary(this.get(id));
@@ -213,16 +223,6 @@ export class Automations {
     this.db.exec('BEGIN IMMEDIATE');
     try { const result = work(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-  private protectEditedWindow(id: string, window: number) {
-    // Older timers match occurrence against the current definition. Keep the
-    // schedule cursor, but route these clicks through the saved-window trigger.
-    const row = this.db.prepare(`SELECT max(c.due) AS latest FROM automation_claims c
-      JOIN automation_claim_windows w USING(id) WHERE c.automation_id=? AND w.catch_up_ms<?`).get(id, window);
-    if (row?.latest == null) return;
-    this.db.prepare('UPDATE automations SET cursor=max(cursor,?) WHERE id=?').run(row.latest, id);
-    this.db.prepare(`UPDATE automation_claims SET occurrence=NULL WHERE automation_id=?
-      AND occurrence<=?`).run(id, row.latest);
   }
   private state(id: string, state: string, reason: string | null) {
     this.db.prepare('UPDATE automations SET state=?,pause_reason=?,revision=revision+1,cursor=CASE WHEN ? THEN ? ELSE cursor END WHERE id=?').run(state, reason, Number(state === 'active'), Date.now(), id);
@@ -300,20 +300,18 @@ export class Automations {
           this.transaction(() => {
             this.db.prepare('UPDATE automations SET definition=?,cursor=?,revision=revision+1 WHERE id=?')
               .run(JSON.stringify(d), Date.now(), a.id);
-            this.protectEditedWindow(a.id, d.catch_up_ms);
           });
           return { automation: this.summary(this.get(a.id)) };
         }
         case 'run_automation_now': {
           const click = key(r.request_id);
-          const now = typeof r.received_at_ms === 'number' && Number.isSafeInteger(r.received_at_ms) ? r.received_at_ms : Date.now();
-          const claim = this.claimClick(a, click, now);
-          if (!this.runs.has(String(claim.request_id))) this.reconcileAccepted(a, String(claim.request_id), Number(claim.due),
-            'revision' in claim ? Number(claim.revision) : a.revision);
-          const receipt = this.receipt(id, String(claim.request_id));
+          const received = typeof r.received_at_ms === 'number' && Number.isSafeInteger(r.received_at_ms) ? r.received_at_ms : Date.now();
+          const claim = this.claimClick(a, click, received);
+          if (!this.runs.has(claim.request_id)) this.reconcileAccepted(a, claim.request_id, claim.due, claim.revision);
+          const receipt = this.receipt(id, claim.request_id);
           if (receipt) return { occurrence: receipt };
-          if ('revision' in claim && claim.revision !== a.revision) return { occurrence: { ...claim, outcome: 'pending' } };
-          this.launch(a, Number(claim.due), String(claim.request_id), Math.max(now, Date.now())).catch(error => console.error('Automation run:', error));
+          if (claim.revision === a.revision)
+            this.launch(a, claim.due, claim.request_id, Date.now()).catch(error => console.error('Automation run:', error));
           return { occurrence: { ...claim, outcome: 'pending' } };
         }
         default: fail('invalid_request', 'Unknown automation operation.');
@@ -331,37 +329,32 @@ export class Automations {
     if (!row || JSON.parse(String(row.definition)).approval !== approval)
       fail('conflict', 'Automation changed before submission.');
   }
-  private claimClick(a: Automation, click: string, now: number) {
-    const id = a.id;
-    const claim = this.transaction(() => {
-      const saved = this.db.prepare(`SELECT c.request_id,c.due,k.revision,u.id AS unknown_window, x.click AS uncertain FROM automation_clicks c
-        JOIN automation_claims k ON k.id=c.request_id LEFT JOIN automation_unknown_windows u ON u.id=k.id
-        LEFT JOIN automation_uncertain_clicks x ON x.automation_id=c.automation_id AND x.click=c.click
-        WHERE c.automation_id=? AND c.click=?`).get(id, click);
-      if (saved) {
-        const recorded = this.receipt(id, String(saved.request_id));
-        if (a.state === 'active' && saved.request_id === id + '-' + saved.due && !recorded)
-          this.claimDue(a, Math.max(now, Date.now()));
-        return { ...saved, unknown_window: saved.uncertain || (saved.unknown_window && !recorded) };
-      }
-      const due = a.state === 'active' ? this.claimDue(a, now, true) : null;
-      const pending = due ?? this.db.prepare(`SELECT c.id AS request_id,c.due,c.revision,w.catch_up_ms
-        FROM automation_claims c LEFT JOIN automation_claim_windows w USING(id)
-        WHERE c.id=(SELECT request_id FROM automation_click_ranges WHERE automation_id=? AND start<=?
-          ORDER BY start DESC LIMIT 1)`).get(id, now);
-      if (!pending && now < a.cursor && a.revision > 1)
-        fail('conflict', 'Automation changed after this click was received.');
-      const claim = pending ?? this.insertClaim(a, null, now, 'manual-' + createHash('sha256').update(id + '-' + click).digest('hex'));
-      const dispatchTime = Date.now();
-      if (a.state === 'active' && pending && now < dispatchTime) this.claimDue(a, dispatchTime);
-      this.db.prepare('INSERT INTO automation_clicks VALUES (?,?,?,?)').run(id, click, claim.request_id, claim.due);
-      const uncertain = pending && 'catch_up_ms' in pending && pending.catch_up_ms === null;
-      if (uncertain) this.db.prepare('INSERT INTO automation_uncertain_clicks VALUES (?,?)').run(id, click);
-      return { request_id: claim.request_id, due: claim.due, revision: claim.revision, unknown_window: uncertain };
+  /**
+   * Bind a Run now click to one claim, in one transaction, before anything is
+   * submitted. A repeated click ID returns its original claim. A click joins a
+   * scheduled run that is due or still unsettled, so Run now near the hour
+   * runs once; otherwise it gets its own claim.
+   */
+  private claimClick(a: Automation, click: string, received: number) {
+    return this.transaction(() => {
+      // Claim what is due by now, so a click received just before the hour and
+      // handled after it joins that hour's run instead of starting a second
+      // one, and a retried click never revives an hour a newer one replaced.
+      if (a.state === 'active') this.claimDue(a, Math.max(received, Date.now()));
+      const saved = this.db.prepare(`SELECT c.id AS request_id,c.due,c.revision FROM automation_clicks k
+        JOIN automation_claims c ON c.id=k.request_id WHERE k.automation_id=? AND k.click=?`).get(a.id, click);
+      if (saved) return { request_id: String(saved.request_id), due: Number(saved.due), revision: Number(saved.revision) };
+      if (received < a.cursor && a.revision > 1) fail('conflict', 'Automation changed after this click was received.');
+      const open = this.db.prepare(`SELECT id AS request_id,due,revision FROM automation_claims c
+        WHERE automation_id=? AND catch_up_ms IS NOT NULL AND revision=? AND due<=? AND ?-due<=catch_up_ms
+          AND NOT EXISTS (SELECT 1 FROM automation_occurrences WHERE automation_id=c.automation_id AND request_id=c.id)
+        ORDER BY due DESC LIMIT 1`).get(a.id, a.revision, Math.max(received, Date.now()), received);
+      const claim = open
+        ? { request_id: String(open.request_id), due: Number(open.due), revision: Number(open.revision) }
+        : this.insertClaim(a, null, received, 'manual-' + createHash('sha256').update(a.id + '-' + click).digest('hex'));
+      this.db.prepare('INSERT INTO automation_clicks VALUES (?,?,?)').run(a.id, click, claim.request_id);
+      return claim;
     });
-    // Commit the click binding before reporting the conflict. A rollback retry reads it.
-    if (claim.unknown_window) fail('conflict', 'The catch-up window for this older occurrence is unknown.');
-    return { request_id: claim.request_id, due: claim.due, revision: claim.revision };
   }
   private receipt(automation: string, id: string) {
     return this.db.prepare('SELECT * FROM automation_occurrences WHERE automation_id=? AND request_id=?').get(automation, id);
@@ -376,18 +369,23 @@ export class Automations {
   private launch(a: Automation, due: number, id: string, now: number) {
     const active = this.runs.get(id);
     if (active) return active;
-    const window = this.db.prepare(`SELECT w.catch_up_ms AS ms FROM automation_claims c
-      LEFT JOIN automation_claim_windows w USING(id) WHERE c.id=? AND occurrence IS NOT NULL`).get(id);
-    if (window && (window.ms === null || now - due > Number(window.ms) || due < this.boundary(a))) {
-      this.transaction(() => {
-        this.db.prepare("INSERT INTO automation_occurrences VALUES (?,?,?,?,'missed',NULL)").run(a.id, id, a.revision, due);
-        this.db.prepare('UPDATE automations SET missed_count=missed_count+1 WHERE id=?').run(a.id);
-      });
-      return Promise.resolve(this.receipt(a.id, id));
-    }
-    const task = this.run(a, due, id).finally(() => { this.runs.delete(id); });
+    const window = this.db.prepare('SELECT catch_up_ms AS ms FROM automation_claims WHERE id=?').get(id);
+    const scheduled = window?.ms !== null && window?.ms !== undefined;
+    if (scheduled && (now - due > Number(window.ms) || due < a.cursor)) return Promise.resolve(this.record(a, id, due, 'missed', null));
+    // One run starts at a time per automation; a second would only queue behind it.
+    if ([...this.starting.values()].includes(a.id))
+      return Promise.resolve(this.record(a, id, due, 'skipped', 'Previous run still starting.'));
+    const task = this.run(a, due, id).finally(() => { this.runs.delete(id); this.starting.delete(id); });
     this.runs.set(id, task);
+    this.starting.set(id, a.id);
     return task;
+  }
+  private record(a: Automation, id: string, due: number, outcome: string, detail: string | null) {
+    this.transaction(() => {
+      this.db.prepare('INSERT OR IGNORE INTO automation_occurrences VALUES (?,?,?,?,?,?)').run(a.id, id, a.revision, due, outcome, detail);
+      if (outcome === 'missed') this.db.prepare('UPDATE automations SET missed_count=missed_count+1 WHERE id=?').run(a.id);
+    });
+    return this.receipt(a.id, id);
   }
   private async run(a: Automation, due: number, request_id: string) {
     const d = a.definition;
@@ -442,47 +440,34 @@ export class Automations {
     });
     return this.receipt(a.id, request_id);
   }
+  /** Scheduled occurrences are claimed after this time. */
   private boundary(a: Automation) {
-    const row = this.db.prepare('SELECT max(occurrence) AS latest FROM automation_claims WHERE automation_id=?').get(a.id);
+    const row = this.db.prepare('SELECT max(due) AS latest FROM automation_claims WHERE automation_id=? AND catch_up_ms IS NOT NULL').get(a.id);
     return Math.max(a.cursor, Number(row?.latest ?? a.cursor));
   }
-  private indexWindow(automation: string, request: string, due: number, window: number | null) {
-    // Each boundary names the newest matching claim until the next boundary.
-    // Preserve later claims if a clock or schedule edit inserts a claim out of order.
-    const end = window === null ? Infinity : due + window + 1;
-    const boundary = this.db.prepare(`INSERT OR IGNORE INTO automation_click_ranges
-      VALUES (?,?,(SELECT request_id FROM automation_click_ranges WHERE automation_id=? AND start<=?
-        ORDER BY start DESC LIMIT 1))`);
-    if (Number.isSafeInteger(end)) boundary.run(automation, end, automation, end);
-    boundary.run(automation, due, automation, due);
-    this.db.prepare(`UPDATE automation_click_ranges SET request_id=? WHERE automation_id=? AND start>=? AND start<?
-      AND (request_id IS NULL OR (SELECT due FROM automation_claims WHERE id=request_id)<=?)`)
-      .run(request, automation, due, end, due);
-  }
-  private insertClaim(a: Automation, occurrence: number | null, due: number, id: string) {
-    this.db.prepare('INSERT INTO automation_claims(id,automation_id,occurrence,due,revision) VALUES (?,?,?,?,?)').run(id, a.id, occurrence, due, a.revision);
-    if (occurrence !== null) {
-      this.db.prepare('INSERT INTO automation_claim_windows VALUES (?,?)').run(id, a.definition.catch_up_ms);
-      this.indexWindow(a.id, id, due, a.definition.catch_up_ms);
-    }
+  private insertClaim(a: Automation, window: number | null, due: number, id: string) {
+    this.db.prepare('INSERT OR IGNORE INTO automation_claims VALUES (?,?,?,?,?)').run(id, a.id, due, a.revision, window);
     return { request_id: id, due, revision: a.revision };
   }
-  private claimDue(a: Automation, now: number, forClick = false) {
+  /** Claim the latest due occurrence and record the rest as missed. Never a burst. */
+  private claimDue(a: Automation, now: number) {
     const due = dueOccurrences(a.definition.schedule, this.boundary(a), now, a.definition.catch_up_ms);
-    if (forClick && due.run === null) return null;
     const latest = due.run ?? due.missed.at(-1);
-    if (latest !== undefined) {
-      const older = this.db.prepare(`SELECT id,due,revision FROM automation_claims c
-        WHERE automation_id=? AND occurrence<? AND NOT EXISTS
-        (SELECT 1 FROM automation_occurrences WHERE automation_id=c.automation_id AND request_id=c.id)`).all(a.id, latest);
-      for (const claim of older) this.reconcileAccepted(a, String(claim.id), Number(claim.due), Number(claim.revision));
+    if (latest === undefined) return;
+    // An older scheduled claim that never started is superseded, unless the host already accepted it.
+    const older = this.db.prepare(`SELECT id,due,revision FROM automation_claims c WHERE automation_id=? AND catch_up_ms IS NOT NULL
+      AND due<? AND NOT EXISTS (SELECT 1 FROM automation_occurrences WHERE automation_id=c.automation_id AND request_id=c.id)`).all(a.id, latest);
+    for (const claim of older) {
+      if (this.runs.has(String(claim.id)) || this.reconcileAccepted(a, String(claim.id), Number(claim.due), Number(claim.revision))) continue;
+      this.db.prepare("INSERT INTO automation_occurrences VALUES (?,?,?,?,'missed',NULL)").run(a.id, claim.id, claim.revision, claim.due);
+      this.db.prepare('UPDATE automations SET missed_count=missed_count+1 WHERE id=?').run(a.id);
     }
     for (const time of due.missed) {
-      const claim = this.insertClaim(a, time, time, a.id + '-' + time);
-      this.db.prepare("INSERT INTO automation_occurrences VALUES (?,?,?,?,'missed',NULL)").run(a.id, claim.request_id, a.revision, time);
+      this.insertClaim(a, a.definition.catch_up_ms, time, a.id + '-' + time);
+      this.db.prepare("INSERT OR IGNORE INTO automation_occurrences VALUES (?,?,?,?,'missed',NULL)").run(a.id, a.id + '-' + time, a.revision, time);
     }
     if (due.missedTotal) this.db.prepare('UPDATE automations SET missed_count=missed_count+? WHERE id=?').run(due.missedTotal, a.id);
-    return due.run === null ? null : this.insertClaim(a, due.run, due.run, a.id + '-' + due.run);
+    if (due.run !== null) this.insertClaim(a, a.definition.catch_up_ms, due.run, a.id + '-' + due.run);
   }
   async tick(now = Date.now()) {
     const tasks = [];
