@@ -326,7 +326,54 @@ impl Plait {
             .when(expanded, |el| {
                 el.child(self.tool_details(tool, view.cloned(), index, cx))
             })
+            .children(self.draft_action(view, cx))
             .into_any_element()
+    }
+
+    /// A finished draft opens the automation form; nothing is scheduled until Create.
+    fn draft_action(
+        &self,
+        view: Option<&Arc<ToolView>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let draft = view?.draft.clone()?;
+        let thread = self.host.thread.snapshot.as_ref()?.id.clone();
+        let available = self.automations.supported && self.host.connection.connected;
+        let tip = if !self.automations.supported {
+            "This host has automations turned off."
+        } else if !self.host.connection.connected {
+            "Reconnect to the host to create this automation."
+        } else {
+            "Open this draft in the automation form. Nothing is scheduled until you press Create."
+        };
+        Some(
+            row()
+                .child(
+                    toned_button(
+                        SharedString::from(format!("draft-automation-{thread}")),
+                        "Review and create…",
+                        Tone::Filled,
+                    )
+                    .h(px(24.))
+                    .disabled(!available)
+                    .aria_description(tip)
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| super::thread_controls::TextTooltip(tip.into()))
+                            .into()
+                    })
+                    .when(available, |el| {
+                        el.on_activate(cx, move |this, window, cx| {
+                            this.open_automation_form_from_draft(
+                                thread.clone(),
+                                draft.clone(),
+                                window,
+                                cx,
+                            )
+                        })
+                    }),
+                )
+                .into_any_element(),
+        )
     }
 
     fn tool_details(

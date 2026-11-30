@@ -124,6 +124,8 @@ export class Automations {
     if (!existsSync(path) || existsSync(path + '.imported')) return;
     try { renameSync(path, path + '.imported'); } catch (error) { console.error('Automation store import:', error); }
   }
+  /** A scheduled run cannot draft automations; any other thread may. */
+  offersDrafts(thread: string) { return !this.db.prepare('SELECT 1 FROM automations WHERE thread_id=?').get(thread); }
   handles(input: unknown) { return Object.hasOwn(fields, (input as { op?: string } | null)?.op ?? ''); }
   private list() { return this.db.prepare('SELECT * FROM automations ORDER BY rowid').all().map(decode); }
   private get(id: string) {

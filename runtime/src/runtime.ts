@@ -1397,11 +1397,14 @@ export class Runtime {
         case 'pi': break;
       }
       const executor = session.executor!;
+      // The registry is built from the session itself.
+      session.automationDrafts = this.automations?.offersDrafts(snapshot.id) ?? false;
       const input: PiTurnInput = { sessionFile: join(this.directory, `${snapshot.id}.sqlite`), checkout: snapshot.checkout,
         model: { provider: snapshot.model.provider, modelId: snapshot.model.model_id }, maxTurns: this.maxTurns,
         vcs, priorOwned: this.store.owned(snapshot.id), directory: this.directory, threadId: snapshot.id,
         baseline: session.baseline, protected: session.protected, rootIdentity: session.rootIdentity, commandPolicy: session.commandPolicy,
         trusted: session.commandPolicy === 'trusted', header,
+        automationDrafts: session.automationDrafts,
         mcpSettings: Object.fromEntries(this.store.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'mcp_server:%'").all().map(row => [String(row.key), String(row.value)])) };
       await executor.prepare(input, session);
       const observed = new Map<string, { fingerprint: string; observation: Observation }>();

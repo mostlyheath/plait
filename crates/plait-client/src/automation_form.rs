@@ -1079,14 +1079,9 @@ fn civil_date_from_unix_days(days: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-/// A saved definition's place and schedule as the form's own field values, so
-/// **Edit** opens with what the host saved. `None` for a schedule this build
-/// cannot show.
+/// A schedule and catch-up window as the form's own field values.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EditFields {
-    pub target_kind: TargetKind,
-    pub project_checkout: PathBuf,
-    pub directory_path: String,
+pub struct ScheduleFields {
     pub schedule_kind: ScheduleKind,
     pub hourly_minute: String,
     pub time: String,
@@ -1097,17 +1092,9 @@ pub struct EditFields {
     pub catch_up: String,
 }
 
-pub fn edit_fields(definition: &Definition) -> Option<EditFields> {
-    let (target_kind, project_checkout, directory_path) = match &definition.target {
-        Target::Project { checkout } => (TargetKind::Project, checkout.clone(), String::new()),
-        Target::Worktree { checkout } => (TargetKind::Worktree, checkout.clone(), String::new()),
-        Target::Directory { path } => (
-            TargetKind::Directory,
-            PathBuf::new(),
-            path.to_string_lossy().into_owned(),
-        ),
-    };
-    let (schedule_kind, hourly_minute, time, once_date, weekly_days) = match &definition.schedule {
+/// `None` for a schedule this build cannot show.
+pub fn schedule_fields(schedule: &Schedule, catch_up_ms: Option<u64>) -> Option<ScheduleFields> {
+    let (schedule_kind, hourly_minute, time, once_date, weekly_days) = match schedule {
         Schedule::Hourly { minute, .. } => (
             ScheduleKind::Hourly,
             format!("{minute:02}"),
@@ -1148,7 +1135,7 @@ pub fn edit_fields(definition: &Definition) -> Option<EditFields> {
         }
         Schedule::Unsupported => return None,
     };
-    let catch_up = match definition.catch_up_ms {
+    let catch_up = match catch_up_ms {
         None => String::new(),
         Some(ms) if ms == schedule_kind.default_catch_up_ms() => String::new(),
         Some(0) => "0".into(),
@@ -1156,17 +1143,80 @@ pub fn edit_fields(definition: &Definition) -> Option<EditFields> {
         // The form takes whole minutes; round a finer window up so it never shrinks.
         Some(ms) => format!("{}m", ms.div_ceil(MINUTE_MS)),
     };
-    Some(EditFields {
-        target_kind,
-        project_checkout,
-        directory_path,
+    Some(ScheduleFields {
         schedule_kind,
         hourly_minute,
         time,
         once_date,
         weekly_days,
-        time_zone: definition.schedule.time_zone().to_owned(),
+        time_zone: schedule.time_zone().to_owned(),
         catch_up,
+    })
+}
+
+/// A saved definition's place and schedule as the form's own field values, so
+/// **Edit** opens with what the host saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditFields {
+    pub target_kind: TargetKind,
+    pub project_checkout: PathBuf,
+    pub directory_path: String,
+    pub schedule: ScheduleFields,
+}
+
+pub fn edit_fields(definition: &Definition) -> Option<EditFields> {
+    let (target_kind, project_checkout, directory_path) = match &definition.target {
+        Target::Project { checkout } => (TargetKind::Project, checkout.clone(), String::new()),
+        Target::Worktree { checkout } => (TargetKind::Worktree, checkout.clone(), String::new()),
+        Target::Directory { path } => (
+            TargetKind::Directory,
+            PathBuf::new(),
+            path.to_string_lossy().into_owned(),
+        ),
+    };
+    Some(EditFields {
+        target_kind,
+        project_checkout,
+        directory_path,
+        schedule: schedule_fields(&definition.schedule, definition.catch_up_ms)?,
+    })
+}
+
+/// What Pi's `draft_automation` tool proposed, read from the call's arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutomationDraft {
+    pub name: String,
+    pub instructions: String,
+    pub schedule: Schedule,
+    pub catch_up_ms: Option<u64>,
+}
+
+/// `None` when the arguments are not a whole draft, for example when the host
+/// kept only the end of a very long call.
+pub fn parse_draft(arguments: &str) -> Option<AutomationDraft> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        name: String,
+        instructions: String,
+        schedule: Schedule,
+        catch_up_minutes: Option<u64>,
+    }
+    let raw: Raw = serde_json::from_str(arguments).ok()?;
+    let name = raw.name.trim().to_owned();
+    if name.is_empty()
+        || raw.instructions.trim().is_empty()
+        || raw.schedule == Schedule::Unsupported
+    {
+        return None;
+    }
+    Some(AutomationDraft {
+        name,
+        instructions: raw.instructions,
+        schedule: raw.schedule,
+        catch_up_ms: match raw.catch_up_minutes {
+            Some(minutes) => Some(minutes.checked_mul(MINUTE_MS)?),
+            None => None,
+        },
     })
 }
 
@@ -1556,13 +1606,14 @@ mod tests {
                 catch_up_ms,
                 ..base.clone()
             };
-            let fields = edit_fields(&saved).unwrap();
+            let edit = edit_fields(&saved).unwrap();
+            let fields = edit.schedule;
             let input = AutomationDraftInput {
                 name: saved.name.clone(),
                 instructions: saved.instructions.clone(),
-                target_kind: fields.target_kind,
-                project_checkout: fields.project_checkout,
-                directory_path: fields.directory_path,
+                target_kind: edit.target_kind,
+                project_checkout: edit.project_checkout,
+                directory_path: edit.directory_path,
                 schedule_kind: fields.schedule_kind,
                 hourly_minute: fields.hourly_minute,
                 time: fields.time,
@@ -1599,6 +1650,32 @@ mod tests {
             catch_up_ms: Some(90_500),
             ..base
         };
-        assert_eq!(edit_fields(&odd).unwrap().catch_up, "2m");
+        assert_eq!(edit_fields(&odd).unwrap().schedule.catch_up, "2m");
+    }
+
+    #[test]
+    fn a_draft_is_read_from_the_tool_arguments() {
+        let draft = parse_draft(
+            r#"{"name":" Standup ","instructions":"Summarize.","schedule":{"kind":"weekdays","time":"09:00","timeZone":"UTC"},"catch_up_minutes":30}"#,
+        )
+        .unwrap();
+        assert_eq!(draft.name, "Standup");
+        assert_eq!(draft.catch_up_ms, Some(30 * MINUTE_MS));
+        assert_eq!(
+            draft.schedule,
+            Schedule::Weekdays {
+                time: "09:00".into(),
+                time_zone: "UTC".into()
+            }
+        );
+        for broken in [
+            "",
+            r#"{"name":"","instructions":"x","schedule":{"kind":"daily","time":"09:00","timeZone":"UTC"}}"#,
+            r#"{"name":"n","instructions":"x","schedule":{"kind":"cron","timeZone":"UTC"}}"#,
+            // The host keeps only the end of a very long call.
+            r#"ructions":"x","schedule":{"kind":"daily","time":"09:00","timeZone":"UTC"}}"#,
+        ] {
+            assert_eq!(parse_draft(broken), None, "{broken}");
+        }
     }
 }

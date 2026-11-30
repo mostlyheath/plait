@@ -138,10 +138,10 @@ pub fn rows(snapshot: &Snapshot) -> Vec<Row<'_>> {
 /// Inputs are clipped previews, so unparseable JSON has no subject.
 pub fn tool_subject(tool: &Tool) -> Option<String> {
     let input: serde_json::Value = serde_json::from_str(&tool.input).ok()?;
-    let key = if tool.name == "command" {
-        "command"
-    } else {
-        "path"
+    let key = match tool.name.as_str() {
+        "command" => "command",
+        "draft_automation" => "name",
+        _ => "path",
     };
     let value = input.get(key)?.as_str()?.trim();
     let line = value.lines().next().unwrap_or_default();
