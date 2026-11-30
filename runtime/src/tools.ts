@@ -16,6 +16,7 @@ import type { AuthorizationPolicy, RunAuthorization } from './authorization.ts';
 import type { McpRun } from './mcp/tools.ts';
 import { readableFolders, skillFile } from './skills.ts';
 import type { SkillEntry } from './skills.ts';
+import { draftTool } from './automations/draft-tool.ts';
 
 export type ToolState = {
   snapshot: { id: string; checkout: string }; vcs?: 'git' | 'folder'; baseline: string[]; protected: FileIdentity[];
@@ -34,6 +35,8 @@ export type ToolState = {
   loginEnvironment?: Promise<LoginEnvironment>;
   mcp?: McpRun;
   mcpApproval?: AuthorizationPolicy;
+  /** Offer draft_automation: automations are on and this is not an automation's own thread. */
+  automationDrafts?: boolean;
 };
 export function registry(state: ToolState) {
   const result = createRegistry();
@@ -127,7 +130,7 @@ export function registry(state: ToolState) {
       return { output: [{ type: 'text' as const, text }] };
     },
   }));
-  result.install(defineExtension({ name: 'plait-local', tools }));
+  result.install(defineExtension({ name: 'plait-local', tools: state.automationDrafts ? [...tools, draftTool()] : tools }));
   state.mcp?.install(result);
   return result;
 }

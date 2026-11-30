@@ -53,6 +53,8 @@ pub struct ToolView {
     /// Short facts for the one-line row, such as `+3 −1` or `42 lines`.
     pub facts: Option<String>,
     pub sections: Vec<Section>,
+    /// A finished `draft_automation` call that can open the automation form.
+    pub draft: Option<crate::automation_form::AutomationDraft>,
 }
 
 impl ToolView {
@@ -62,6 +64,9 @@ impl ToolView {
             + self.input.capacity()
             + self.output.capacity()
             + self.facts.as_ref().map_or(0, String::capacity)
+            + self.draft.as_ref().map_or(0, |draft| {
+                draft.name.capacity() + draft.instructions.capacity()
+            })
             + self.sections.capacity() * std::mem::size_of::<Section>()
             + self
                 .sections
@@ -86,6 +91,7 @@ impl ToolView {
             "write" => write(tool, &field, &mut facts),
             "command" => command(tool, &field, stored),
             "read" => read(tool, &field, &mut facts, stored),
+            "draft_automation" => draft(tool, &mut facts),
             _ => None,
         };
         Self {
@@ -96,6 +102,9 @@ impl ToolView {
             stored,
             facts,
             sections: sections.unwrap_or_else(|| raw(tool, stored)),
+            draft: (tool.name == "draft_automation" && tool.status == ToolStatus::Done)
+                .then(|| crate::automation_form::parse_draft(&tool.input))
+                .flatten(),
         }
     }
 
@@ -288,6 +297,19 @@ fn raw(tool: &Tool, stored: bool) -> Vec<Section> {
         sections.push(plain(Part::Output, &tool.output, note));
     }
     sections
+}
+
+/// A proposed automation, readable rather than as JSON. Nothing is scheduled yet.
+fn draft(tool: &Tool, facts: &mut Option<String>) -> Option<Vec<Section>> {
+    let draft = crate::automation_form::parse_draft(&tool.input)?;
+    let schedule = crate::automations::schedule_with_zone(&draft.schedule);
+    let text = format!("{}\n{schedule}\n\n{}", draft.name, draft.instructions);
+    *facts = Some(schedule);
+    let mut sections = vec![plain(Part::Input, &text, None)];
+    if !tool.output.is_empty() {
+        sections.push(plain(Part::Output, &tool.output, None));
+    }
+    Some(sections)
 }
 
 /// The calls after one request, including calls separated by agent commentary.

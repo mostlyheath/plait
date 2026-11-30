@@ -21,9 +21,10 @@ use super::{
 use gpui::{prelude::*, *};
 use plait_client::{
     automation_form::{
-        AutomationDraftInput, POLICY_UNAVAILABLE_ERROR, ScheduleKind, TargetKind, WEEKDAY_LABELS,
-        detect_local_time_zone, edit_fields, preview_schedule, today_date_in_time_zone,
-        today_utc_date, validate_and_build_with_policy, validate_fields, validate_time_zone,
+        AutomationDraft, AutomationDraftInput, POLICY_UNAVAILABLE_ERROR, ScheduleFields,
+        ScheduleKind, TargetKind, WEEKDAY_LABELS, detect_local_time_zone, edit_fields,
+        preview_schedule, schedule_fields, today_date_in_time_zone, today_utc_date,
+        validate_and_build_with_policy, validate_fields, validate_time_zone,
     },
     automations::schedule_with_zone,
     compose::{approval_label, thinking_levels, thinking_value},
@@ -292,6 +293,39 @@ impl Plait {
         }
     }
 
+    /// Opens the form for a draft Pi proposed in `thread_id`: the thread's
+    /// project, harness and model, with the draft's name, instructions and
+    /// schedule. Nothing is scheduled until the person presses Create.
+    pub(super) fn open_automation_form_from_draft(
+        &mut self,
+        thread_id: String,
+        draft: AutomationDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(fields) = schedule_fields(&draft.schedule, draft.catch_up_ms) else {
+            return;
+        };
+        self.open_automation_form_from_thread(thread_id.clone(), window, cx);
+        // Fill only the form just opened for this thread, never another open form.
+        let Some(form) = self.automation_form.as_mut().filter(|form| {
+            form.editing.is_none() && form.caller_thread_id.as_deref() == Some(thread_id.as_str())
+        }) else {
+            return;
+        };
+        // The draft wins over the thread's last message, even if it arrives later.
+        form.prefill_applied = true;
+        form.instructions_edited = true;
+        form.prefilled_instructions = Some(draft.instructions.clone());
+        let (name, instructions) = (form.name.clone(), form.instructions.clone());
+        name.update(cx, |field, cx| field.set_text(&draft.name, cx));
+        instructions.update(cx, |editor, cx| {
+            editor.restore_draft(draft.instructions, 0, None, cx)
+        });
+        self.apply_schedule_fields(fields, cx);
+        cx.notify();
+    }
+
     /// Opens the form filled from `id`'s saved definition. Its place and
     /// harness stay fixed: the automation's thread is bound to both.
     pub(super) fn open_automation_edit(
@@ -344,18 +378,32 @@ impl Plait {
             return;
         };
         form.editing = Some(id);
-        // Saved values win over the detected time zone and today's date.
-        form.time_zone_edited = true;
-        form.once_date_edited = true;
-        form.detected_time_zone = None;
         form.mode_edited = true;
         form.approval_edited = true;
         form.thinking_edited = true;
         form.target_kind = fields.target_kind;
+        let directory = form.directory.clone();
+        directory.update(cx, |field, cx| field.set_text(&fields.directory_path, cx));
+        self.apply_schedule_fields(fields.schedule, cx);
+        self.invalidate_stale_automation_policy(cx);
+        if !cfg!(test) {
+            self.fetch_automation_policy(cx);
+        }
+        cx.notify();
+    }
+
+    /// Fills the schedule and catch-up fields; they then count as chosen, so
+    /// time zone detection and the once date leave them alone.
+    fn apply_schedule_fields(&mut self, fields: ScheduleFields, cx: &mut Context<Self>) {
+        let Some(form) = &mut self.automation_form else {
+            return;
+        };
+        form.time_zone_edited = true;
+        form.once_date_edited = true;
+        form.detected_time_zone = None;
         form.schedule_kind = fields.schedule_kind;
         form.weekly_days = fields.weekly_days;
         for (field, text) in [
-            (form.directory.clone(), fields.directory_path),
             (form.hourly_minute.clone(), fields.hourly_minute),
             (form.time.clone(), fields.time),
             (form.once_date.clone(), fields.once_date),
@@ -364,11 +412,6 @@ impl Plait {
         ] {
             field.update(cx, |field, cx| field.set_text(&text, cx));
         }
-        self.invalidate_stale_automation_policy(cx);
-        if !cfg!(test) {
-            self.fetch_automation_policy(cx);
-        }
-        cx.notify();
     }
 
     /// Saves an edit. Repeating it is harmless, so a lost reply needs no journal.

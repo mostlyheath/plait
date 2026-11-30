@@ -42,6 +42,7 @@ export type PiTurnInput = {
   maxTurns: number; vcs: 'git' | 'folder'; priorOwned: Postimage[];
   baseline?: string[]; protected?: FileIdentity[]; rootIdentity?: FileIdentity; commandPolicy?: CommandPolicy; skills?: SkillEntry[]; approvalMode?: 'auto' | 'manual';
   directory: string; threadId: string; trusted: boolean; header: string; mcpSettings: Record<string, string>; agentDir?: string;
+  automationDrafts?: boolean;
 };
 
 export type PiTurnResources = {
@@ -58,7 +59,7 @@ export function toolStateFor(input: PiTurnInput, resources: PiTurnResources, con
     snapshot: { id: input.threadId, checkout: input.checkout }, vcs: input.vcs,
     baseline: input.baseline ?? [], protected: input.protected ?? [], rootIdentity: input.rootIdentity,
     authorization: context.authorization ?? new RunAuthorization(input.approvalMode === 'auto' ? automaticApproval : context.approval),
-    mcpApproval: context.approval, commandPolicy: input.commandPolicy, skills: input.skills,
+    mcpApproval: context.approval, commandPolicy: input.commandPolicy, skills: input.skills, automationDrafts: input.automationDrafts,
     ...resources, owned: new Map(input.priorOwned.map(image => [pathKey(image.path), image])),
     record: image => context.sink.emit({ type: 'postimage', image }),
     forget: path => context.sink.emit({ type: 'forget', path }),

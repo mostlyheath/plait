@@ -83,9 +83,15 @@ automation's thread is bound to both; to change them, make a new automation.
 **Save** replaces the definition, and the schedule continues from that moment.
 Saving the same thing twice changes nothing else, so a lost reply needs no retry choice; each save restarts the schedule from that moment, so a run that was due and not yet started is skipped.
 
-Planned: in a Pi thread, saying "do this every weekday at 9" will let the agent
-draft an automation as a card you can edit. Nothing is scheduled until you press
-**Create**.
+In a Pi thread, asking for something to happen on a schedule ("do this every
+weekday at 9") lets the agent draft an automation with its `draft_automation`
+tool. The draft shows in the thread with its name and schedule, and
+**Review and create…** opens the form filled with the draft's name,
+instructions, schedule and catch-up window, and the thread's project, harness
+and model. Nothing is scheduled until you press **Create**. The tool exists only
+with automations turned on, and never in an automation's own thread, so a
+scheduled run cannot draft another automation. Runs in a detached runner (`PLAIT_DETACHED_RUNNERS`) are not offered it yet. A draft whose arguments are too
+long for the host to keep whole shows as text, without the button.
 
 ### When it needs you
 
@@ -138,8 +144,8 @@ before it runs.
   not cover them.
 - Scheduled runs never commit, push, create other worktrees, change
   credentials or settings, or weaken a sandbox.
-- A scheduled run cannot create or change automations. Only a turn you send
-  can draft one, and only **Create** schedules it.
+- A scheduled run cannot create or change automations. Only a turn you send in
+  an ordinary Pi thread can draft one, and only **Create** schedules it.
 - The consent covers scheduled runs and **Run now** only. Turns you type in the
   thread use the thread's normal approval mode.
 - **Pause** and **Delete** stop future runs. A run already in progress keeps

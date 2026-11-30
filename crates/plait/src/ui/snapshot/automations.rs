@@ -181,6 +181,33 @@ pub(super) fn scenes(
         }
     });
     capture_both(&mut h, &format!("automation-form-edit-{suffix}"));
+
+    // A draft Pi proposed in the thread, then the form it opens.
+    h.update(|p, w, cx| p.close_automation_form(false, w, cx));
+    h.change_snapshot(add_draft_call);
+    capture_both(&mut h, &format!("automation-draft-card-{suffix}"));
+    h.update(|p, w, cx| {
+        let draft = plait_client::automation_form::parse_draft(DRAFT_ARGUMENTS).unwrap();
+        p.open_automation_form_from_draft(THREAD.into(), draft, w, cx);
+        if let Some(form) = &mut p.automation_form {
+            form.command_policy = Some(plait_client::host::policy::CommandPolicy::Sandboxed);
+        }
+    });
+    capture_both(&mut h, &format!("automation-form-draft-{suffix}"));
+}
+
+const DRAFT_ARGUMENTS: &str = r#"{"name":"Weekday standup notes","instructions":"Read yesterday's commits and open pull requests, then write three short standup bullets.","schedule":{"kind":"weekdays","time":"08:45","timeZone":"America/New_York"},"catch_up_minutes":60}"#;
+
+fn add_draft_call(snapshot: &mut Snapshot) {
+    snapshot.status = ThreadStatus::Idle;
+    snapshot.live_text.clear();
+    snapshot.tools.push(super::tool(
+        "draft-1",
+        "draft_automation",
+        ToolStatus::Done,
+        DRAFT_ARGUMENTS,
+        "Draft ready for review: \"Weekday standup notes\". Nothing is scheduled.",
+    ));
 }
 
 #[core::prelude::v1::test]
@@ -1440,5 +1467,74 @@ fn automation_edit_opens_with_the_saved_definition_and_saves_it() {
 
     drop(h);
     drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
+fn a_pi_draft_opens_the_form_with_its_schedule_and_the_threads_agent() {
+    if !isolated("automations::a_pi_draft_opens_the_form_with_its_schedule_and_the_threads_agent") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autodraft-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut h = Harness::new(&repository, None, 1380., 860.);
+    h.connect(&repository, false);
+    h.update(|p, _, cx| {
+        p.automations.set_for_test(true, Vec::new());
+        p.rebuild_projects(cx);
+    });
+    h.change_snapshot(add_draft_call);
+    h.update(|p, _, _| {
+        let view = p
+            .workspace
+            .formatted
+            .tools
+            .get("draft-1")
+            .expect("draft view");
+        assert_eq!(
+            view.draft.as_ref().map(|d| d.name.as_str()),
+            Some("Weekday standup notes")
+        );
+    });
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        let button = frame
+            .nodes
+            .iter()
+            .find(|node| {
+                node.role == Role::Button && node.label.as_deref() == Some("Review and create…")
+            })
+            .expect("draft button");
+        let center = button.bounds.center();
+        super::settings_modal::click(&mut h, f32::from(center.x), f32::from(center.y));
+    }
+    #[cfg(not(debug_assertions))]
+    h.update(|p, w, cx| {
+        let draft = plait_client::automation_form::parse_draft(DRAFT_ARGUMENTS).unwrap();
+        p.open_automation_form_from_draft(THREAD.into(), draft, w, cx);
+    });
+    h.update(|p, _, cx| {
+        let form = p
+            .automation_form
+            .as_ref()
+            .expect("form open from the draft");
+        assert!(form.editing.is_none());
+        assert_eq!(form.caller_thread_id.as_deref(), Some(THREAD));
+        assert_eq!(form.name.read(cx).text(), "Weekday standup notes");
+        assert!(
+            form.instructions
+                .read(cx)
+                .saved_draft()
+                .0
+                .starts_with("Read yesterday's commits")
+        );
+        assert_eq!(form.schedule_kind, ScheduleKind::Weekdays);
+        assert_eq!(form.time.read(cx).text(), "08:45");
+        assert_eq!(form.time_zone.read(cx).text(), "America/New_York");
+        assert_eq!(form.catch_up.read(cx).text(), "1h");
+        assert_eq!(form.target_kind, TargetKind::Project);
+    });
+    drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
 }
