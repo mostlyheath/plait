@@ -970,6 +970,19 @@ impl Plait {
                 "Pause future scheduled runs. Any turn already running keeps going."
             })
             .to_owned();
+        let editable = item.definition.as_ref().is_some_and(|definition| {
+            plait_client::automation_form::edit_fields(definition).is_some()
+        });
+        let can_edit = can_schedule_action && editable;
+        let edit_tip = disabled_reason
+            .or((!editable).then_some(if item.definition.is_some() {
+                "This automation's schedule needs a newer Plait to edit."
+            } else {
+                "Loading this automation's saved settings."
+            }))
+            .unwrap_or("Change the name, instructions, schedule, model or permissions.")
+            .to_owned();
+        let edit_id = id.clone();
         let delete_tip = if !item.supported() {
             "This automation requires a newer client."
         } else if !connected {
@@ -1117,6 +1130,25 @@ impl Plait {
                                                         )
                                                     })
                                                 }),
+                                            )
+                                            .child(
+                                                button("automation-edit", "Edit")
+                                                    .h(px(24.))
+                                                    .disabled(!can_edit)
+                                                    .aria_description(edit_tip.clone())
+                                                    .tooltip(move |_, cx| {
+                                                        cx.new(|_| TextTooltip(edit_tip.clone()))
+                                                            .into()
+                                                    })
+                                                    .when(can_edit, |el| {
+                                                        el.on_activate(cx, move |this, window, cx| {
+                                                            this.open_automation_edit(
+                                                                edit_id.clone(),
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        })
+                                                    }),
                                             )
                                             .child(
                                                 button("automation-delete", "Delete")

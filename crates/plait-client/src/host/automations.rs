@@ -207,6 +207,23 @@ pub fn get(client: &Client, id: &str) -> Result<DetailReply, Error> {
     Ok(reply)
 }
 
+/// Replaces `id`'s definition and returns the updated summary. The host
+/// refuses a changed target or harness with `conflict`. Repeating the same
+/// definition is harmless: the schedule restarts from now either way.
+pub fn update(client: &Client, id: &str, definition: &Definition) -> Result<Summary, Error> {
+    if !worktree::bounded_id(id) {
+        return Err(Error::Protocol("Invalid automation ID.".into()));
+    }
+    let reply: SummaryReply = client.send(&Request::UpdateAutomation {
+        id: id.into(),
+        definition: Box::new(definition.clone()),
+    })?;
+    if reply.automation.id != id || !valid_summary(&reply.automation) {
+        return Err(invalid());
+    }
+    Ok(reply.automation)
+}
+
 /// Pauses scheduled runs for `id` and returns the updated summary.
 pub fn pause(client: &Client, id: &str) -> Result<Summary, Error> {
     if !worktree::bounded_id(id) {
@@ -396,6 +413,7 @@ mod tests {
                         "occurrences": []
                     }
                 }),
+                json!({"ok": true, "result": {"automation": summary_active}}),
                 json!({"ok": true, "result": {"automation": summary_paused}}),
                 json!({"ok": true, "result": {"automation": summary_active}}),
                 json!({
@@ -419,6 +437,9 @@ mod tests {
         let detail = get(&client, "auto_1").unwrap();
         assert_eq!(detail.automation.thread_id.as_deref(), Some("thr_1"));
 
+        let updated = update(&client, "auto_1", &detail.automation.definition).unwrap();
+        assert_eq!(updated.id, "auto_1");
+
         let paused = pause(&client, "auto_1").unwrap();
         assert_eq!(paused.state, State::Paused);
 
@@ -435,6 +456,11 @@ mod tests {
             vec![
                 json!({"op": "list_automations"}),
                 json!({"op": "get_automation", "id": "auto_1"}),
+                json!({
+                    "op": "update_automation",
+                    "id": "auto_1",
+                    "definition": serde_json::to_value(&detail.automation.definition).unwrap()
+                }),
                 json!({"op": "pause_automation", "id": "auto_1"}),
                 json!({"op": "resume_automation", "id": "auto_1"}),
                 json!({"op": "run_automation_now", "id": "auto_1", "request_id": "click-1"}),

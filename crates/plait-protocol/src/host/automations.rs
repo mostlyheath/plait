@@ -24,6 +24,12 @@ pub enum Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         caller: Option<Caller>,
     },
+    /// Replaces the definition. The host refuses a changed target or harness:
+    /// the automation's thread is bound to both.
+    UpdateAutomation {
+        id: String,
+        definition: Box<Definition>,
+    },
     PauseAutomation {
         id: String,
     },
@@ -325,6 +331,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn sample_definition() -> Definition {
+        Definition {
+            name: "Daily audit".into(),
+            instructions: "Check dependencies".into(),
+            target: Target::Project {
+                checkout: "/repo".into(),
+            },
+            harness: HarnessId::Pi,
+            provider: "openai-codex".into(),
+            model_id: "gpt-5.6-luna".into(),
+            mode: None,
+            thinking: None,
+            approval: ApprovalMode::Auto,
+            command_policy: CommandPolicy::Sandboxed,
+            schedule: Schedule::Weekdays {
+                time: "09:00".into(),
+                time_zone: "America/New_York".into(),
+            },
+            catch_up_ms: None,
+        }
+    }
+
     #[test]
     fn requests_serialize_without_extra_fields() {
         assert_eq!(
@@ -335,6 +363,14 @@ mod tests {
             serde_json::to_value(Request::GetAutomation { id: "a1".into() }).unwrap(),
             json!({"op": "get_automation", "id": "a1"})
         );
+        let update = serde_json::to_value(Request::UpdateAutomation {
+            id: "a1".into(),
+            definition: Box::new(sample_definition()),
+        })
+        .unwrap();
+        assert_eq!(update["op"], "update_automation");
+        assert_eq!(update["id"], "a1");
+        assert_eq!(update["definition"]["name"], sample_definition().name);
         assert_eq!(
             serde_json::to_value(Request::PauseAutomation { id: "a1".into() }).unwrap(),
             json!({"op": "pause_automation", "id": "a1"})
@@ -541,25 +577,7 @@ mod tests {
 
     #[test]
     fn create_request_and_replies_match_runtime_shapes() {
-        let definition = Definition {
-            name: "Daily audit".into(),
-            instructions: "Check dependencies".into(),
-            target: Target::Project {
-                checkout: "/repo".into(),
-            },
-            harness: HarnessId::Pi,
-            provider: "openai-codex".into(),
-            model_id: "gpt-5.6-luna".into(),
-            mode: None,
-            thinking: None,
-            approval: ApprovalMode::Auto,
-            command_policy: CommandPolicy::Sandboxed,
-            schedule: Schedule::Weekdays {
-                time: "09:00".into(),
-                time_zone: "America/New_York".into(),
-            },
-            catch_up_ms: None,
-        };
+        let definition = sample_definition();
         let without_caller = serde_json::to_value(Request::CreateAutomation {
             definition: Box::new(definition.clone()),
             request_id: "req-1".into(),

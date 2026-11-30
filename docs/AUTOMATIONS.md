@@ -1,6 +1,6 @@
 # Automations
 
-**The host scheduler is built behind `PLAIT_AUTOMATIONS=1`, off by default and not ready to turn on: issues labelled [`blocks-flag`](https://github.com/mostlyheath/plait/issues?q=label%3Ablocks-flag) must be resolved before rollout. The desktop controls below are planned.** The project owner agreed the product
+**The host scheduler is built behind `PLAIT_AUTOMATIONS=1`, off by default and not ready to turn on: issues labelled [`blocks-flag`](https://github.com/mostlyheath/plait/issues?q=label%3Ablocks-flag) must be resolved before rollout. The desktop controls below are built behind the same flag, except where marked planned.** The project owner agreed the product
 decisions and the host contract below. Each pull request that changes storage
 or the protocol still needs its independent review (see
 [Contributing](../CONTRIBUTING.md)).
@@ -76,6 +76,13 @@ that asks first whether to retry the earlier attempt or discard it; discarding
 checks the host and warns when a duplicate is possible. Closing the form keeps
 the attempt: the next time the form opens on that machine, it offers it again.
 
+**Edit** on the automation's card opens the same form filled with what the
+host saved. Name, instructions, schedule, model, mode, permissions and
+catch-up window can change. Where it works and its harness cannot, because the
+automation's thread is bound to both; to change them, make a new automation.
+**Save** replaces the definition, and the schedule continues from that moment.
+Saving the same thing twice changes nothing else, so a lost reply needs no retry choice; each save restarts the schedule from that moment, so a run that was due and not yet started is skipped.
+
 Planned: in a Pi thread, saying "do this every weekday at 9" will let the agent
 draft an automation as a card you can edit. Nothing is scheduled until you press
 **Create**.
@@ -135,8 +142,8 @@ before it runs.
   can draft one, and only **Create** schedules it.
 - The consent covers scheduled runs and **Run now** only. Turns you type in the
   thread use the thread's normal approval mode.
-- The planned **Pause** and **Delete** controls also stop an active automation
-  run through the existing Stop and cleanup path.
+- **Pause** and **Delete** stop future runs. A run already in progress keeps
+  going; stop it with the thread's Stop control.
 
 ## Host contract
 

@@ -22,8 +22,8 @@ use gpui::{prelude::*, *};
 use plait_client::{
     automation_form::{
         AutomationDraftInput, POLICY_UNAVAILABLE_ERROR, ScheduleKind, TargetKind, WEEKDAY_LABELS,
-        detect_local_time_zone, preview_schedule, today_date_in_time_zone, today_utc_date,
-        validate_and_build_with_policy, validate_fields, validate_time_zone,
+        detect_local_time_zone, edit_fields, preview_schedule, today_date_in_time_zone,
+        today_utc_date, validate_and_build_with_policy, validate_fields, validate_time_zone,
     },
     automations::schedule_with_zone,
     compose::{approval_label, thinking_levels, thinking_value},
@@ -111,6 +111,8 @@ pub(super) struct AutomationForm {
     submit_generation: u64,
     /// `(message, is_warning)` — amber when unconfirmed/warning, red on definitive refusal.
     pub(super) submit_error: Option<(String, bool)>,
+    /// The automation this form edits; `None` when it creates one.
+    pub(super) editing: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -288,6 +290,164 @@ impl Plait {
         if needs_fetch && self.host.connection.connected && !cfg!(test) {
             self.fetch_thread_prefill(thread_id, cx);
         }
+    }
+
+    /// Opens the form filled from `id`'s saved definition. Its place and
+    /// harness stay fixed: the automation's thread is bound to both.
+    pub(super) fn open_automation_edit(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.automations.supported {
+            return;
+        }
+        let Some(definition) = self
+            .automations
+            .items
+            .iter()
+            .find(|item| item.summary.id == id)
+            .and_then(|item| item.definition.clone())
+        else {
+            return;
+        };
+        let Some(fields) = edit_fields(&definition) else {
+            return;
+        };
+        let project_checkout = if fields.target_kind == TargetKind::Directory {
+            self.active_project().checkout.clone()
+        } else {
+            fields.project_checkout.clone()
+        };
+        self.install_automation_form(
+            FormSeed {
+                name: definition.name.clone(),
+                instructions: definition.instructions.clone(),
+                project_checkout,
+                harness: definition.harness,
+                model: Some(ModelChoice {
+                    provider: definition.provider.clone(),
+                    model_id: definition.model_id.clone(),
+                }),
+                mode: definition.mode.clone(),
+                thinking: definition.thinking,
+                approval: definition.approval,
+                caller_thread_id: None,
+                source_thread_title: None,
+                needs_prefill: false,
+            },
+            window,
+            cx,
+        );
+        let Some(form) = &mut self.automation_form else {
+            return;
+        };
+        form.editing = Some(id);
+        // Saved values win over the detected time zone and today's date.
+        form.time_zone_edited = true;
+        form.once_date_edited = true;
+        form.detected_time_zone = None;
+        form.mode_edited = true;
+        form.approval_edited = true;
+        form.thinking_edited = true;
+        form.target_kind = fields.target_kind;
+        form.schedule_kind = fields.schedule_kind;
+        form.weekly_days = fields.weekly_days;
+        for (field, text) in [
+            (form.directory.clone(), fields.directory_path),
+            (form.hourly_minute.clone(), fields.hourly_minute),
+            (form.time.clone(), fields.time),
+            (form.once_date.clone(), fields.once_date),
+            (form.time_zone.clone(), fields.time_zone),
+            (form.catch_up.clone(), fields.catch_up),
+        ] {
+            field.update(cx, |field, cx| field.set_text(&text, cx));
+        }
+        self.invalidate_stale_automation_policy(cx);
+        if !cfg!(test) {
+            self.fetch_automation_policy(cx);
+        }
+        cx.notify();
+    }
+
+    /// Saves an edit. Repeating it is harmless, so a lost reply needs no journal.
+    fn submit_automation_edit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.host.connection.connected {
+            if let Some(form) = &mut self.automation_form {
+                form.submitted_once = true;
+                form.submit_error = Some((
+                    "Reconnect to the host before saving this automation.".into(),
+                    false,
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        let Some(input) = self.automation_form_input(cx) else {
+            return;
+        };
+        let Some(form) = &mut self.automation_form else {
+            return;
+        };
+        form.submitted_once = true;
+        form.submit_error = None;
+        let Some(policy) = input.command_policy else {
+            form.submit_error = Some((POLICY_UNAVAILABLE_ERROR.into(), false));
+            cx.notify();
+            return;
+        };
+        let Ok(definition) = validate_and_build_with_policy(&input, policy) else {
+            cx.notify();
+            return;
+        };
+        form.submitting = true;
+        form.submit_generation = next_generation();
+        let (token, generation) = (form.token, form.submit_generation);
+        let epoch = self.host.connection.epoch;
+        let client = self.host_client();
+        let target = id.clone();
+        let sent = definition.clone();
+        let task = cx.background_executor().spawn(async move {
+            let summary = host::automations::update(&client, &target, &definition)?;
+            let detail = host::automations::get(&client, &target).ok();
+            Ok::<_, host::Error>((summary, detail))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(form) = &mut this.automation_form else {
+                    return;
+                };
+                if form.token != token || form.submit_generation != generation {
+                    return;
+                }
+                form.submitting = false;
+                match result {
+                    Ok((summary, detail)) => {
+                        this.automations.apply_summary(epoch, summary);
+                        // Until a fresh read arrives, Edit must open with what was saved.
+                        if let Some(item) = this
+                            .automations
+                            .items
+                            .iter_mut()
+                            .find(|item| item.summary.id == id)
+                        {
+                            item.definition = Some(sent);
+                        }
+                        if let Some(detail) = detail {
+                            this.automations.apply_detail(epoch, detail);
+                        }
+                        this.automations.set_note(id, "Saved.".into(), false);
+                        this.navigation.invalidate_rows();
+                        this.close_automation_form(true, window, cx);
+                    }
+                    Err(error) => form.submit_error = Some((error.to_string(), false)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn install_automation_form(
@@ -497,6 +657,7 @@ impl Plait {
             submitting: false,
             submit_generation: 0,
             submit_error: None,
+            editing: None,
             _subscriptions: subscriptions,
         });
 
@@ -535,7 +696,11 @@ impl Plait {
                 let Some(form) = &mut this.automation_form else {
                     return;
                 };
-                if form.token != token || form.submitting || form.unconfirmed_attempt.is_some() {
+                if form.token != token
+                    || form.submitting
+                    || form.unconfirmed_attempt.is_some()
+                    || form.editing.is_some()
+                {
                     return;
                 }
                 let name = entry.definition.name.clone();
@@ -1232,6 +1397,14 @@ impl Plait {
 
     pub(super) fn submit_automation_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.automation_form.as_ref().is_none_or(|f| f.submitting) {
+            return;
+        }
+        if let Some(id) = self
+            .automation_form
+            .as_ref()
+            .and_then(|f| f.editing.clone())
+        {
+            self.submit_automation_edit(id, window, cx);
             return;
         }
         if self.form_edited_after_unconfirmed(cx) {
@@ -2009,7 +2182,10 @@ impl Plait {
             .flatten();
         let catch_up_error = validation.catch_up.clone();
 
-        let title = if form.caller_thread_id.is_some() {
+        let editing = form.editing.is_some();
+        let title = if editing {
+            "Edit automation"
+        } else if form.caller_thread_id.is_some() {
             "Make automation from thread"
         } else {
             "New automation"
@@ -2038,13 +2214,28 @@ impl Plait {
             })
             .unwrap_or_else(|| SharedString::from("Choose a model"));
         let levels = self.automation_thinking_levels();
-        let locked = form.submitting.then_some("Creating automation…");
+        let locked = form.submitting.then_some(if editing {
+            "Saving automation…"
+        } else {
+            "Creating automation…"
+        });
+        let place_locked = if editing {
+            Some("An automation keeps the place and harness it was created with.")
+        } else {
+            locked
+        };
         let connected = self.host.connection.connected;
         let can_create = connected && !form.submitting;
         let create_tip = if form.submitting {
             "Waiting for the host to accept this automation."
+        } else if !connected && editing {
+            "Reconnect to the host before saving this automation."
         } else if !connected {
             "Reconnect to the host before creating an automation."
+        } else if editing {
+            validation
+                .first_message()
+                .unwrap_or("Save this automation. Its schedule continues from now.")
         } else {
             validation
                 .first_message()
@@ -2209,7 +2400,11 @@ impl Plait {
                             )
                             .child(field_hint(
                                 "automation-instructions-hint",
-                                "The message sent at each scheduled run. Cmd-Enter creates the automation.",
+                                if editing {
+                                    "The message sent at each scheduled run. Cmd-Enter saves the automation."
+                                } else {
+                                    "The message sent at each scheduled run. Cmd-Enter creates the automation."
+                                },
                             ))
                             .when_some(instructions_error, |el, error| {
                                 el.child(field_error("automation-instructions-error", error))
@@ -2225,15 +2420,15 @@ impl Plait {
                                     .flex_wrap()
                                     .gap_2()
                                     .child(field_label("automation-where-label", "Where"))
-                                    .child(segmented().children(TargetKind::ALL.into_iter().map(
+                                    .when(!editing, |el| el.child(segmented().children(TargetKind::ALL.into_iter().map(
                                         |kind| {
                                             segment(
                                                 ("automation-target-kind", kind as usize),
                                                 kind.label(),
                                                 form.target_kind == kind,
                                             )
-                                            .disabled(form.submitting)
-                                            .when(!form.submitting, |el| {
+                                            .disabled(form.submitting || editing)
+                                            .when(!form.submitting && !editing, |el| {
                                                 el.on_activate(cx, move |this, _, cx| {
                                                     if let Some(form) = &mut this.automation_form {
                                                         form.target_kind = kind;
@@ -2245,7 +2440,7 @@ impl Plait {
                                                 })
                                             })
                                         },
-                                    ))),
+                                    )))),
                             )
                             .when(form.target_kind != TargetKind::Directory, |el| {
                                 el.child(
@@ -2264,7 +2459,7 @@ impl Plait {
                                                 project_name.into(),
                                                 "Choose which project this automation works in."
                                                     .into(),
-                                                locked,
+                                                place_locked,
                                             )
                                             .relative()
                                             .child(self.anchor_probe("automation-project"))
@@ -2283,7 +2478,19 @@ impl Plait {
                                         }),
                                 )
                             })
-                            .when(form.target_kind == TargetKind::Directory, |el| {
+                            .when(form.target_kind == TargetKind::Directory && editing, |el| {
+                                el.child(
+                                    tag(
+                                        "automation-folder-path",
+                                        form.directory.read(cx).text().to_owned(),
+                                        palette.muted,
+                                    )
+                                    .font_family(mono())
+                                    .min_w_0()
+                                    .truncate(),
+                                )
+                            })
+                            .when(form.target_kind == TargetKind::Directory && !editing, |el| {
                                 el.child(
                                     row()
                                         .gap_2()
@@ -2303,7 +2510,14 @@ impl Plait {
                                         ),
                                 )
                             })
-                            .child(field_hint("automation-where-hint", form.target_kind.hint()))
+                            .child(field_hint(
+                                "automation-where-hint",
+                                if editing {
+                                    "An automation keeps the place and harness it was created with. To change them, make a new automation."
+                                } else {
+                                    form.target_kind.hint()
+                                },
+                            ))
                             .when_some(target_error, |el, error| {
                                 el.child(field_error("automation-where-error", error))
                             }),
@@ -2467,7 +2681,7 @@ impl Plait {
                                             harness_name.clone(),
                                             "Choose which agent harness runs this automation."
                                                 .into(),
-                                            locked,
+                                            place_locked,
                                         )
                                         .aria_label(format!("Harness: {harness_name}"))
                                         .relative()
@@ -2661,7 +2875,11 @@ impl Plait {
                             .child(
                                 tag(
                                     "automation-consent-note",
-                                    "Nothing is scheduled until you press Create.",
+                                    if editing {
+                                        "Nothing changes until you press Save. The schedule then continues from now."
+                                    } else {
+                                        "Nothing is scheduled until you press Create."
+                                    },
                                     palette.subtle,
                                 )
                                 .flex_1()
@@ -2684,8 +2902,12 @@ impl Plait {
                                         el.child(
                                             toned_button(
                                                 "automation-form-create",
-                                                if form.submitting {
+                                                if form.submitting && editing {
+                                                    "Saving…"
+                                                } else if form.submitting {
                                                     "Creating…"
+                                                } else if editing {
+                                                    "Save"
                                                 } else if retry_same_attempt {
                                                     "Retry"
                                                 } else {
