@@ -975,7 +975,11 @@ impl Plait {
         });
         let can_edit = can_schedule_action && editable;
         let edit_tip = disabled_reason
-            .or((!editable).then_some("Loading this automation's saved settings."))
+            .or((!editable).then_some(if item.definition.is_some() {
+                "This automation's schedule needs a newer Plait to edit."
+            } else {
+                "Loading this automation's saved settings."
+            }))
             .unwrap_or("Change the name, instructions, schedule, model or permissions.")
             .to_owned();
         let edit_id = id.clone();

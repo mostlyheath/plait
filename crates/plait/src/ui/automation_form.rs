@@ -407,6 +407,7 @@ impl Plait {
         let epoch = self.host.connection.epoch;
         let client = self.host_client();
         let target = id.clone();
+        let sent = definition.clone();
         let task = cx.background_executor().spawn(async move {
             let summary = host::automations::update(&client, &target, &definition)?;
             let detail = host::automations::get(&client, &target).ok();
@@ -425,6 +426,15 @@ impl Plait {
                 match result {
                     Ok((summary, detail)) => {
                         this.automations.apply_summary(epoch, summary);
+                        // Until a fresh read arrives, Edit must open with what was saved.
+                        if let Some(item) = this
+                            .automations
+                            .items
+                            .iter_mut()
+                            .find(|item| item.summary.id == id)
+                        {
+                            item.definition = Some(sent);
+                        }
                         if let Some(detail) = detail {
                             this.automations.apply_detail(epoch, detail);
                         }

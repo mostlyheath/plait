@@ -81,7 +81,7 @@ host saved. Name, instructions, schedule, model, mode, permissions and
 catch-up window can change. Where it works and its harness cannot, because the
 automation's thread is bound to both; to change them, make a new automation.
 **Save** replaces the definition, and the schedule continues from that moment.
-Saving the same thing twice is harmless, so a lost reply needs no retry choice.
+Saving the same thing twice changes nothing else, so a lost reply needs no retry choice; each save restarts the schedule from that moment, so a run that was due and not yet started is skipped.
 
 Planned: in a Pi thread, saying "do this every weekday at 9" will let the agent
 draft an automation as a card you can edit. Nothing is scheduled until you press
