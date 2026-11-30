@@ -1079,6 +1079,97 @@ fn civil_date_from_unix_days(days: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
+/// A saved definition's place and schedule as the form's own field values, so
+/// **Edit** opens with what the host saved. `None` for a schedule this build
+/// cannot show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditFields {
+    pub target_kind: TargetKind,
+    pub project_checkout: PathBuf,
+    pub directory_path: String,
+    pub schedule_kind: ScheduleKind,
+    pub hourly_minute: String,
+    pub time: String,
+    pub once_date: String,
+    pub weekly_days: Vec<u8>,
+    pub time_zone: String,
+    /// Blank when the window is the schedule's default, as a new form leaves it.
+    pub catch_up: String,
+}
+
+pub fn edit_fields(definition: &Definition) -> Option<EditFields> {
+    let (target_kind, project_checkout, directory_path) = match &definition.target {
+        Target::Project { checkout } => (TargetKind::Project, checkout.clone(), String::new()),
+        Target::Worktree { checkout } => (TargetKind::Worktree, checkout.clone(), String::new()),
+        Target::Directory { path } => (
+            TargetKind::Directory,
+            PathBuf::new(),
+            path.to_string_lossy().into_owned(),
+        ),
+    };
+    let (schedule_kind, hourly_minute, time, once_date, weekly_days) = match &definition.schedule {
+        Schedule::Hourly { minute, .. } => (
+            ScheduleKind::Hourly,
+            format!("{minute:02}"),
+            "09:00".into(),
+            String::new(),
+            vec![1],
+        ),
+        Schedule::Daily { time, .. } => (
+            ScheduleKind::Daily,
+            "00".into(),
+            time.clone(),
+            String::new(),
+            vec![1],
+        ),
+        Schedule::Weekdays { time, .. } => (
+            ScheduleKind::Weekdays,
+            "00".into(),
+            time.clone(),
+            String::new(),
+            vec![1],
+        ),
+        Schedule::Weekly { days, time, .. } => (
+            ScheduleKind::Weekly,
+            "00".into(),
+            time.clone(),
+            String::new(),
+            days.clone(),
+        ),
+        Schedule::Once { at, .. } => {
+            let (date, clock) = at.split_once('T')?;
+            (
+                ScheduleKind::Once,
+                "00".into(),
+                clock.into(),
+                date.into(),
+                vec![1],
+            )
+        }
+        Schedule::Unsupported => return None,
+    };
+    let catch_up = match definition.catch_up_ms {
+        None => String::new(),
+        Some(ms) if ms == schedule_kind.default_catch_up_ms() => String::new(),
+        Some(0) => "0".into(),
+        Some(ms) if ms % HOUR_MS == 0 => format!("{}h", ms / HOUR_MS),
+        // The form takes whole minutes; round a finer window up so it never shrinks.
+        Some(ms) => format!("{}m", ms.div_ceil(MINUTE_MS)),
+    };
+    Some(EditFields {
+        target_kind,
+        project_checkout,
+        directory_path,
+        schedule_kind,
+        hourly_minute,
+        time,
+        once_date,
+        weekly_days,
+        time_zone: definition.schedule.time_zone().to_owned(),
+        catch_up,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1404,5 +1495,110 @@ mod tests {
         assert_eq!(civil_date_from_unix_days(20_605), "2026-06-01");
         assert_eq!(unix_days_from_civil(1970, 1, 1), 0);
         assert_eq!(unix_days_from_civil(2026, 6, 1), 20_605);
+    }
+
+    #[test]
+    fn edit_fields_rebuild_the_saved_definition() {
+        let base = Definition {
+            name: "Audit".into(),
+            instructions: "Check".into(),
+            target: Target::Directory {
+                path: "/srv/notes".into(),
+            },
+            harness: HarnessId::Pi,
+            provider: "faux".into(),
+            model_id: "faux-1".into(),
+            mode: None,
+            thinking: None,
+            approval: ApprovalMode::Auto,
+            command_policy: CommandPolicy::Trusted,
+            schedule: Schedule::Hourly {
+                minute: 5,
+                time_zone: "UTC".into(),
+            },
+            catch_up_ms: Some(30 * MINUTE_MS),
+        };
+        let schedules = [
+            (base.schedule.clone(), Some(30 * MINUTE_MS)),
+            (
+                Schedule::Daily {
+                    time: "07:30".into(),
+                    time_zone: "Europe/Paris".into(),
+                },
+                Some(2 * HOUR_MS),
+            ),
+            (
+                Schedule::Weekdays {
+                    time: "09:00".into(),
+                    time_zone: "America/New_York".into(),
+                },
+                Some(0),
+            ),
+            (
+                Schedule::Weekly {
+                    days: vec![1, 3],
+                    time: "18:00".into(),
+                    time_zone: "UTC".into(),
+                },
+                Some(45 * MINUTE_MS),
+            ),
+            (
+                Schedule::Once {
+                    at: "2030-01-02T08:15".into(),
+                    time_zone: "UTC".into(),
+                },
+                Some(12 * HOUR_MS),
+            ),
+        ];
+        for (schedule, catch_up_ms) in schedules {
+            let saved = Definition {
+                schedule,
+                catch_up_ms,
+                ..base.clone()
+            };
+            let fields = edit_fields(&saved).unwrap();
+            let input = AutomationDraftInput {
+                name: saved.name.clone(),
+                instructions: saved.instructions.clone(),
+                target_kind: fields.target_kind,
+                project_checkout: fields.project_checkout,
+                directory_path: fields.directory_path,
+                schedule_kind: fields.schedule_kind,
+                hourly_minute: fields.hourly_minute,
+                time: fields.time,
+                once_date: fields.once_date,
+                weekly_days: fields.weekly_days,
+                time_zone: fields.time_zone,
+                harness: saved.harness,
+                model: Some(ModelChoice {
+                    provider: saved.provider.clone(),
+                    model_id: saved.model_id.clone(),
+                }),
+                mode: None,
+                thinking: None,
+                approval: saved.approval,
+                command_policy: Some(saved.command_policy),
+                catch_up: fields.catch_up.clone(),
+            };
+            let rebuilt = validate_and_build(&input).unwrap();
+            // A default window is left blank and filled by the host, as for a new automation.
+            let expected = if fields.catch_up.is_empty() {
+                None
+            } else {
+                saved.catch_up_ms
+            };
+            assert_eq!(
+                rebuilt,
+                Definition {
+                    catch_up_ms: expected,
+                    ..saved
+                }
+            );
+        }
+        let odd = Definition {
+            catch_up_ms: Some(90_500),
+            ..base
+        };
+        assert_eq!(edit_fields(&odd).unwrap().catch_up, "2m");
     }
 }

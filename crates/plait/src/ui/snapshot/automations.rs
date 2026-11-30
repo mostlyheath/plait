@@ -1,6 +1,8 @@
 use super::*;
 use plait_client::{
-    automation_form::{POLICY_UNAVAILABLE_ERROR, TargetKind, today_date_in_time_zone},
+    automation_form::{
+        POLICY_UNAVAILABLE_ERROR, ScheduleKind, TargetKind, today_date_in_time_zone,
+    },
     automations::AutomationItem,
     host::{
         ThinkingLevel,
@@ -166,6 +168,19 @@ pub(super) fn scenes(
         }
     });
     capture_both(&mut h, &format!("automation-form-prefilled-{suffix}"));
+
+    // Editing a saved automation: its place and harness are fixed.
+    let folder = repository.join("notes");
+    h.update(|p, w, cx| {
+        p.close_automation_form(false, w, cx);
+        p.automations
+            .set_for_test(true, vec![editable_automation(&folder)]);
+        p.open_automation_edit("auto-edit".into(), w, cx);
+        if let Some(form) = &mut p.automation_form {
+            form.command_policy = Some(plait_client::host::policy::CommandPolicy::Trusted);
+        }
+    });
+    capture_both(&mut h, &format!("automation-form-edit-{suffix}"));
 }
 
 #[core::prelude::v1::test]
@@ -1293,4 +1308,137 @@ fn automation_form_reopened_never_matches_a_closed_forms_replies() {
         }
     }
     assert_ne!(first[0], second[0]);
+}
+
+fn editable_automation(folder: &Path) -> AutomationItem {
+    let mut item = AutomationItem::from_summary(Summary {
+        id: "auto-edit".into(),
+        name: "Morning notes".into(),
+        schedule: Schedule::Daily {
+            time: "07:30".into(),
+            time_zone: "Europe/Paris".into(),
+        },
+        target_path: folder.to_path_buf(),
+        state: State::Active,
+        next_run: Some(now_ms() + 3_600_000),
+        last_result: None,
+        pause_reason: None,
+        error: None,
+        thread_id: Some(THREAD.into()),
+    });
+    item.definition = Some(plait_client::host::automations::Definition {
+        name: "Morning notes".into(),
+        instructions: "Summarize yesterday's notes.".into(),
+        target: plait_client::host::automations::Target::Directory {
+            path: folder.to_path_buf(),
+        },
+        harness: HarnessId::Pi,
+        provider: "faux".into(),
+        model_id: "faux-1".into(),
+        mode: None,
+        thinking: None,
+        approval: ApprovalMode::Auto,
+        command_policy: plait_client::host::automations::CommandPolicy::Trusted,
+        schedule: Schedule::Daily {
+            time: "07:30".into(),
+            time_zone: "Europe/Paris".into(),
+        },
+        catch_up_ms: Some(2 * 3_600_000),
+    });
+    item
+}
+
+#[core::prelude::v1::test]
+fn automation_edit_opens_with_the_saved_definition_and_saves_it() {
+    if !isolated("automations::automation_edit_opens_with_the_saved_definition_and_saves_it") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autoedit-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let folder = scratch.join("notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let summary = json!({
+        "id": "auto-edit",
+        "name": "Evening notes",
+        "schedule": {"kind": "daily", "time": "19:00", "timeZone": "Europe/Paris"},
+        "target_path": folder,
+        "state": "active",
+        "next_run": now_ms() + 3_600_000,
+        "last_result": null
+    });
+    let reply = summary.clone();
+    let host = ScriptedAutomationHost::start(move |request| match request["op"].as_str() {
+        Some("update_automation") => json!({"ok": true, "result": {"automation": reply}}),
+        Some("list_automations") => json!({"ok": true, "result": {"automations": [reply]}}),
+        _ => json!({"ok": false, "error": {"code": "invalid_request", "message": "unused"}}),
+    });
+
+    let mut h = Harness::new(&repository, None, 1380., 860.);
+    h.connect(&repository, false);
+    h.update(|p, _, cx| {
+        p.automations
+            .set_for_test(true, vec![editable_automation(&folder)]);
+        p.rebuild_projects(cx);
+    });
+    h.update(|p, w, cx| {
+        p.open_automation_edit("auto-edit".into(), w, cx);
+        let form = p.automation_form.as_ref().expect("edit form open");
+        assert_eq!(form.editing.as_deref(), Some("auto-edit"));
+        assert_eq!(form.name.read(cx).text(), "Morning notes");
+        assert_eq!(form.target_kind, TargetKind::Directory);
+        assert_eq!(form.schedule_kind, ScheduleKind::Daily);
+        assert_eq!(form.time.read(cx).text(), "07:30");
+        assert_eq!(form.time_zone.read(cx).text(), "Europe/Paris");
+        assert_eq!(form.catch_up.read(cx).text(), "2h");
+        assert_eq!(form.directory.read(cx).text(), folder.to_str().unwrap());
+    });
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().unwrap();
+        form.name
+            .update(cx, |field, cx| field.set_text("Evening notes", cx));
+        form.time
+            .update(cx, |field, cx| field.set_text("19:00", cx));
+        form.command_policy = Some(HostCommandPolicy::Trusted);
+    });
+    h.window
+        .update(&mut h.cx, |p, w, cx| p.submit_automation_form(w, cx))
+        .unwrap();
+    wait_until(&mut h, |p, _| p.automation_form.is_none());
+
+    let update = host
+        .requests()
+        .into_iter()
+        .find(|r| r["op"] == "update_automation")
+        .expect("update_automation sent");
+    assert_eq!(update["id"], "auto-edit");
+    let definition = &update["definition"];
+    assert_eq!(definition["name"], "Evening notes");
+    assert_eq!(definition["schedule"]["time"], "19:00");
+    assert_eq!(
+        definition["target"],
+        json!({"kind": "directory", "path": folder})
+    );
+    assert_eq!(definition["harness"], "pi");
+    assert_eq!(definition["catch_up_ms"], 2 * 3_600_000);
+    assert!(
+        !host
+            .requests()
+            .iter()
+            .any(|r| r["op"] == "create_automation")
+    );
+    h.update(|p, _, _| {
+        assert_eq!(
+            p.automations.note.as_ref().map(|(id, message, error)| (
+                id.as_str(),
+                message.as_str(),
+                *error
+            )),
+            Some(("auto-edit", "Saved.", false))
+        );
+        assert_eq!(p.automations.items[0].summary.name, "Evening notes");
+    });
+
+    drop(h);
+    drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
 }
