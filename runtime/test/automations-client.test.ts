@@ -147,24 +147,15 @@ test('an edit before the host handles a scheduled submission invalidates its cla
   assert.equal(occurrences[0].detail, 'Automation changed before submission.');
 });
 
-test('real Runtime gates routing and storage on the flag', async t => {
+test('real Runtime routes automations once its background client starts', async t => {
   const dir = directory(t);
-  const old = process.env.PLAIT_AUTOMATIONS;
+  const runtime = new Runtime(dir, createModels(), new Set());
   try {
-    delete process.env.PLAIT_AUTOMATIONS;
-    const runtime = new Runtime(dir, createModels(), new Set());
-    try {
-      await assert.rejects(runtime.handle({ op: 'list_automations' }), /Unknown operation/);
-      await assert.rejects(runtime.handle({ op: 'admission_info', checkout: dir, poll_id: 'scheduled' }), /admission field/);
-      assert.ok(!existsSync(join(dir, 'automations.sqlite')) && !existsSync(join(dir, 'automations-v2.sqlite')));
-    } finally { await runtime.close(); }
-    process.env.PLAIT_AUTOMATIONS = '1';
-    const enabled = new Runtime(dir, createModels(), new Set());
-    await assert.rejects(enabled.handle({ op: 'list_automations' }), /Unknown operation/);
-    enabled.startBackground(request => enabled.handle(request));
-    try { assert.deepEqual(await enabled.handle({ op: 'list_automations' }), { automations: [] }); }
-    finally { await enabled.close(); }
-  } finally { if (old === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = old; }
+    await assert.rejects(runtime.handle({ op: 'list_automations' }), /Unknown operation/);
+    runtime.startBackground(request => runtime.handle(request));
+    assert.deepEqual(await runtime.handle({ op: 'list_automations' }), { automations: [] });
+    assert.ok(existsSync(join(dir, 'automations-v2.sqlite')));
+  } finally { await runtime.close(); }
 });
 
 test('real placement creates a thread, Run now submits to it, and removal pauses the schedule', async t => {
@@ -173,8 +164,6 @@ test('real placement creates a thread, Run now submits to it, and removal pauses
   mkdirSync(real); mkdirSync(store);
   // Reach the folder through a link, as macOS reaches /private/var through /var.
   const path = join(dir, 'link'); symlinkSync(real, path);
-  const old = process.env.PLAIT_AUTOMATIONS;
-  process.env.PLAIT_AUTOMATIONS = '1';
   const models = createModels(), faux = fauxProvider({ tokensPerSecond: 1e8 });
   faux.setResponses([fauxAssistantMessage('Complete')]);
   models.setProvider(faux.provider);
@@ -222,7 +211,6 @@ test('real placement creates a thread, Run now submits to it, and removal pauses
     assert.equal(runtime.snapshot(thread.id).id, thread.id);
   } finally {
     await runtime.close();
-    if (old === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = old;
   }
 });
 
@@ -288,11 +276,8 @@ test('approval is supplied per submit even when the thread reports Ask', async t
 });
 
 test('reply handles a desktop request directly while a background client awaits its reply', async t => {
-  const old = process.env.PLAIT_AUTOMATIONS;
-  process.env.PLAIT_AUTOMATIONS = '1';
   const runtime = new Runtime(directory(t), createModels(), new Set());
   runtime.startBackground(request => runtime.handle(request));
-  if (old === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = old;
   t.after(() => runtime.close());
   let begin!: () => void, release!: () => void;
   const entered = new Promise<void>(resolve => { begin = resolve; });
@@ -423,9 +408,6 @@ test('a click after a scheduled run was recorded gets its own run, and an edit t
 });
 
 test('a timed-out original cannot enqueue after its retry skips and approval changes', async t => {
-  const previous = process.env.PLAIT_AUTOMATIONS;
-  process.env.PLAIT_AUTOMATIONS = '1';
-  t.after(() => { if (previous === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = previous; });
   const models = createModels();
   models.setProvider(fauxProvider({ tokensPerSecond: 1e8 }).provider);
   const runtime = new Runtime(directory(t), models, new Set(['faux']));
@@ -516,9 +498,8 @@ test('a pending folder probe survives flag-off main recovery without publishing 
   const folder = directory(t), store = directory(t);
   const models = createModels();
   const runtime = new Runtime(store, models, new Set());
-  const old = process.env.PLAIT_AUTOMATIONS, graph = process.env.PLAIT_GRAPH;
+  const graph = process.env.PLAIT_GRAPH;
   delete process.env.PLAIT_GRAPH;
-  process.env.PLAIT_AUTOMATIONS = '1';
   let release!: () => void, begin!: () => void;
   const held = new Promise<void>(resolve => release = resolve);
   const checking = new Promise<void>(resolve => begin = resolve);
@@ -537,22 +518,20 @@ test('a pending folder probe survives flag-off main recovery without publishing 
       definition: { ...definition, target: { kind: 'directory', path: folder } } }) as any;
     await checking;
     assert.equal((await runtime.handle({ op: 'automation_status', id: automation.id }) as any).automation.state, 'preparing');
-    delete process.env.PLAIT_AUTOMATIONS;
-    const disabled = new Runtime(store, models, new Set());
+    const foreground = new Runtime(store, models, new Set());
     try {
-      disabled.startBackground(async () => assert.fail('disabled background request'));
-      await disabled.recover();
-      await disabled.admissions.close();
+      await foreground.recover();
+      await foreground.admissions.close();
       const { Admissions } = await previousRuntime('admission.ts');
       let effects = 0;
       const recordEffect = () => { effects++; throw Error('Unexpected placement'); };
-      const recovered = new Admissions(disabled.store, { handle: recordEffect }, {}, recordEffect, () => false);
+      const recovered = new Admissions(foreground.store, { handle: recordEffect }, {}, recordEffect, () => false);
       await recovered.close();
       assert.equal(effects, 0);
       for (const table of ['thread_admissions', 'threads'])
-        assert.equal(disabled.store.db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 0);
-      assert.equal(disabled.store.db.prepare("SELECT name FROM sqlite_master WHERE name='automation_admission_probes'").get(), undefined);
-    } finally { await disabled.close(); }
+        assert.equal(foreground.store.db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 0);
+      assert.equal(foreground.store.db.prepare("SELECT name FROM sqlite_master WHERE name='automation_admission_probes'").get(), undefined);
+    } finally { await foreground.close(); }
     await exec('/usr/bin/git', ['init', '-q', folder]);
     release();
     await Promise.all(runtime['automations']!['placements'].values());
@@ -562,7 +541,6 @@ test('a pending folder probe survives flag-off main recovery without publishing 
   } finally {
     release();
     await runtime.close();
-    if (old === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = old;
     if (graph === undefined) delete process.env.PLAIT_GRAPH; else process.env.PLAIT_GRAPH = graph;
   }
 });
@@ -592,8 +570,6 @@ test('an unsubmitted earlier claim is retired when a newer hour is claimed', asy
 test('Git initialized after the placement preflight leaves no recoverable in-place plan', async t => {
   const folder = directory(t);
   const runtime = new Runtime(directory(t), createModels(), new Set());
-  const old = process.env.PLAIT_AUTOMATIONS;
-  process.env.PLAIT_AUTOMATIONS = '1';
   try {
     const handle = runtime.handle.bind(runtime);
     let changed = false;
@@ -615,7 +591,6 @@ test('Git initialized after the placement preflight leaves no recoverable in-pla
       assert.equal(runtime.store.db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 0);
   } finally {
     await runtime.close();
-    if (old === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = old;
   }
 });
 

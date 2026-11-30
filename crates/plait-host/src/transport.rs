@@ -216,13 +216,9 @@ pub fn serve(
     if unsafe { libc::fcntl(notify_writer.as_raw_fd(), libc::F_SETFD, 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    let automations = std::env::var_os("PLAIT_AUTOMATIONS").as_deref() == Some("1".as_ref());
-    let background =
-        automations || std::env::var_os("PLAIT_GRAPH").as_deref() == Some("1".as_ref());
     let mut command = Command::new(node);
-    if background {
-        command.env("PLAIT_BACKGROUND_SOCKET", &socket_path);
-    }
+    // Automations always send their background requests through this socket.
+    command.env("PLAIT_BACKGROUND_SOCKET", &socket_path);
     command
         .arg("--disable-warning=ExperimentalWarning")
         .arg(runtime)
@@ -271,7 +267,7 @@ pub fn serve(
     let listener = UnixListener::bind(&socket_path)?;
     fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
     // Release the recovered sidecar after its owner-only listener is ready.
-    let supported = background && ready["result"]["background_socket_v1"] == true;
+    let supported = ready["result"]["background_socket_v1"] == true;
     if supported {
         notify_reader.write_all(b"R")?;
     }
@@ -294,7 +290,7 @@ pub fn serve(
         let clients = Arc::clone(&clients);
         let notifications = Arc::clone(&notifications);
         thread::spawn(move || {
-            let _ = connection(socket, &sidecar, &notifications, automations && supported);
+            let _ = connection(socket, &sidecar, &notifications, supported);
             clients.fetch_sub(1, Ordering::Relaxed);
         });
     }
@@ -338,6 +334,7 @@ fn connection(
     mut socket: UnixStream,
     sidecar: &Mutex<Sidecar>,
     notifications: &Arc<Notifications>,
+    // The sidecar serves background requests, which automations need.
     automations: bool,
 ) -> io::Result<()> {
     local_socket::require_same_user(&socket)?;

@@ -26,7 +26,7 @@ export function queueRequest(input: unknown): Record<string, any> {
     checkout_queue: ['thread_id'], cancel_checkout_wait: ['thread_id','request_id'], resume_checkout_queue: ['thread_id'],
     watch_threads_queue: ['archived'], list_threads_queue: ['archived','checkout','limit','cursor'],
   };
-  if (process.env.PLAIT_AUTOMATIONS === '1' || process.env.PLAIT_GRAPH === '1') fields.submit_checkout.push('expect');
+  fields.submit_checkout.push('expect');
   if (Object.keys(value).some(key => key !== 'op' && !fields[value.op].includes(key))) fail('invalid_request', 'Unknown checkout queue field.');
   if (value.op === 'submit_checkout') {
     const { expect, ...submit } = value;

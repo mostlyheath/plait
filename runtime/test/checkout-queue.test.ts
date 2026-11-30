@@ -202,20 +202,10 @@ test('enqueue refuses changed command policy or harness mode without recording a
   }
 });
 
-test('submit_checkout accepts expect only with a background feature enabled', t => {
-  const env = { ...process.env };
-  delete env.PLAIT_AUTOMATIONS;
-  delete env.PLAIT_GRAPH;
-  const previous = process.env;
-  process.env = env;
-  t.after(() => { process.env = previous; });
+test('submit_checkout accepts expect', () => {
   const request = { ...queue('thread', 'request'), expect: {} };
-  assert.throws(() => queueRequest(request), { code: 'invalid_request', message: 'Unknown checkout queue field.' });
-  for (const flag of ['PLAIT_AUTOMATIONS', 'PLAIT_GRAPH']) {
-    env[flag] = '1';
-    assert.deepEqual(queueRequest(request), request);
-    delete env[flag];
-  }
+  assert.deepEqual(queueRequest(request), request);
+  assert.throws(() => queueRequest({ ...request, other: 1 }), { code: 'invalid_request', message: 'Unknown checkout queue field.' });
 });
 
 test('a background snapshot reads a Codex thread while its catalog refresh is pending', async t => {
@@ -226,10 +216,7 @@ test('a background snapshot reads a Codex thread while its catalog refresh is pe
   h.runtime.store.save(snapshot);
   const read = { op: 'stored_thread', protocol_version: 6, thread_id: id };
   assert.equal((await h.runtime.reply(read)).error?.code, 'invalid_request');
-  const previous = process.env.PLAIT_AUTOMATIONS;
-  process.env.PLAIT_AUTOMATIONS = '1';
-  try { h.runtime.startBackground(request => h.runtime.handle(request)); }
-  finally { if (previous === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = previous; }
+  h.runtime.startBackground(request => h.runtime.handle(request));
 
   const pending = barrier();
   const entry = t.mock.method(h.runtime.codex, 'entry', () => pending.waiting);
@@ -243,7 +230,7 @@ test('a background snapshot reads a Codex thread while its catalog refresh is pe
   } finally { pending.release(); await foreground; }
 });
 
-test('submit_checkout keeps the pre-identity snapshot until a background feature is active', async t => {
+test('submit_checkout keeps the pre-identity snapshot until the background client starts', async t => {
   const h = await fixture(t);
   const id = await thread(h.runtime, h.root, 'title-race');
   const lease = await acquireCheckout(h.root);
@@ -258,10 +245,7 @@ test('submit_checkout keeps the pre-identity snapshot until a background feature
   try {
     await h.runtime.handle(queue(id, 'first', 'Fallback title'));
     assert.equal(h.runtime.store.get(id).title, 'Fallback title');
-    const previous = process.env.PLAIT_AUTOMATIONS;
-    process.env.PLAIT_AUTOMATIONS = '1';
-    try { h.runtime.startBackground(request => h.runtime.handle(request)); }
-    finally { if (previous === undefined) delete process.env.PLAIT_AUTOMATIONS; else process.env.PLAIT_AUTOMATIONS = previous; }
+    h.runtime.startBackground(request => h.runtime.handle(request));
     await h.runtime.handle(queue(id, 'second'));
     assert.equal(h.runtime.store.get(id).title, 'Generated title');
   } finally { await lease.close(); }

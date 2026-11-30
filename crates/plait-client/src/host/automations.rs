@@ -8,7 +8,7 @@ fn invalid() -> Error {
     Error::Protocol("Invalid automation reply from host. Refresh before trying again.".into())
 }
 
-/// Hosts that predate automations or run without `PLAIT_AUTOMATIONS=1` reject
+/// Hosts that predate automations reject
 /// `list_automations` with `invalid_request`.
 pub fn is_unsupported(error: &Error) -> bool {
     matches!(error, Error::Rejected(reason) if reason.code == "invalid_request")
