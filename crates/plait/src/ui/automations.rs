@@ -81,7 +81,7 @@ fn occurrence_note(outcome: OccurrenceOutcome, detail: Option<&str>) -> (String,
 
 impl Plait {
     /// Probes and refreshes the host's automations list on the background executor.
-    /// Older hosts and hosts without `PLAIT_AUTOMATIONS=1` return `Ok(None)`, hiding the section.
+    /// Hosts older than automations return `Ok(None)`, hiding the section.
     pub(super) fn refresh_automations(&mut self, cx: &mut Context<Self>) {
         if !self.host.connection.connected {
             return;

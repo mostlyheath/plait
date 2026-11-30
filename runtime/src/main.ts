@@ -5,10 +5,9 @@ import { piProviders } from './pi-providers.ts';
 import { serve } from './stdio.ts';
 import { hostClient } from './host-client.ts';
 
-const background = process.env.PLAIT_GRAPH === '1' || process.env.PLAIT_AUTOMATIONS === '1';
-const socket = background && process.env.PLAIT_BACKGROUND_SOCKET;
-// Only an opted-in runtime consumes the socket path; otherwise the environment is left as main left it.
-if (background) delete process.env.PLAIT_BACKGROUND_SOCKET;
+const socket = process.env.PLAIT_BACKGROUND_SOCKET;
+// Commands the runtime starts never inherit the socket path.
+delete process.env.PLAIT_BACKGROUND_SOCKET;
 const source = piProviders();
 const registry = await source.load();
 const runtime = new Runtime(process.argv[2], registry.models, registry.authenticated);

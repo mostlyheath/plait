@@ -1,6 +1,6 @@
 # Automations
 
-**The host scheduler is built behind `PLAIT_AUTOMATIONS=1`, off by default and not ready to turn on: issues labelled [`blocks-flag`](https://github.com/mostlyheath/plait/issues?q=label%3Ablocks-flag) must be resolved before rollout. The desktop controls below are built behind the same flag, except where marked planned.** The project owner agreed the product
+**Built and on for every host from v0.1.0-preview.87, except where marked planned.** A host older than that has no automations, and the desktop hides the section for it. The project owner agreed the product
 decisions and the host contract below. Each pull request that changes storage
 or the protocol still needs its independent review (see
 [Contributing](../CONTRIBUTING.md)).
@@ -88,8 +88,8 @@ weekday at 9") lets the agent draft an automation with its `draft_automation`
 tool. The draft shows in the thread with its name and schedule, and
 **Review and create…** opens the form filled with the draft's name,
 instructions, schedule and catch-up window, and the thread's project, harness
-and model. Nothing is scheduled until you press **Create**. The tool exists only
-with automations turned on, and never in an automation's own thread, so a
+and model. Nothing is scheduled until you press **Create**. The tool is never
+offered in an automation's own thread, so a
 scheduled run cannot draft another automation. Runs in a detached runner (`PLAIT_DETACHED_RUNNERS`) are not offered it yet. A draft whose arguments are too
 long for the host to keep whole shows as text, without the button.
 

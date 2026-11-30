@@ -205,7 +205,7 @@ export class Runtime {
         id => this.store.refreshRootIdentity(id, this.store.get(id).checkout),
         (id, request) => this.store.waiters.get(id, request), id => this.store.rootIdentity(id));
     }
-    if (process.env.PLAIT_AUTOMATIONS === '1') {
+    {
       this.automations = new Automations(this.directory, send,
         (id, request) => this.store.waiters.get(id, request)?.kind === 'checkout',
         checkout => this.admissions.info(checkout), async request => {

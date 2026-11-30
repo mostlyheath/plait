@@ -76,7 +76,7 @@ test('foreground status stays available without a background readiness signal', 
     execFileSync(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), store], {
       stdio: [input.fd, output.fd, 'inherit', channel.fd], timeout: 15000,
       env: { ...process.env, PLAIT_NOTIFY_FD: '3', PLAIT_BACKGROUND_SOCKET: join(store, 'unused.sock'),
-        PLAIT_GRAPH: '1', PLAIT_AUTOMATIONS: '0' }
+        PLAIT_GRAPH: '1' }
     });
     const lines = (await readFile(replies, 'utf8')).trimEnd().split('\n');
     assert.deepEqual(lines.map(line => JSON.parse(line).ok), [true, true]);

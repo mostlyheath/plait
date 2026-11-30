@@ -115,8 +115,7 @@ Automations persist each occurrence claim and revision before submission. The
 submit carries `expect.claim` with its request ID and revision. At enqueue, the
 automation service checks that the claim is pending for this thread, the revision
 is current, and the message approval matches the saved definition. A stale claim
-returns `conflict`. The host accepts `expect` only with `PLAIT_AUTOMATIONS=1`
-or `PLAIT_GRAPH=1`. Each supplied settings field
+returns `conflict`. Each supplied settings field
 (`command_policy`, `harness`, `provider`, `model_id`, `mode`, `thinking`, or
 `approval`) must match the current setting before a new message is enqueued.
 Mode and thinking accept null. Approval compares the thread setting, while
