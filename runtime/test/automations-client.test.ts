@@ -1,7 +1,7 @@
 import { fixtureDirectorySync } from './support/temp.ts';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { existsSync, mkdirSync, realpathSync, symlinkSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, mkdirSync, realpathSync, symlinkSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,7 +156,7 @@ test('real Runtime gates routing and storage on the flag', async t => {
     try {
       await assert.rejects(runtime.handle({ op: 'list_automations' }), /Unknown operation/);
       await assert.rejects(runtime.handle({ op: 'admission_info', checkout: dir, poll_id: 'scheduled' }), /admission field/);
-      assert.ok(!existsSync(join(dir, 'automations.sqlite')));
+      assert.ok(!existsSync(join(dir, 'automations.sqlite')) && !existsSync(join(dir, 'automations-v2.sqlite')));
     } finally { await runtime.close(); }
     process.env.PLAIT_AUTOMATIONS = '1';
     const enabled = new Runtime(dir, createModels(), new Set());
@@ -407,20 +407,19 @@ test('retrying an old manual claim leaves the next due occurrence available', as
   assert.deepEqual(occurrences.map((r: any) => r.request_id), [c.id + '-' + c.due, first.occurrence.request_id]);
 });
 
-test('a click received on the last millisecond joins the saved occurrence even after dispatch is delayed', async t => {
+test('a click after a scheduled run was recorded gets its own run, and an edit that overtook a click refuses it', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2025, 0, 1, 8, 50) });
-  const c = await client(t, undefined, { ...definition, target: { kind: 'project', checkout: '/project' }, catch_up_ms: 1000 });
+  const settings = { ...definition, target: { kind: 'project', checkout: '/project' }, catch_up_ms: 1000 };
+  const c = await client(t, undefined, settings);
   t.mock.timers.setTime(c.due);
   await c.tick(c.due);
+  t.mock.timers.setTime(c.due + 500);
+  const after = await c.handle('run_automation_now', { id: c.id, request_id: 'after-run', received_at_ms: c.due + 500 });
+  assert.match(after.occurrence.request_id, /^manual-/);
   t.mock.timers.setTime(c.due + 21_200);
-  await c.handle('update_automation', { id: c.id, definition: { ...definition, target: { kind: 'project', checkout: '/project' }, name: 'Renamed', catch_up_ms: 0 } });
-  const { occurrence } = await c.handle('run_automation_now', { id: c.id, request_id: 'delayed-click', received_at_ms: c.due + 1000 });
-  assert.equal(occurrence.outcome, 'queued');
-  assert.equal(occurrence.request_id, c.id + '-' + c.due);
-  assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 1);
-  t.mock.timers.setTime(c.due + 21_201);
-  const later = await c.handle('run_automation_now', { id: c.id, request_id: 'later-click', received_at_ms: Date.now() });
-  assert.match(later.occurrence.request_id, /^manual-/);
+  await c.handle('update_automation', { id: c.id, definition: { ...settings, name: 'Renamed', catch_up_ms: 0 } });
+  await assert.rejects(c.handle('run_automation_now', { id: c.id, request_id: 'delayed-click', received_at_ms: c.due + 1000 }),
+    (error: HostError) => error.code === 'conflict');
 });
 
 test('a timed-out original cannot enqueue after its retry skips and approval changes', async t => {
@@ -493,66 +492,6 @@ test('a saved scheduled click retried before the timer only launches the newer h
   await c.tick(later);
   assert.deepEqual(c.requests.filter(r => r.op === 'submit_checkout').map(r => r.request_id),
     [c.id + '-' + (c.due + 3_600_000)]);
-});
-
-test('six-column migration saves the window and permits five-value startup inserts', async t => {
-  const c = await client(t, undefined, { ...definition, catch_up_ms: 1000 });
-  await c.tick(c.due);
-  const db = new DatabaseSync(join(c.dir, 'automations.sqlite'));
-  try {
-    db.exec('ALTER TABLE automation_claims ADD COLUMN catch_up_ms INTEGER; UPDATE automation_claims SET catch_up_ms=1000; DROP TABLE automation_claim_windows');
-    await c.restart();
-    assert.equal(db.prepare('PRAGMA table_info(automation_claims)').all().length, 5);
-    assert.equal(db.prepare('SELECT catch_up_ms FROM automation_claim_windows WHERE id=?').get(c.id + '-' + c.due)?.catch_up_ms, 1000);
-    db.exec((await previousRuntime('automations/schema-five.ts')).schema);
-  } finally { db.close(); }
-});
-
-for (const known of [false, true]) test(`rollback prevents a second submission with a ${known ? 'known' : 'missing'} window`, async t => {
-  const settings = { ...definition, target: { kind: 'project', checkout: '/project' }, catch_up_ms: 1000 };
-  const c = await client(t, undefined, settings);
-  await c.tick(c.due);
-  if (!known) {
-    const db = new DatabaseSync(join(c.dir, 'automations.sqlite'));
-    db.exec('DELETE FROM automation_claim_windows');
-    db.close();
-    await c.restart();
-  }
-  await c.handle('update_automation', { id: c.id, definition: { ...settings, catch_up_ms: 0 } });
-  const click = () => c.handle('run_automation_now', { id: c.id, request_id: 'rollback', received_at_ms: c.due + 500 });
-  if (!known) {
-    await assert.rejects(click(), /window.*unknown/);
-    await assert.rejects(click(), /window.*unknown/);
-  }
-  await c.restart((await previousRuntime('automations/service.ts')).Automations);
-  if (!known) {
-    const replay = await click();
-    assert.equal(replay.occurrence.request_id, c.id + '-' + c.due);
-    assert.equal(replay.occurrence.outcome, 'queued');
-  }
-  const fresh = await c.handle('run_automation_now', { id: c.id, request_id: 'after-rollback', received_at_ms: c.due + 500 });
-  assert.equal(fresh.occurrence.outcome, 'skipped');
-  assert.ok(fresh.occurrence.detail.includes(c.id + '-' + c.due));
-  const repeated = await c.handle('run_automation_now', { id: c.id, request_id: 'after-rollback', received_at_ms: c.due + 501 });
-  assert.equal(repeated.occurrence.request_id, c.id + '-' + c.due);
-  assert.equal(repeated.occurrence.outcome, 'queued');
-  await c.tick(c.due + 501);
-  assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 1);
-});
-
-test('rollback recovery reads a definitive receipt for a legacy claim without a window', async t => {
-  const c = await client(t, r => { if (r.op === 'stored_thread') throw Error('offline'); });
-  await assert.rejects(c.tick(c.due), /offline/);
-  const db = new DatabaseSync(join(c.dir, 'automations.sqlite'));
-  try {
-    db.exec('DELETE FROM automation_claim_windows');
-    await c.restart();
-    await c.restart((await previousRuntime('automations/service.ts')).Automations);
-    await c.tick(c.due + 500);
-    const { occurrences } = await c.handle('get_automation', { id: c.id });
-    assert.deepEqual(occurrences.map((r: any) => r.outcome), ['missed']);
-    assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 0);
-  } finally { db.close(); }
 });
 
 test('a scheduled checkout check can stay busy while status is served', async t => {
@@ -638,41 +577,16 @@ test('a fresh click received before the hour and dispatched after it runs only t
   assert.deepEqual(c.requests.filter(r => r.op === 'submit_checkout').map(r => r.request_id), [c.id + '-' + next]);
 });
 
-test('the previous timer retires an unsubmitted known claim when it claims a newer hour', async t => {
+test('an unsubmitted earlier claim is retired when a newer hour is claimed', async t => {
   let offline = true;
   const c = await client(t, r => { if (offline && r.op === 'stored_thread') throw Error('offline'); },
     { ...definition, catch_up_ms: 7_200_000, target: { kind: 'project', checkout: '/project' } });
   await assert.rejects(c.tick(c.due), /offline/);
-  await c.restart((await previousRuntime('automations/service.ts')).Automations);
+  await c.restart();
   offline = false;
   const next = c.due + 3_600_000;
   await c.tick(next);
   assert.deepEqual(c.requests.filter(r => r.op === 'submit_checkout').map(r => r.request_id), [c.id + '-' + next]);
-});
-
-test('a longer edited window still permits a fresh manual turn after rollback', async t => {
-  const settings = { ...definition, catch_up_ms: 100, target: { kind: 'project', checkout: '/project' } };
-  const c = await client(t, undefined, settings);
-  await c.tick(c.due);
-  await c.handle('update_automation', { id: c.id, definition: { ...settings, catch_up_ms: 1000 } });
-  await c.restart((await previousRuntime('automations/service.ts')).Automations);
-  const { occurrence } = await c.handle('run_automation_now', { id: c.id, request_id: 'fresh', received_at_ms: c.due + 101 });
-  await c.tick(c.due + 101);
-  assert.match(occurrence.request_id, /^manual-/);
-  assert.deepEqual(c.requests.filter(r => r.op === 'submit_checkout').map(r => r.request_id), [c.id + '-' + c.due, occurrence.request_id]);
-});
-
-test('an upgraded legacy click replays its saved receipt with an unknown window', async t => {
-  const c = await client(t, undefined, { ...definition, target: { kind: 'project', checkout: '/project' } });
-  await c.tick(c.due);
-  const click = () => c.handle('run_automation_now', { id: c.id, request_id: 'legacy', received_at_ms: c.due });
-  const receipt = await click();
-  const db = new DatabaseSync(join(c.dir, 'automations.sqlite'));
-  db.exec('DELETE FROM automation_claim_windows');
-  db.close();
-  await c.restart();
-  assert.deepEqual(await click(), receipt);
-  assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 1);
 });
 
 test('Git initialized after the placement preflight leaves no recoverable in-place plan', async t => {
@@ -705,25 +619,7 @@ test('Git initialized after the placement preflight leaves no recoverable in-pla
   }
 });
 
-test('acknowledged directory creation is protected before the first background step', async t => {
-  const store = directory(t), folder = directory(t);
-  const service = new Automations(store, async request => {
-    assert.equal(request.op, 'advance_automation_placement');
-  }, undefined, undefined, async () => assert.fail('placement step was never granted'));
-  const { automation } = await service.handle({ op: 'create_automation', request_id: 'folder',
-    definition: { ...definition, target: { kind: 'directory', path: folder } } }) as any;
-  await service.close();
-  const requests: unknown[] = [];
-  const Old = (await previousRuntime('automations/service.ts')).Automations;
-  const old = new Old(store, async (request: unknown) => { requests.push(request); });
-  try {
-    const status = await old.handle({ op: 'automation_status', id: automation.id });
-    assert.equal(status.automation.state, 'failed');
-  } finally { await old.close(); }
-  assert.deepEqual(requests, []);
-});
-
-test('rollback reconciles a lost accepted reply before retiring the earlier hour', async t => {
+test('a lost accepted reply is reconciled before the earlier hour is retired', async t => {
   const c = await client(t, r => {
     if (r.op === 'submit_checkout' && r.request_id === c.id + '-' + c.due) {
       c.accepted.add(String(r.request_id));
@@ -731,7 +627,7 @@ test('rollback reconciles a lost accepted reply before retiring the earlier hour
     }
   });
   await assert.rejects(c.tick(c.due), /lost accepted reply/);
-  await c.restart((await previousRuntime('automations/service.ts')).Automations);
+  await c.restart();
   const next = c.due + 3_600_000;
   await c.tick(next);
   const { occurrences, automation } = await c.handle('get_automation', { id: c.id });
@@ -742,41 +638,117 @@ test('rollback reconciles a lost accepted reply before retiring the earlier hour
     [c.due, next].map(due => c.id + '-' + due));
 });
 
-test('rollback binds overlapping saved windows to the latest matching hour', async t => {
-  const settings = { ...definition, catch_up_ms: 7_200_000, target: { kind: 'project', checkout: '/project' } };
-  const c = await client(t, undefined, settings);
-  await c.tick(c.due);
-  const next = c.due + 3_600_000;
-  const edit = (window: number) => c.handle('update_automation', { id: c.id, definition: { ...settings, catch_up_ms: window } });
-  await edit(60_000);
-  await c.tick(next);
-  await edit(5_400_000);
-  await c.restart((await previousRuntime('automations/service.ts')).Automations);
-  for (const [offset, due] of [[10, next], [60_001, c.due]]) {
-    const click = () => c.handle('run_automation_now', { id: c.id, request_id: 'fresh-' + offset, received_at_ms: next + offset });
-    const first = await click();
-    assert.equal(first.occurrence.detail, 'Scheduled occurrence already claimed: ' + c.id + '-' + due);
-    assert.equal((await click()).occurrence.request_id, c.id + '-' + due);
-  }
-  assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 2);
+
+// The first build's tables. Every earlier build kept these columns.
+const legacySchema = `
+CREATE TABLE automation_creations (id TEXT PRIMARY KEY, definition TEXT);
+CREATE TABLE automations (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL UNIQUE, definition TEXT NOT NULL,
+  revision INTEGER NOT NULL, state TEXT NOT NULL, pause_reason TEXT, cursor INTEGER NOT NULL, missed_count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE automation_placements (id TEXT PRIMARY KEY, cursor INTEGER NOT NULL, submitted INTEGER NOT NULL DEFAULT 0, error TEXT);
+CREATE TABLE automation_clicks (automation_id TEXT NOT NULL, click TEXT NOT NULL, request_id TEXT NOT NULL, due INTEGER NOT NULL,
+  PRIMARY KEY(automation_id, click));
+CREATE TABLE automation_occurrences (automation_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL,
+  due INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT, PRIMARY KEY(automation_id, request_id));
+CREATE TABLE automation_claims (id TEXT PRIMARY KEY, automation_id TEXT NOT NULL, occurrence INTEGER, due INTEGER NOT NULL,
+  revision INTEGER NOT NULL);
+`;
+
+test('an earlier store is imported once and set aside, and a store an older build makes later is ignored', async t => {
+  const dir = directory(t), hour = 3_600_000, due = Date.UTC(2025, 0, 1, 9);
+  t.mock.timers.enable({ apis: ['Date'], now: due + 60_000 });
+  const legacy = new DatabaseSync(join(dir, 'automations.sqlite'));
+  legacy.exec(legacySchema);
+  const saved = JSON.stringify({ ...definition, catch_up_ms: 1_800_000 });
+  legacy.prepare('INSERT INTO automation_creations VALUES (?,?)').run('a', saved);
+  legacy.prepare("INSERT INTO automations VALUES ('a','thread',?,1,'active',NULL,?,0)").run(saved, due - hour);
+  legacy.prepare("INSERT INTO automation_occurrences VALUES ('a',?,1,?,'queued',NULL)").run('a-' + due, due);
+  legacy.prepare("INSERT INTO automation_claims VALUES (?, 'a', ?, ?, 1)").run('a-' + due, due, due);
+  legacy.prepare("INSERT INTO automation_clicks VALUES ('a', 'joined', ?, ?)").run('a-' + due, due);
+  legacy.close();
+  const submits: unknown[] = [];
+  const send = async (r: Record<string, unknown>) => {
+    if (r.op === 'submit_checkout') submits.push(r.request_id);
+    if (r.op === 'stored_thread') return { thread: { checkout: '/project', model: { provider: 'faux', model_id: 'faux-1' } } };
+    if (r.op === 'admission_info') return { busy: false };
+    if (r.op === 'command_policy') return { policy: 'trusted' };
+    return {};
+  };
+  let service = new Automations(dir, send);
+  assert.ok(!existsSync(join(dir, 'automations.sqlite')) && existsSync(join(dir, 'automations.sqlite.imported')));
+  const { automation, occurrences } = await service.handle({ op: 'get_automation', id: 'a' }) as any;
+  assert.equal(automation.cursor, due);
+  assert.deepEqual(occurrences.map((o: any) => o.request_id), ['a-' + due]);
+  // A click that joined the imported hour returns its receipt instead of running again.
+  const repeated = await service.handle({ op: 'run_automation_now', id: 'a', request_id: 'joined', received_at_ms: due }) as any;
+  assert.deepEqual([repeated.occurrence.request_id, repeated.occurrence.outcome], ['a-' + due, 'queued']);
+  // The imported hour already ran; only the next one is submitted.
+  await service.tick(due + 60_000);
+  t.mock.timers.setTime(due + hour);
+  await service.tick(due + hour);
+  assert.deepEqual(submits, ['a-' + (due + hour)]);
+  await service.close();
+  // An older build after a rollback makes a fresh automations.sqlite. This build never reads it.
+  const rollback = new DatabaseSync(join(dir, 'automations.sqlite'));
+  rollback.exec(legacySchema);
+  rollback.prepare("INSERT INTO automations VALUES ('b','other',?,1,'active',NULL,0,0)").run(saved);
+  rollback.close();
+  service = new Automations(dir, send);
+  try {
+    const { automations } = await service.handle({ op: 'list_automations' }) as any;
+    assert.deepEqual(automations.map((a: any) => a.id), ['a']);
+    assert.ok(existsSync(join(dir, 'automations.sqlite')));
+  } finally { await service.close(); }
 });
 
-test('fresh clicks and rollback redirects seek the saved window boundary', async t => {
-  const c = await client(t);
-  await c.tick(c.due);
-  const prepare = t.mock.method(DatabaseSync.prototype, 'prepare');
-  await c.handle('run_automation_now', { id: c.id, request_id: 'fresh', received_at_ms: c.due + 1 });
-  const lookup = prepare.mock.calls.map(call => String(call.arguments[0])).find(sql => sql.includes('FROM automation_click_ranges'));
-  prepare.mock.restore();
-  assert.ok(lookup);
-  const db = new DatabaseSync(join(c.dir, 'automations.sqlite'));
+for (const kind of ['wrong tables', 'not a database']) test(`an earlier store with ${kind} is left in place and the host starts empty`, async t => {
+  const dir = directory(t), path = join(dir, 'automations.sqlite');
+  if (kind === 'not a database') writeFileSync(path, 'not sqlite '.repeat(100));
+  else { const legacy = new DatabaseSync(path); legacy.exec('CREATE TABLE automations (id TEXT)'); legacy.close(); }
+  const errors = t.mock.method(console, 'error', () => {});
+  for (let start = 0; start < 2; start++) {
+    const service = new Automations(dir, async () => ({}));
+    try {
+      assert.deepEqual(await service.handle({ op: 'list_automations' }), { automations: [] });
+      assert.ok(existsSync(path));
+    } finally { await service.close(); }
+  }
+  // Tried once; a later start does not try again.
+  assert.equal(errors.mock.callCount(), 1);
+});
+
+test('a locked earlier store is imported at the next start', async t => {
+  const dir = directory(t), path = join(dir, 'automations.sqlite');
+  const legacy = new DatabaseSync(path);
+  legacy.exec(legacySchema);
+  legacy.prepare('INSERT INTO automation_creations VALUES (?,?)').run('a', JSON.stringify(definition));
+  legacy.exec('BEGIN EXCLUSIVE');
+  const errors = t.mock.method(console, 'error', () => {});
+  const exec = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, 'exec', function (this: DatabaseSync, sql: string) {
+    // Keep the test fast: the real wait is five seconds.
+    return exec.call(this, sql.replace('busy_timeout=5000', 'busy_timeout=1'));
+  });
+  let service = new Automations(dir, async () => ({}));
+  await service.close();
+  assert.equal(errors.mock.callCount(), 1);
+  legacy.exec('ROLLBACK');
+  legacy.close();
+  service = new Automations(dir, async () => ({}));
   try {
-    const plan = db.prepare('EXPLAIN QUERY PLAN ' + lookup).all(c.id, c.due);
-    assert.ok(plan.some(row => /SEARCH automation_click_ranges .*automation_id=.*start</.test(String(row.detail))));
-    assert.ok(plan.every(row => !/SCAN|TEMP B-TREE/.test(String(row.detail))));
-    const program = db.prepare('EXPLAIN INSERT INTO automation_clicks VALUES (?,?,?,?)').all(c.id, 'rollback', 'manual-click', c.due);
-    const trigger = program.slice(program.findIndex(row => row.p4 === '-- TRIGGER automation_rollback_click'));
-    assert.ok(trigger.some(row => row.opcode === 'SeekLE'));
-    assert.ok(!trigger.some(row => ['Sort', 'SorterOpen', 'OpenAutoindex'].includes(String(row.opcode))));
-  } finally { db.close(); }
+    assert.ok(existsSync(path + '.imported'));
+  } finally { await service.close(); }
+});
+
+test('a scheduled run and a Run now claim left after restart start one at a time', async t => {
+  let offline = true;
+  const c = await client(t, r => { if (offline && r.op === 'stored_thread') throw Error('offline'); },
+    { ...definition, catch_up_ms: 7_200_000, target: { kind: 'project', checkout: '/project' } });
+  await assert.rejects(c.handle('run_automation_now', { id: c.id, request_id: 'early', received_at_ms: c.due - 60_000 })
+    .then(() => c.tick(c.due)), /offline/);
+  await c.restart();
+  offline = false;
+  await c.tick(c.due + 60_000);
+  const { occurrences } = await c.handle('get_automation', { id: c.id });
+  assert.deepEqual(occurrences.map((o: any) => o.outcome).sort(), ['queued', 'skipped']);
+  assert.equal(c.requests.filter(r => r.op === 'submit_checkout').length, 1);
 });
