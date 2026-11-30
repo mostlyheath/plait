@@ -149,9 +149,18 @@ before it runs.
 
 The host owns automations. The desktop is a client of them, like threads.
 
-- **Storage:** `STORE/automations.sqlite` holds definitions, their thread IDs,
+- **Storage:** `STORE/automations-v2.sqlite` holds definitions, their thread IDs,
   schedule start times, occurrence claims, click IDs and receipts. The ordinary host store owns
   the thread and its turn history.
+- **Earlier stores and rollback:** builds before this one used
+  `STORE/automations.sqlite`. On its first start this build imports the
+  definitions, pending placements and receipts from it, then renames it to
+  `automations.sqlite.imported`. Each schedule resumes after its latest receipt.
+  If the host rolls back to an older build, that build finds no automations, so
+  nothing runs until the newer build is back. Automations made while rolled back
+  stay in the older build's file and are not imported. An earlier store that
+  cannot be read is left where it is, and the host starts with no automations.
+  One that is locked is tried again at the next start.
 - **Creation:** `create_automation` takes a creation request ID and a definition.
   It persists the definition and returns `state: "preparing"` and
   `admission_request_id` immediately. The service requests worktree placement
@@ -171,19 +180,21 @@ The host owns automations. The desktop is a client of them, like threads.
   takes the checkout during admission, the message waits with its saved
   approval and command policy. Desktop requests continue during that wait.
   A missing or replaced checkout pauses the schedule.
-- **Run now:** when an occurrence is due within the catch-up window, the click
-  uses that occurrence's scheduled request ID. If the host accepts it and
-  restarts before saving the automation receipt, catch-up can submit the same
-  ID safely. A click delivered after the scheduled receipt was saved returns
-  that receipt if the host received the click within the catch-up window in effect when the occurrence was claimed.
-  A retry of an already recorded click returns its receipt even if the original window is unknown.
-  When an older store has no record of the window and the match is uncertain, Run now returns a conflict. After downgrade, a manual click overlapping a protected occurrence can return a skipped receipt identifying the scheduled claim.
-  Edits preserve that receipt. If an edit overtakes a click and the host cannot
-  match it to an occurrence, Run now returns a conflict.
-  Other clicks create manual claims. The host saves the click and claim in
-  one transaction before submission. A retry looks up the original click,
-  even when another occurrence has since become due. Claims and receipts
-  track progress from the schedule start time.
+- **Run now:** the host saves the click ID and its claim in one transaction
+  before anything is submitted. Repeating a click ID returns its original claim,
+  or its receipt once there is one.
+  - If a scheduled occurrence is due within its catch-up window and has no
+    receipt yet, the click joins it and uses its scheduled request ID. A click
+    received just before the hour and handled after it joins that hour, so it
+    runs once.
+  - Otherwise the click gets its own claim, even right after a scheduled run
+    was recorded. If that run is still working, the click's run is skipped
+    because the checkout is busy.
+  - A click received before an edit that the host handles after it returns a
+    conflict.
+  - One run starts at a time for each automation. A second claim that becomes
+    ready while one is starting is recorded as skipped.
+
   Run now returns the claim ID as `occurrence.request_id` with outcome
   `pending` while work is outstanding. Read the final receipt with
   `get_automation`, or repeat the same click ID.
