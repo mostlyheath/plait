@@ -90,7 +90,7 @@ tool. The draft shows in the thread with its name and schedule, and
 instructions, schedule and catch-up window, and the thread's project, harness
 and model. Nothing is scheduled until you press **Create**. The tool exists only
 with automations turned on, and never in an automation's own thread, so a
-scheduled run cannot draft another automation. A draft whose arguments are too
+scheduled run cannot draft another automation. Runs in a detached runner (`PLAIT_DETACHED_RUNNERS`) are not offered it yet. A draft whose arguments are too
 long for the host to keep whole shows as text, without the button.
 
 ### When it needs you

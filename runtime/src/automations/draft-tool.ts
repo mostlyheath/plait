@@ -50,9 +50,8 @@ export function checkDraft(input: unknown, now = Date.now()): { draft: Draft; te
   if (catchUp !== undefined && (!Number.isSafeInteger(catchUp) || (catchUp as number) < 0))
     fail('invalid_request', 'catch_up_minutes must be a whole number of minutes.');
   const next = nextOccurrences(schedule, now, 3);
-  const when = next.length
-    ? next.map(time => new Date(time).toLocaleString('en-US', { timeZone: schedule.timeZone, dateStyle: 'medium', timeStyle: 'short' })).join('; ')
-    : 'no future run';
+  if (!next.length) fail('invalid_request', 'Schedule: this time has already passed. Choose a future time.');
+  const when = next.map(time => new Date(time).toLocaleString('en-US', { timeZone: schedule.timeZone, dateStyle: 'medium', timeStyle: 'short' })).join('; ');
   const draft: Draft = { name, instructions, schedule, ...(catchUp === undefined ? {} : { catch_up_minutes: catchUp as number }) };
   return {
     draft,

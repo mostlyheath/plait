@@ -43,6 +43,7 @@ test('a bad draft is refused with a reason the agent can fix', () => {
   refused({ name: 'n', instructions: 'x', schedule: { kind: 'daily', time: '25:00', timeZone: 'UTC' } }, /^Schedule:/);
   refused({ name: 'n', instructions: 'x', schedule: { kind: 'daily', time: '09:00', timeZone: 'Mars/Base' } }, /^Schedule:/);
   refused({ name: 'n', instructions: 'x', schedule, catch_up_minutes: 1.5 }, /catch_up_minutes/);
+  refused({ name: 'n', instructions: 'x', schedule: { kind: 'once', at: '2020-01-01T09:00', timeZone: 'UTC' } }, /already passed/);
 });
 
 test('an automation\'s own thread is never offered drafts', async t => {

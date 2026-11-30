@@ -326,13 +326,14 @@ impl Plait {
             .when(expanded, |el| {
                 el.child(self.tool_details(tool, view.cloned(), index, cx))
             })
-            .children(self.draft_action(view, cx))
+            .children(self.draft_action(&tool.id, view, cx))
             .into_any_element()
     }
 
     /// A finished draft opens the automation form; nothing is scheduled until Create.
     fn draft_action(
         &self,
+        tool_id: &str,
         view: Option<&Arc<ToolView>>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -350,7 +351,7 @@ impl Plait {
             row()
                 .child(
                     toned_button(
-                        SharedString::from(format!("draft-automation-{thread}")),
+                        SharedString::from(format!("draft-automation-{tool_id}")),
                         "Review and create…",
                         Tone::Filled,
                     )

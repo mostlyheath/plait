@@ -306,8 +306,11 @@ impl Plait {
         let Some(fields) = schedule_fields(&draft.schedule, draft.catch_up_ms) else {
             return;
         };
-        self.open_automation_form_from_thread(thread_id, window, cx);
-        let Some(form) = &mut self.automation_form else {
+        self.open_automation_form_from_thread(thread_id.clone(), window, cx);
+        // Fill only the form just opened for this thread, never another open form.
+        let Some(form) = self.automation_form.as_mut().filter(|form| {
+            form.editing.is_none() && form.caller_thread_id.as_deref() == Some(thread_id.as_str())
+        }) else {
             return;
         };
         // The draft wins over the thread's last message, even if it arrives later.
