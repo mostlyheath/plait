@@ -3,10 +3,14 @@
 ## Use Plait
 
 - [Guide](GUIDE.md): install, machines, projects and threads, approvals, Git
-  review, undo, Linear, settings, and troubleshooting.
+  review, undo, Linear, automations, settings, and troubleshooting.
 - [Keyboard shortcuts](SHORTCUTS.md): the default bindings.
 - [Remote hosts](REMOTE.md): run a host on Linux and reach it over SSH or
   Tailscale.
+- [Automations](AUTOMATIONS.md): threads the host runs on a schedule, and
+  their host contract.
+- [How Plait works](WALKTHROUGH.md): what happens to a message, from the
+  app to the host and back.
 
 ## Develop Plait
 
@@ -27,8 +31,6 @@
 - [Linear](LINEAR.md): the issue integration's contract.
 - [Agent Client Protocol harnesses](ACP.md): the agreed contract for the next
   harness.
-- [Automations](AUTOMATIONS.md): the agreed design for threads that run on
-  a schedule.
 - [Thread graph](THREAD-GRAPH.md): the agreed design for splitting work
   into linked threads.
 - [Documents](DOCUMENTS.md): reading, asking about, and editing documents
