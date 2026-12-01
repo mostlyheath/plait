@@ -210,6 +210,30 @@ fn add_draft_call(snapshot: &mut Snapshot) {
     ));
 }
 
+/// The section header follows a project, so it draws its divider. It must
+/// end above **New automation…**, or their hover highlights overlap.
+#[cfg(debug_assertions)]
+fn assert_header_clears_new_row(frame: &crate::ui::a11y::A11yFrame) {
+    let find = |matches: &dyn Fn(&str) -> bool| {
+        frame
+            .nodes
+            .iter()
+            .find(|node| {
+                node.role == Role::TreeItem && node.label.as_deref().is_some_and(matches)
+            })
+            .map(|node| node.bounds)
+    };
+    let project = find(&|label| label.contains(" project, ")).expect("project row");
+    let header = find(&|label| label.starts_with("Automations section")).expect("header");
+    let new_row = find(&|label| label == "New automation…").expect("new automation row");
+    // A project above means the header draws its divider, the case that overlapped.
+    assert!(project.bottom() <= header.top(), "{project:?} over {header:?}");
+    assert!(
+        header.bottom() <= new_row.top(),
+        "automations header {header:?} overlaps New automation {new_row:?}"
+    );
+}
+
 #[core::prelude::v1::test]
 fn automations_sidebar_and_thread_header_draw_cleanly() {
     if !isolated("automations::automations_sidebar_and_thread_header_draw_cleanly") {
@@ -278,6 +302,7 @@ fn automations_sidebar_and_thread_header_draw_cleanly() {
                 "missing automation header control: {label}"
             );
         }
+        assert_header_clears_new_row(&frame);
     }
 
     h.update(|p, _, _| {

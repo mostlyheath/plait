@@ -70,6 +70,35 @@ not replay interrupted effects.
   model. A different model or person may provide the independent review.
 - An agent must not open a pull request without a person requesting and owning it.
 
+## Filing issues
+
+Write each issue so the cheapest capable worker can take it. Many are done by
+agents, including small and local models.
+
+- **Keep it small and self-contained.** One outcome per issue. Name the files
+  to read and the files to change. Split larger work into issues under a
+  parent issue that lists them in order, with dependencies named by number.
+- **Give checks a script can run.** Add a **Checks** section with commands and
+  what they must print, for example "`comm -23 old new` prints nothing", or
+  "`npm run build` passes and indexes 6 pages". Add an **Out of scope** line.
+- **Forbid guessing.** Work that writes docs or user-facing text adds no
+  behavior that is not already in the docs or the code. Anything unclear is
+  left alone and raised in the pull request.
+- **Label who can do it:**
+
+  | Label | Meaning |
+  | --- | --- |
+  | `fit: small model` | Mechanical and scoped. Its checks are enough to accept it. |
+  | `fit: strong model` | Needs judgment across code and docs, such as checking claims against the code or choosing a design. |
+  | `fit: person` | Needs taste, accounts, hardware, or someone new to Plait. |
+
+  Prefer turning judgment into explicit checks so more issues fit a small
+  model, but label honestly: if accepting it means reading the code to confirm
+  a claim, it is `fit: strong model`.
+
+[#339](https://github.com/mostlyheath/plait/issues/339) and its sub-issues are
+a worked example.
+
 ## Work split
 
 | Area | Responsibility |
