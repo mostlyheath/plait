@@ -578,11 +578,17 @@ impl Plait {
         let group = SharedString::from("automations-section-row");
         column()
             .w_full()
+            // Padding and a spacer, never a margin: the list sizes a row
+            // without its margins but still offsets it by them, so a top
+            // margin pushes the header over the row below it.
             .when(after, |el| {
-                el.mt(px(8.))
-                    .pt(px(8.))
-                    .border_t_1()
-                    .border_color(rgb(colors().border))
+                el.pt(px(8.)).child(
+                    div()
+                        .h(px(9.))
+                        .flex_shrink_0()
+                        .border_t_1()
+                        .border_color(rgb(colors().border)),
+                )
             })
             .child(
                 row()

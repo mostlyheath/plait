@@ -1,0 +1,3 @@
+Fixed
+The Automations header in the sidebar no longer overlaps New automation…
+when both are highlighted.
