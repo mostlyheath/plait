@@ -31,7 +31,179 @@ fn card_menu_id(machine: &MachineId, thread: &str) -> String {
     format!("elsewhere:{}:{thread}", machine.as_str())
 }
 
+/// Up to this many saved machines, the filter is a row of segments; beyond
+/// it, a button that opens a menu.
+const FILTER_SEGMENTS: usize = 3;
+
+/// The menu the filter opens when there are too many machines for segments.
+const FILTER_MENU: &str = "machine-filter";
+
 impl Plait {
+    /// The one machine the sidebar lists, when the person chose one and the
+    /// choice still stands.
+    pub(super) fn listed_machine(&self) -> Option<&plait_client::machines::Machine> {
+        let preferences = &self.preferences.value;
+        preferences
+            .machines
+            .listed(preferences.listed_machine.as_ref())
+    }
+
+    /// Lists one machine in the sidebar, or every machine. It moves the
+    /// window nowhere; the choice is this device's.
+    pub(super) fn list_machine(&mut self, machine: Option<MachineId>, cx: &mut Context<Self>) {
+        if self.preferences.value.listed_machine == machine {
+            return;
+        }
+        let mut value = self.preferences.value.clone();
+        value.listed_machine = machine;
+        self.set_preferences(value, super::jump::PreferenceGroup::View, cx);
+        self.navigation.invalidate_rows();
+        cx.notify();
+    }
+
+    /// The row above the projects that chooses whose work is listed: `All`
+    /// or one machine. With one saved machine there is nothing to choose.
+    pub(super) fn machine_filter(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let saved = self.preferences.value.machines.list();
+        if saved.len() < 2 {
+            return None;
+        }
+        let listed = self.listed_machine().map(|machine| machine.id.clone());
+        let filter = if saved.len() <= FILTER_SEGMENTS {
+            self.filter_segments(listed, cx)
+        } else {
+            self.filter_button(listed, cx)
+        };
+        Some(div().px_2().pt_2().child(filter).into_any_element())
+    }
+
+    /// One choice of the filter, as a radio button.
+    fn filter_choice(
+        &self,
+        id: impl Into<ElementId>,
+        label: String,
+        spoken: String,
+        machine: Option<MachineId>,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> Control {
+        let tone = if chosen { Tone::Selected } else { Tone::Ghost };
+        toned_button(id, label, tone)
+            .role(Role::RadioButton)
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .aria_label(spoken)
+            .on_activate(cx, move |this, window, cx| {
+                if this.navigation.menu.as_deref() == Some(FILTER_MENU) {
+                    this.dismiss_row_menu(window, cx);
+                }
+                this.list_machine(machine.clone(), cx);
+            })
+    }
+
+    fn filter_segments(&self, listed: Option<MachineId>, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.preferences.value.machines.list();
+        let segment = |choice: Control| {
+            choice
+                .h(px(22.))
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .rounded(px(ITEM_CORNER))
+        };
+        let mut choices = segmented()
+            .id("machine-filter")
+            .w_full()
+            .role(Role::RadioGroup)
+            .aria_label("Machines listed")
+            .audited()
+            .child(segment(self.filter_choice(
+                "machine-filter-all",
+                "All".into(),
+                "List every machine".into(),
+                None,
+                listed.is_none(),
+                cx,
+            )));
+        for (index, machine) in saved.iter().enumerate() {
+            choices = choices.child(segment(self.filter_choice(
+                ("machine-filter-one", index),
+                machine.name.clone(),
+                format!("List {} only", machine.name),
+                Some(machine.id.clone()),
+                listed.as_ref() == Some(&machine.id),
+                cx,
+            )));
+        }
+        choices.into_any_element()
+    }
+
+    fn filter_button(&self, listed: Option<MachineId>, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.preferences.value.machines.list();
+        let current = self
+            .listed_machine()
+            .map_or_else(|| "All machines".to_owned(), |machine| machine.name.clone());
+        let open = self.navigation.menu.as_deref() == Some(FILTER_MENU);
+        let trigger = toned_button("machine-filter", "", Tone::Filled)
+            .w_full()
+            .h(px(26.))
+            .px(px(9.))
+            .gap(px(6.))
+            .aria_label(format!("Machines listed: {current}"))
+            .child(icon("machine").size(px(12.)).flex_shrink_0())
+            .child(title(current))
+            .child(icon("down").size(px(9.)).flex_shrink_0())
+            .on_activate(cx, |this, window, cx| {
+                this.open_row_menu(FILTER_MENU.into(), window, cx);
+                cx.stop_propagation();
+            });
+        let menu = open.then(|| {
+            let mut panel = self
+                .row_menu_panel(FILTER_MENU.into(), false, cx)
+                .gap(px(2.))
+                .child(
+                    self.filter_choice(
+                        "machine-filter-all",
+                        "All machines".into(),
+                        "List every machine".into(),
+                        None,
+                        listed.is_none(),
+                        cx,
+                    )
+                    .justify_start()
+                    .when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
+                        el.track_focus(focus)
+                    }),
+                );
+            for (index, machine) in saved.iter().enumerate() {
+                panel = panel.child(
+                    self.filter_choice(
+                        ("machine-filter-one", index),
+                        machine.name.clone(),
+                        format!("List {} only", machine.name),
+                        Some(machine.id.clone()),
+                        listed.as_ref() == Some(&machine.id),
+                        cx,
+                    )
+                    .justify_start(),
+                );
+            }
+            div()
+                .absolute()
+                .top(px(28.))
+                .right_0()
+                .child(anchored_row_menu(panel))
+        });
+        div()
+            .relative()
+            .child(trigger)
+            .children(menu)
+            .into_any_element()
+    }
+
     /// The tint the person gave a saved machine, as this theme draws it.
     fn tint_of(&self, machine: &MachineId) -> Option<u32> {
         let machine = self.preferences.value.machines.get(machine)?;

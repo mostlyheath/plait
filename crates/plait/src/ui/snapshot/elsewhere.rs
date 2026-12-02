@@ -111,9 +111,110 @@ fn build_rows() -> Rows {
     }
 }
 
-/// The accessible names of the sidebar's rows, top to bottom.
+/// A window on `laptop` with two threads of its own, and two more saved
+/// machines whose links have answered: `studio` and `build`. Setting
+/// `build_off` makes `build` stop answering at its next read.
+fn three_machines(
+    repo: &Path,
+    output: Option<&Path>,
+    width: f32,
+    height: f32,
+    build_off: Arc<AtomicBool>,
+) -> Harness {
+    let mut h = Harness::with_host(repo, output, width, height, None);
+    h.connect(repo, false);
+    let own = repo.to_owned();
+    h.update(|p, _, cx| {
+        p.sidebar = true;
+        p.host.connection.status.as_mut().unwrap().protocol_version = 3;
+        p.navigation.collapsed.clear();
+        p.preferences.value.navigation = Default::default();
+        p.preferences.value.listed_machine = None;
+        *p.host.connection.threads_mut() = vec![
+            thread(
+                "mine-build",
+                &own,
+                "Build the desktop",
+                ThreadStatus::Running,
+                60_000,
+            ),
+            thread(
+                "mine-plan",
+                &own,
+                "Plan the release",
+                ThreadStatus::Idle,
+                3_600_000,
+            ),
+        ];
+        // The window's host names itself and its project's root commit.
+        p.host_workspace.source = Source::Host(identity("h-laptop"));
+        p.host_workspace.projects = vec![project(&own, "root-app")];
+        let machines = &mut p.preferences.value.machines;
+        *machines = Default::default();
+        let studio = machines
+            .add(
+                "studio",
+                Transport::Ssh {
+                    destination: SshDestination::new("dev@studio").unwrap(),
+                    port: None,
+                    store: None,
+                },
+            )
+            .unwrap();
+        machines
+            .add(
+                "build",
+                Transport::Tailnet {
+                    host: "build".into(),
+                    port: 7744,
+                },
+            )
+            .unwrap();
+        machines
+            .set_tint(&studio, Some(plait_client::machine_tint::Tint::Teal))
+            .unwrap();
+        p.machines.links_allowed = true;
+        p.machines.test_link = Some(Arc::new(move |transport| match transport {
+            Transport::Ssh { .. } => Ok(answer(1, 1, studio_rows())),
+            Transport::Tailnet { host, .. } if host != "build" => Err("No answer.".into()),
+            Transport::Tailnet { .. } if build_off.load(Ordering::SeqCst) => {
+                Err("No answer.".into())
+            }
+            Transport::Tailnet { .. } => Ok(answer(1, 0, build_rows())),
+            Transport::Local => Err("Not started.".into()),
+        }));
+        p.rebuild_projects(cx);
+        // With no link answered yet, the sidebar is the window's own.
+        assert!(p.elsewhere().is_empty());
+        p.sync_machine_links(cx);
+    });
+    h.cx.run_until_parked();
+    h.update(|p, _, _| {
+        // Keep the captures independent of the workstation.
+        p.state.projects[0].machines[0].name = "laptop".into();
+        let found = p.elsewhere();
+        assert_eq!(found.machines.len(), 2);
+        assert_eq!(found.only.len(), 1);
+    });
+    h
+}
+
+/// Presses the control with this accessible name.
 #[cfg(debug_assertions)]
-fn tree_labels(h: &mut Harness) -> Vec<String> {
+fn press(h: &mut Harness, label: &str) {
+    let frame = h.draw_a11y();
+    let node = frame
+        .nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("a control named {label}"));
+    let center = node.bounds.center();
+    super::settings_modal::click(h, center.x.into(), center.y.into());
+}
+
+/// The accessible names of the rows the sidebar draws now, top to bottom.
+#[cfg(debug_assertions)]
+fn drawn_rows(h: &mut Harness) -> Vec<String> {
     let frame = h.draw_a11y();
     frame.assert_no_duplicates("sidebar-every-machine");
     let mut rows: Vec<_> = frame
@@ -124,6 +225,27 @@ fn tree_labels(h: &mut Harness) -> Vec<String> {
         .collect();
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     rows.into_iter().map(|(_, label)| label).collect()
+}
+
+/// The accessible names of all the sidebar's rows, top to bottom. The list
+/// draws only what fits, so a short window is read twice: from the top, and
+/// scrolled to its end. It is left at the top.
+#[cfg(debug_assertions)]
+fn tree_labels(h: &mut Harness) -> Vec<String> {
+    let mut labels = drawn_rows(h);
+    h.update(|p, _, _| {
+        let scroll = &p.navigation.scroll;
+        if let Some(last) = scroll.item_count().checked_sub(1) {
+            scroll.scroll_to_reveal_item(last);
+        }
+    });
+    for label in drawn_rows(h) {
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    h.update(|p, _, _| p.navigation.scroll.scroll_to(ListOffset::default()));
+    labels
 }
 
 /// The sidebar lists every saved machine's projects and threads; a thread on
@@ -138,79 +260,8 @@ fn every_machine_is_listed_in_one_sidebar() {
     let repo = fixture_repository(&scratch);
     let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
     for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
-        let mut h = Harness::with_host(&repo, output.as_deref(), width, height, None);
-        h.connect(&repo, false);
         let build_off = Arc::new(AtomicBool::new(false));
-        let off = build_off.clone();
-        let own = repo.clone();
-        h.update(|p, _, cx| {
-            p.sidebar = true;
-            p.host.connection.status.as_mut().unwrap().protocol_version = 3;
-            p.navigation.collapsed.clear();
-            p.preferences.value.navigation = Default::default();
-            *p.host.connection.threads_mut() = vec![
-                thread(
-                    "mine-build",
-                    &own,
-                    "Build the desktop",
-                    ThreadStatus::Running,
-                    60_000,
-                ),
-                thread(
-                    "mine-plan",
-                    &own,
-                    "Plan the release",
-                    ThreadStatus::Idle,
-                    3_600_000,
-                ),
-            ];
-            // The window's host names itself and its project's root commit.
-            p.host_workspace.source = Source::Host(identity("h-laptop"));
-            p.host_workspace.projects = vec![project(&own, "root-app")];
-            let machines = &mut p.preferences.value.machines;
-            *machines = Default::default();
-            let studio = machines
-                .add(
-                    "studio",
-                    Transport::Ssh {
-                        destination: SshDestination::new("dev@studio").unwrap(),
-                        port: None,
-                        store: None,
-                    },
-                )
-                .unwrap();
-            machines
-                .add(
-                    "build",
-                    Transport::Tailnet {
-                        host: "build".into(),
-                        port: 7744,
-                    },
-                )
-                .unwrap();
-            machines
-                .set_tint(&studio, Some(plait_client::machine_tint::Tint::Teal))
-                .unwrap();
-            p.machines.links_allowed = true;
-            p.machines.test_link = Some(Arc::new(move |transport| match transport {
-                Transport::Ssh { .. } => Ok(answer(1, 1, studio_rows())),
-                Transport::Tailnet { .. } if off.load(Ordering::SeqCst) => Err("No answer.".into()),
-                Transport::Tailnet { .. } => Ok(answer(1, 0, build_rows())),
-                Transport::Local => Err("Not started.".into()),
-            }));
-            p.rebuild_projects(cx);
-            // With no link answered yet, the sidebar is the window's own.
-            assert!(p.elsewhere().is_empty());
-            p.sync_machine_links(cx);
-        });
-        h.cx.run_until_parked();
-        h.update(|p, _, _| {
-            // Keep the captures independent of the workstation.
-            p.state.projects[0].machines[0].name = "laptop".into();
-            let found = p.elsewhere();
-            assert_eq!(found.machines.len(), 2);
-            assert_eq!(found.only.len(), 1);
-        });
+        let mut h = three_machines(&repo, output.as_deref(), width, height, build_off.clone());
         capture_both(&mut h, &format!("sidebar-every-machine-{suffix}"));
         #[cfg(debug_assertions)]
         {
@@ -268,17 +319,19 @@ fn every_machine_is_listed_in_one_sidebar() {
         // Folding the other machine's project hides its card and counts it.
         #[cfg(debug_assertions)]
         {
-            let frame = h.draw_a11y();
-            let heading = frame
-                .nodes
-                .iter()
-                .find(|node| node.label.as_deref() == Some("site project, on studio"))
-                .unwrap();
-            let center = heading.bounds.center();
-            super::settings_modal::click(&mut h, center.x.into(), center.y.into());
+            // In a short window the heading is below what is drawn.
+            let reveal_end = |h: &mut Harness| {
+                h.update(|p, _, _| {
+                    let scroll = &p.navigation.scroll;
+                    scroll.scroll_to_reveal_item(scroll.item_count() - 1);
+                })
+            };
+            reveal_end(&mut h);
+            press(&mut h, "site project, on studio");
             let labels = tree_labels(&mut h);
             assert!(!labels.iter().any(|l| l.starts_with("Thread s-site")));
-            super::settings_modal::click(&mut h, center.x.into(), center.y.into());
+            reveal_end(&mut h);
+            press(&mut h, "site project, on studio");
             assert!(
                 tree_labels(&mut h)
                     .iter()
@@ -367,6 +420,138 @@ fn every_machine_is_listed_in_one_sidebar() {
                 .iter()
                 .any(|label| label.contains(" on build") || label.contains("also on"))
         );
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// The filter above the projects lists every machine or one, without moving
+/// the window: segments for up to three machines and a menu beyond that.
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn the_filter_lists_one_machine_or_all() {
+    if !isolated("elsewhere::the_filter_lists_one_machine_or_all") {
+        return;
+    }
+    let scratch =
+        std::env::temp_dir().join(format!("plait-elsewhere-filter-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = three_machines(&repo, output.as_deref(), width, height, Arc::default());
+        let threads = |h: &mut Harness| -> Vec<String> {
+            tree_labels(h)
+                .into_iter()
+                .filter_map(|label| {
+                    let rest = label.strip_prefix("Thread ")?;
+                    Some(rest.split(" · ").next()?.to_owned())
+                })
+                .collect()
+        };
+        let (mut window, mut studio) = (None, None);
+        h.update(|p, _, _| {
+            window = Some(p.machines.active.clone());
+            studio = Some(p.preferences.value.machines.list()[1].id.clone());
+        });
+        let (window, studio) = (window.unwrap(), studio.unwrap());
+
+        // Every machine is listed until one is chosen.
+        assert_eq!(threads(&mut h).len(), 6);
+        capture_both(&mut h, &format!("sidebar-filter-all-{suffix}"));
+
+        // One other machine: its copies and threads alone. The window stays.
+        press(&mut h, "List studio only");
+        h.update(|p, _, _| {
+            assert_eq!(p.preferences.value.listed_machine.as_ref(), Some(&studio));
+            assert_eq!(p.machines.active, window);
+            assert_eq!(p.machines.connecting, None);
+        });
+        assert_eq!(
+            threads(&mut h),
+            [
+                "s-review on studio",
+                "s-older on studio",
+                "s-site on studio"
+            ]
+        );
+        let labels = tree_labels(&mut h);
+        assert!(labels.iter().any(|l| l == "site project, on studio"));
+        assert!(!labels.iter().any(|l| l.contains("Automations")));
+        capture_both(&mut h, &format!("sidebar-filter-machine-{suffix}"));
+
+        // A machine with a copy of one project lists that project alone.
+        press(&mut h, "List build only");
+        assert_eq!(threads(&mut h), ["b-suite on build"]);
+        assert!(!tree_labels(&mut h).iter().any(|l| l.starts_with("site ")));
+
+        // The window's own machine: nothing of another.
+        press(&mut h, "List This Mac only");
+        assert_eq!(threads(&mut h), ["mine-build", "mine-plan"]);
+        assert!(!tree_labels(&mut h).iter().any(|l| l.starts_with("site ")));
+
+        press(&mut h, "List every machine");
+        h.update(|p, _, _| assert_eq!(p.preferences.value.listed_machine, None));
+        assert_eq!(threads(&mut h).len(), 6);
+
+        // Beyond three machines the filter is a button with a menu.
+        h.update(|p, _, cx| {
+            let mut value = p.preferences.value.clone();
+            for name in ["render", "archive"] {
+                value
+                    .machines
+                    .add(
+                        name,
+                        Transport::Tailnet {
+                            host: name.into(),
+                            port: 7744,
+                        },
+                    )
+                    .unwrap();
+            }
+            p.set_preferences(value, crate::ui::jump::PreferenceGroup::Machines, cx);
+        });
+        h.cx.run_until_parked();
+        press(&mut h, "Machines listed: All machines");
+        capture_both(&mut h, &format!("sidebar-filter-menu-{suffix}"));
+        press(&mut h, "List build only");
+        h.update(|p, _, _| {
+            assert_eq!(p.navigation.menu, None);
+            assert_eq!(p.listed_machine().map(|m| m.name.as_str()), Some("build"));
+        });
+        assert_eq!(threads(&mut h), ["b-suite on build"]);
+        let frame = h.draw_a11y();
+        assert!(
+            frame
+                .nodes
+                .iter()
+                .any(|node| node.label.as_deref() == Some("Machines listed: build"))
+        );
+
+        // A machine that lists nothing yet says so.
+        press(&mut h, "Machines listed: build");
+        press(&mut h, "List render only");
+        assert!(threads(&mut h).is_empty());
+        let frame = h.draw_a11y();
+        assert!(
+            frame
+                .nodes
+                .iter()
+                .any(|node| node.value.as_deref() == Some("Nothing is listed on render yet."))
+        );
+
+        // Removing the chosen machine lists every machine again.
+        h.update(|p, _, cx| {
+            let render = p.listed_machine().unwrap().id.clone();
+            let mut value = p.preferences.value.clone();
+            value.machines.remove(&render).unwrap();
+            p.set_preferences(value, crate::ui::jump::PreferenceGroup::Machines, cx);
+            assert!(p.listed_machine().is_none());
+        });
+        assert_eq!(threads(&mut h).len(), 6);
+        h.update(|p, _, cx| {
+            p.preferences.value.machines = Default::default();
+            p.preferences.value.listed_machine = None;
+            p.sync_machine_links(cx);
+        });
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }

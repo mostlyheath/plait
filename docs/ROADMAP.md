@@ -66,8 +66,9 @@ for evidence and limits.
   ([design](../DESIGN.md#every-machine-in-one-sidebar--partly-built-step-36), step 36;
   [#133](https://github.com/mostlyheath/plait/issues/133)). The sidebar lists
   every saved machine's projects and threads, and a thread on another machine
-  opens from its card. Not yet built: a filter by machine, `Needs you` across
-  machines, and choosing a draft's machine in the message box.
+  opens from its card; a filter lists one machine or all. Not yet built:
+  `Needs you` across machines, and choosing a draft's machine in the message
+  box.
 - Update Linux hosts in place, from the machine and from the Mac. Prebuilt
   Linux hosts are published with each release and install from the Mac.
 - Complete independent client and host releases and update flows.

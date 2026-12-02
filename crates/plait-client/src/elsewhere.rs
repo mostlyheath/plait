@@ -103,6 +103,66 @@ impl Elsewhere {
     }
 }
 
+/// Which machines' rows a sidebar lists: the choice of its filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing<'a> {
+    /// Every saved machine.
+    All,
+    /// The window's own machine alone.
+    Window,
+    /// One other machine alone, without moving the window to it.
+    Other(&'a MachineId),
+}
+
+impl<'a> Listing<'a> {
+    /// The listing for a saved choice. `listed` is the chosen machine when
+    /// the choice still stands; see `Machines::listed`.
+    pub fn of(listed: Option<&'a MachineId>, window: &MachineId) -> Self {
+        match listed {
+            None => Self::All,
+            Some(id) if id == window => Self::Window,
+            Some(id) => Self::Other(id),
+        }
+    }
+
+    /// Whether the window's own threads, draft and automations are listed.
+    pub fn own(self) -> bool {
+        !matches!(self, Self::Other(_))
+    }
+}
+
+impl Elsewhere {
+    /// Whether `listing` lists a project with these copies elsewhere. `here`
+    /// is whether the window's machine has the project too.
+    pub fn lists_project(&self, copies: Option<&Copies>, here: bool, listing: Listing) -> bool {
+        match listing {
+            Listing::All => true,
+            Listing::Window => here,
+            Listing::Other(id) => copies.is_some_and(|copies| {
+                copies
+                    .machines
+                    .iter()
+                    .any(|&index| self.machines.get(index).is_some_and(|m| m.id == *id))
+            }),
+        }
+    }
+
+    /// The other machines' threads of a project that `listing` keeps, in
+    /// the order they were in.
+    pub fn listed_threads(&self, copies: &Copies, listing: Listing) -> Vec<usize> {
+        match listing {
+            Listing::All => copies.threads.clone(),
+            Listing::Window => Vec::new(),
+            Listing::Other(id) => copies
+                .threads
+                .iter()
+                .copied()
+                .filter(|&index| self.thread(index).is_some_and(|(_, m)| m.id == *id))
+                .collect(),
+        }
+    }
+}
+
 /// The window's own machine, as the sidebar already lists it.
 #[derive(Clone, Copy, Debug)]
 pub struct Window<'a> {
@@ -505,6 +565,72 @@ mod tests {
             Some(found.only[1].copies.threads[0])
         );
         assert_eq!(found.position(&studio, "tool"), None);
+    }
+
+    #[test]
+    fn a_listing_keeps_one_machine_or_all() {
+        let here = Here::new(vec![
+            project("/home/dev/app", "root-app"),
+            project("/home/dev/notes", "root-notes"),
+        ]);
+        let (studio, build) = (id("studio"), id("build"));
+        let on_studio = rows(
+            "h-studio",
+            vec![
+                project("/srv/app", "root-app"),
+                project("/srv/site", "root-site"),
+            ],
+            vec![
+                thread("s-app", "/srv/app", 3),
+                thread("s-site", "/srv/site", 5),
+            ],
+        );
+        let on_build = rows(
+            "h-build",
+            vec![project("/work/app", "root-app")],
+            vec![thread("b-app", "/work/app", 6)],
+        );
+        let found = here.sees([
+            listed(&studio, "Studio", &on_studio),
+            listed(&build, "Build", &on_build),
+        ]);
+        let app = &found.shared[Path::new("/home/dev/app")];
+        let site = &found.only[0].copies;
+        let kept = |copies: &Copies, listing| {
+            let kept = Copies {
+                threads: found.listed_threads(copies, listing),
+                ..Default::default()
+            };
+            ids(&found, &kept)
+        };
+
+        let all = Listing::of(None, &here.machine);
+        assert_eq!(all, Listing::All);
+        assert!(all.own());
+        assert_eq!(kept(app, all), ["build:b-app", "studio:s-app"]);
+        assert!(found.lists_project(None, true, all));
+        assert!(found.lists_project(Some(site), false, all));
+
+        // The window's own machine alone: nothing of another machine.
+        let window = Listing::of(Some(&here.machine), &here.machine);
+        assert_eq!(window, Listing::Window);
+        assert!(window.own());
+        assert!(kept(app, window).is_empty());
+        assert!(found.lists_project(Some(app), true, window));
+        assert!(!found.lists_project(Some(site), false, window));
+
+        // One other machine alone: its copies and its threads, and none of
+        // the window's own.
+        let only_build = Listing::of(Some(&build), &here.machine);
+        assert!(!only_build.own());
+        assert_eq!(kept(app, only_build), ["build:b-app"]);
+        assert!(found.lists_project(Some(app), true, only_build));
+        assert!(!found.lists_project(Some(site), false, only_build));
+        assert!(!found.lists_project(None, true, only_build), "not on build");
+        let only_studio = Listing::Other(&studio);
+        assert_eq!(kept(app, only_studio), ["studio:s-app"]);
+        assert_eq!(kept(site, only_studio), ["studio:s-site"]);
+        assert!(found.lists_project(Some(site), false, only_studio));
     }
 
     #[test]
