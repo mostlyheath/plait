@@ -809,7 +809,8 @@ receipt:
 
 The form keeps its fields and what it sends. It changes how they are
 asked. The order, the read-back, the suggested name, the machine in the
-header and the next runs are built; the rest is planned.
+header, the next runs, the two places and the options are built; the
+pickers, `starting from` and creating with a first run are planned.
 
 - **Order — built.** Instructions, When, Where, Agent, then a box that
   reads the automation back: `Every weekday at 09:00, Pi will work in
@@ -834,11 +835,22 @@ header and the next runs are built; the rest is planned.
   passed, so this would not run.` The line is left out until the schedule
   reads and the zone's rules are found; the rules are read off the render
   thread. The host still decides when a run starts.
-- **Where.** Two choices: `Its own worktree`, with the project and
-  `starting from` a branch or worktree of it, and `In place`, for a plain
-  folder.
-- **Options**, closed at first: what happens to a missed run, as `Start if
-  under <default> late`, `Skip it`, or a custom window.
+- **Where — built, but for `starting from`.** Two choices: `Its own
+  worktree`, with the project, and `In place`, for a plain folder. The old
+  third choice, `An existing worktree`, is gone: it offered the same
+  projects and was placed the same way. A saved automation whose target is
+  a worktree still opens and saves as it was. Planned: `starting from` a
+  branch or worktree of the project. The host starts from the current
+  commit of the checkout it is given, so this needs a check of what it does
+  with a worktree's checkout, and a branch needs a host change to agree.
+- **Options — built**, closed at first: `If a run is missed`, as `Start if
+  under 12 hours late` (30 minutes for hourly), `Skip it`, or `Custom…`
+  with a window to type. Each is one catch-up window, which is what the
+  host takes. `Skip it` sends one minute, not zero: the host starts a run
+  only when it is no later than its window, so a window of zero misses
+  every run, on time or not (issue #360). A typed `0` is saved as asked
+  with a warning that says so. Options open by themselves on a saved choice that is not
+  the default, and on an error inside.
 - **Create and run once now** beside `Create`: it creates the automation,
   asks for a run with the built Run now, and opens the thread.
 

@@ -37,25 +37,120 @@ pub enum TargetKind {
     Directory,
 }
 
-impl TargetKind {
-    pub const ALL: [Self; 3] = [Self::Project, Self::Worktree, Self::Directory];
+/// Where an automation works, as the form asks it. A project and a
+/// worktree of one are placed alike: the host gives either its own worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    OwnWorktree,
+    InPlace,
+}
+
+impl Placement {
+    pub const ALL: [Self; 2] = [Self::OwnWorktree, Self::InPlace];
+
+    pub fn of(kind: TargetKind) -> Self {
+        match kind {
+            TargetKind::Project | TargetKind::Worktree => Self::OwnWorktree,
+            TargetKind::Directory => Self::InPlace,
+        }
+    }
+
+    /// The kind this choice sends. A kind already placed this way is kept,
+    /// so choosing what is chosen changes nothing.
+    pub fn kind(self, current: TargetKind) -> TargetKind {
+        match self {
+            Self::InPlace => TargetKind::Directory,
+            Self::OwnWorktree if current == TargetKind::Directory => TargetKind::Project,
+            Self::OwnWorktree => current,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Project => "This project (own worktree)",
-            Self::Worktree => "An existing worktree",
-            Self::Directory => "Folder",
+            Self::OwnWorktree => "Its own worktree",
+            Self::InPlace => "In place",
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Project | Self::Worktree => {
-                "Gets its own worktree from the chosen checkout's current commit, and every later run continues there. Your checkout is never touched."
+            Self::OwnWorktree => {
+                "Gets its own worktree from the project's current commit, and every run continues there. Your checkout is never touched, and nothing is committed or pushed."
             }
-            Self::Directory => {
-                "Runs in place for a plain folder. Folders inside a Git project must use a project target instead."
+            Self::InPlace => {
+                "For a plain folder: runs change it directly. For a folder inside a Git project, choose the project instead."
             }
+        }
+    }
+}
+
+/// The host starts a run only when it is no later than its window, and no
+/// run starts at the instant it is due. The form says so and still saves it.
+pub const ZERO_CATCH_UP_WARNING: &str = "A window of 0 misses every scheduled run, because none starts at the exact instant it is due. To skip late runs, use 1m.";
+
+/// The window `Skip it` sends: long enough for a run that starts on time,
+/// too short for one the host could not start when it was due.
+pub const SKIP_CATCH_UP: &str = "1m";
+
+/// What happens to a run that fell due while the host could not start it.
+/// The host takes one catch-up window; these are its three useful values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MissedRun {
+    /// The schedule's own window.
+    #[default]
+    Default,
+    /// One minute: a run starts on time or is recorded as missed.
+    Skip,
+    /// A window the person types.
+    Custom,
+}
+
+impl MissedRun {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Skip, Self::Custom];
+
+    /// The choice a saved catch-up window shows as. Text that does not read
+    /// is the person's own, so it stays theirs to fix.
+    pub fn of(catch_up: &str) -> Self {
+        match parse_catch_up_ms(catch_up) {
+            Ok(None) => Self::Default,
+            Ok(Some(MINUTE_MS)) => Self::Skip,
+            Ok(Some(_)) | Err(_) => Self::Custom,
+        }
+    }
+
+    /// The catch-up text this choice sends, given what is typed for Custom.
+    pub fn catch_up_text(self, custom: &str) -> String {
+        match self {
+            Self::Default => String::new(),
+            Self::Skip => SKIP_CATCH_UP.into(),
+            Self::Custom => custom.to_owned(),
+        }
+    }
+
+    /// What to say about a typed window before it is saved.
+    pub fn warning(self, custom: &str) -> Option<&'static str> {
+        (self == Self::Custom && parse_catch_up_ms(custom) == Ok(Some(0)))
+            .then_some(ZERO_CATCH_UP_WARNING)
+    }
+
+    pub fn label(self, kind: ScheduleKind) -> &'static str {
+        match (self, kind) {
+            (Self::Default, ScheduleKind::Hourly) => "Start if under 30 minutes late",
+            (Self::Default, _) => "Start if under 12 hours late",
+            (Self::Skip, _) => "Skip it",
+            (Self::Custom, _) => "Custom…",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Default => {
+                "When the host is back, the latest missed run starts once if it is not too late. Older ones are recorded as missed."
+            }
+            Self::Skip => {
+                "A run that cannot start within a minute of its time is recorded as missed, never started late."
+            }
+            Self::Custom => "How late a missed run may still start, such as 45m or 2h.",
         }
     }
 }
@@ -1515,12 +1610,84 @@ mod tests {
     }
 
     #[test]
-    fn target_wording_does_not_suggest_placement_difference_for_project_and_worktree() {
-        assert_eq!(TargetKind::Project.label(), "This project (own worktree)");
-        assert_eq!(TargetKind::Worktree.label(), "An existing worktree");
-        assert_eq!(TargetKind::Project.hint(), TargetKind::Worktree.hint());
-        assert!(TargetKind::Project.hint().contains("own worktree"));
-        assert!(TargetKind::Project.hint().contains("never touched"));
+    fn a_project_and_a_worktree_are_one_placement() {
+        assert_eq!(Placement::of(TargetKind::Project), Placement::OwnWorktree);
+        assert_eq!(Placement::of(TargetKind::Worktree), Placement::OwnWorktree);
+        assert_eq!(Placement::of(TargetKind::Directory), Placement::InPlace);
+        assert!(Placement::OwnWorktree.hint().contains("own worktree"));
+        assert!(Placement::OwnWorktree.hint().contains("never touched"));
+        assert_eq!(Placement::OwnWorktree.label(), "Its own worktree");
+        assert_eq!(Placement::InPlace.label(), "In place");
+    }
+
+    #[test]
+    fn choosing_a_placement_keeps_a_kind_already_placed_that_way() {
+        for kind in [TargetKind::Project, TargetKind::Worktree] {
+            assert_eq!(Placement::OwnWorktree.kind(kind), kind);
+            assert_eq!(Placement::InPlace.kind(kind), TargetKind::Directory);
+        }
+        assert_eq!(
+            Placement::OwnWorktree.kind(TargetKind::Directory),
+            TargetKind::Project
+        );
+        assert_eq!(
+            Placement::InPlace.kind(TargetKind::Directory),
+            TargetKind::Directory
+        );
+    }
+
+    #[test]
+    fn a_window_of_zero_is_warned_about_and_skip_sends_a_minute() {
+        assert_eq!(
+            MissedRun::Custom.warning(" 0 "),
+            Some(ZERO_CATCH_UP_WARNING)
+        );
+        assert_eq!(MissedRun::Custom.warning("0h"), Some(ZERO_CATCH_UP_WARNING));
+        assert_eq!(MissedRun::Custom.warning("1m"), None);
+        assert_eq!(MissedRun::Custom.warning(""), None);
+        // A window that is not sent is not warned about.
+        assert_eq!(MissedRun::Skip.warning("0"), None);
+        assert_eq!(MissedRun::Default.warning("0"), None);
+
+        let mut input = valid_input();
+        input.catch_up = MissedRun::Skip.catch_up_text("");
+        let definition = validate_and_build_with_policy(&input, CommandPolicy::Sandboxed).unwrap();
+        assert_eq!(definition.catch_up_ms, Some(MINUTE_MS));
+    }
+
+    #[test]
+    fn a_missed_run_choice_is_one_catch_up_window() {
+        for (text, choice) in [
+            ("", MissedRun::Default),
+            ("  ", MissedRun::Default),
+            ("1m", MissedRun::Skip),
+            ("1", MissedRun::Skip),
+            // A window of zero is no choice the form offers: it is shown to be fixed.
+            ("0", MissedRun::Custom),
+            ("45m", MissedRun::Custom),
+            ("2h", MissedRun::Custom),
+            ("soon", MissedRun::Custom),
+        ] {
+            assert_eq!(MissedRun::of(text), choice, "{text:?}");
+        }
+        assert_eq!(MissedRun::Default.catch_up_text("2h"), "");
+        assert_eq!(MissedRun::Skip.catch_up_text("2h"), "1m");
+        assert_eq!(MissedRun::Custom.catch_up_text("2h"), "2h");
+        // Each choice sends a window that reads back as that choice.
+        for choice in MissedRun::ALL {
+            assert_eq!(MissedRun::of(&choice.catch_up_text("90m")), choice);
+        }
+        assert_eq!(
+            MissedRun::Default.label(ScheduleKind::Hourly),
+            "Start if under 30 minutes late"
+        );
+        // The label says the window the host would use for that schedule.
+        for kind in ScheduleKind::ALL {
+            assert_eq!(
+                MissedRun::Default.label(kind),
+                format!("Start if under {} late", kind.default_catch_up_label())
+            );
+        }
     }
 
     #[test]

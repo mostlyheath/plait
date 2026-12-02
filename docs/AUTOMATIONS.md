@@ -48,7 +48,13 @@ An automation has:
 - **Harness, model and mode:** chosen like a new thread's.
 - **Catch-up window:** how late a missed run may still start. The default
   follows the schedule: 30 minutes for hourly, 12 hours for daily, weekday
-  and weekly schedules, and 12 hours for a one-time run.
+  and weekly schedules, and 12 hours for a one-time run. In the form it is
+  under **Options**, as **If a run is missed**: start if under the default
+  late, **Skip it**, or **Custom…** with a window such as `45m` or `2h`.
+  **Skip it** is a window of one minute: a run starts on time or is recorded
+  as missed. A window of `0` misses every scheduled run, because the host
+  starts a run only when it is no later than its window; the form warns
+  before saving one.
 - **A name.** The form suggests one from the first sentence of the
   instructions until you type your own.
 
@@ -120,8 +126,9 @@ ending and may not open.
   [roadmap](ROADMAP.md#harnesses-and-tools)).
 
 The form asks for a name, the instructions, where it works and when it runs.
-**This project (own worktree)** gives each run its own worktree of the project;
-**An existing worktree** and **Folder** run in the place you choose. The
+**Its own worktree** gives the automation one worktree of the project you
+choose, which every run continues in; **In place** runs in a plain folder
+and changes it directly. The
 schedule uses the kinds listed above; **Once** defaults to today's date in the
 chosen time zone. The form reads the command policy for that place before it
 creates anything, and refuses if it cannot, rather than guessing a broader one.
