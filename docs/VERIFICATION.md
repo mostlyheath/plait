@@ -194,6 +194,13 @@ that the application's frame or latency goals are met.
   kept alike by those shared cases, not by one implementation; the line has
   not been compared with a live host's `nextRunAt` or inspected in the
   native app.
+- The automation form's read-back and suggested name have tests for each
+  kind of schedule, both kinds of place, the time zone being named or left
+  out, and names cut at a word. A form test checks the sentence and the
+  machine in the header, that the form opens in Instructions, and that a
+  typed name is kept when the instructions change. The form has not been
+  used in the native app: tabbing through the new order, VoiceOver reading
+  the sentence, and the name following live typing are unchecked there.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

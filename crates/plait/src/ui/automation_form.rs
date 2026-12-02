@@ -26,6 +26,7 @@ use plait_client::{
         preview_schedule, schedule_fields, today_date_in_time_zone, today_utc_date,
         validate_and_build_with_policy, validate_fields, validate_time_zone,
     },
+    automation_summary::{Place, read_back, suggested_name},
     automations::schedule_with_zone,
     compose::{approval_label, thinking_levels, thinking_value},
     host::{
@@ -70,6 +71,9 @@ pub(super) struct AutomationForm {
     restore: Option<FocusHandle>,
     pub(super) scroll: ScrollHandle,
     pub(super) name: Entity<TextField>,
+    /// The name follows the instructions until the person names it.
+    name_edited: bool,
+    suggested_name: String,
     pub(super) instructions: Entity<Composer>,
     pub(super) target_kind: TargetKind,
     pub(super) project_checkout: PathBuf,
@@ -85,6 +89,8 @@ pub(super) struct AutomationForm {
     pub(super) time_zone: Entity<TextField>,
     time_zone_edited: bool,
     detected_time_zone: Option<String>,
+    /// This device's zone once detected, which the read-back leaves unsaid.
+    device_time_zone: Option<String>,
     /// The rules of the zone named in the field, once read, to show the
     /// next runs.
     zone_rules: Option<(String, ZoneRules)>,
@@ -277,7 +283,11 @@ impl Plait {
 
         let title = self.thread_title(&thread_id);
         let source_title = (!title.trim().is_empty()).then_some(title);
-        let seed_name = source_title.clone().unwrap_or_default();
+        // An untitled thread lends no name: the instructions suggest one.
+        let seed_name = source_title
+            .clone()
+            .filter(|title| title != super::session::UNTITLED)
+            .unwrap_or_default();
         self.install_automation_form(
             FormSeed {
                 name: seed_name,
@@ -323,6 +333,7 @@ impl Plait {
         // The draft wins over the thread's last message, even if it arrives later.
         form.prefill_applied = true;
         form.instructions_edited = true;
+        form.name_edited = true;
         form.prefilled_instructions = Some(draft.instructions.clone());
         let (name, instructions) = (form.name.clone(), form.instructions.clone());
         name.update(cx, |field, cx| field.set_text(&draft.name, cx));
@@ -605,16 +616,23 @@ impl Plait {
         let mut subscriptions = Vec::new();
         for field in [&name, &directory, &hourly_minute, &time, &catch_up] {
             let is_directory = *field == directory;
-            subscriptions.push(cx.subscribe(field, move |this, _, _: &TextFieldEvent, cx| {
-                if let Some(form) = &mut this.automation_form {
-                    form.submit_error = None;
-                }
-                if is_directory {
-                    this.invalidate_stale_automation_policy(cx);
-                    this.fetch_automation_policy(cx);
-                }
-                cx.notify();
-            }));
+            let is_name = *field == name;
+            subscriptions.push(
+                cx.subscribe(field, move |this, field, _: &TextFieldEvent, cx| {
+                    if let Some(form) = &mut this.automation_form {
+                        form.submit_error = None;
+                        // A suggestion put in the field is not the person's edit.
+                        if is_name && field.read(cx).text() != form.suggested_name {
+                            form.name_edited = true;
+                        }
+                    }
+                    if is_directory {
+                        this.invalidate_stale_automation_policy(cx);
+                        this.fetch_automation_policy(cx);
+                    }
+                    cx.notify();
+                }),
+            );
         }
         subscriptions.push(
             cx.subscribe(&once_date, |this, field, _: &TextFieldEvent, cx| {
@@ -659,6 +677,7 @@ impl Plait {
                 }
                 form.submit_error = None;
             }
+            this.suggest_automation_name(cx);
             cx.notify();
         }));
         subscriptions.push(cx.subscribe_in(
@@ -693,8 +712,10 @@ impl Plait {
             focus,
             restore,
             scroll: ScrollHandle::new(),
-            name: name.clone(),
-            instructions,
+            name,
+            name_edited: !seed.name.is_empty(),
+            suggested_name: String::new(),
+            instructions: instructions.clone(),
             target_kind: TargetKind::Project,
             project_checkout: seed.project_checkout,
             directory,
@@ -709,6 +730,7 @@ impl Plait {
             time_zone,
             time_zone_edited: false,
             detected_time_zone: Some("UTC".into()),
+            device_time_zone: None,
             zone_rules: None,
             harness: seed.harness,
             model: seed.model,
@@ -741,7 +763,9 @@ impl Plait {
         });
 
         self.cover_workspace(window, cx);
-        window.focus(&name.focus_handle(cx), cx);
+        // The instructions come first, and the name is suggested from them.
+        window.focus(&instructions.focus_handle(cx), cx);
+        self.suggest_automation_name(cx);
 
         if !cfg!(test) {
             self.detect_automation_time_zone(cx);
@@ -841,6 +865,8 @@ impl Plait {
                 if form.token != token {
                     return;
                 }
+                form.device_time_zone = Some(zone.clone());
+                cx.notify();
                 if !form.time_zone_edited {
                     form.detected_time_zone = Some(zone.clone());
                     let field = form.time_zone.clone();
@@ -857,6 +883,25 @@ impl Plait {
             });
         })
         .detach();
+    }
+
+    /// Names the automation after its instructions, until the person has
+    /// typed a name of their own.
+    fn suggest_automation_name(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = &mut self.automation_form else {
+            return;
+        };
+        if form.name_edited {
+            return;
+        }
+        let suggestion =
+            suggested_name(form.instructions.read(cx).saved_draft().0).unwrap_or_default();
+        if suggestion == form.suggested_name {
+            return;
+        }
+        form.suggested_name.clone_from(&suggestion);
+        let name = form.name.clone();
+        name.update(cx, |field, cx| field.set_text(&suggestion, cx));
     }
 
     /// Reads the rules of the zone in the field on the background executor,
@@ -2294,6 +2339,29 @@ impl Plait {
                 upcoming(schedule, rules, i64::try_from(now.as_millis()).ok()?)
             })?
         });
+        let machine = self.machine_name();
+        // The sentence waits for a schedule that reads and a chosen place.
+        let read_back = schedule.as_ref().and_then(|schedule| {
+            let folder = PathBuf::from(input.directory_path.trim());
+            let place = match form.target_kind {
+                TargetKind::Project | TargetKind::Worktree => {
+                    plait_client::state::project_name(&form.project_checkout)
+                }
+                TargetKind::Directory => plait_client::state::project_name(&folder),
+            };
+            let place = match form.target_kind {
+                TargetKind::Project | TargetKind::Worktree => Place::OwnWorktree(&place),
+                TargetKind::Directory => Place::InPlace(&place),
+            };
+            read_back(
+                schedule,
+                form.device_time_zone.as_deref(),
+                self.harness_row(form.harness)
+                    .map_or(form.harness.label(), |row| row.name.as_ref()),
+                place,
+                &machine,
+            )
+        });
         let edited_after_unconfirmed = self.form_edited_after_unconfirmed(cx);
         let unconfirmed_discard_warning = form
             .unconfirmed_attempt
@@ -2481,7 +2549,27 @@ impl Plait {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(super::settings::heading(title))
+                            .child(
+                                row()
+                                    .gap_2()
+                                    .child(super::settings::heading(title))
+                                    .child(
+                                        row()
+                                            .flex_shrink_0()
+                                            .gap(px(4.))
+                                            .h(px(20.))
+                                            .px(px(6.))
+                                            .rounded(px(6.))
+                                            .bg(rgba(palette.hover))
+                                            .text_color(rgb(palette.muted))
+                                            .child(icon("machine").size(px(12.)))
+                                            .child(tag(
+                                                "automation-form-machine",
+                                                format!("On {machine}"),
+                                                palette.muted,
+                                            )),
+                                    ),
+                            )
                             .when_some(form.source_thread_title.clone(), |el, source| {
                                 el.child(
                                     tag(
@@ -2517,17 +2605,7 @@ impl Plait {
                     .px(px(24.))
                     .py(px(16.))
                     .gap(px(14.))
-                    // 1. Name
-                    .child(
-                        column()
-                            .gap(px(5.))
-                            .child(field_label("automation-name-label", "Name"))
-                            .child(form.name.clone())
-                            .when_some(name_error, |el, error| {
-                                el.child(field_error("automation-name-error", error))
-                            }),
-                    )
-                    // 2. Instructions
+                    // 1. Instructions
                     .child(
                         column()
                             .gap(px(5.))
@@ -2556,7 +2634,7 @@ impl Plait {
                                 el.child(field_error("automation-instructions-error", error))
                             }),
                     )
-                    // 3. Where
+                    // 2. When
                     .child(
                         column()
                             .gap(px(6.))
@@ -2565,119 +2643,7 @@ impl Plait {
                                     .justify_between()
                                     .flex_wrap()
                                     .gap_2()
-                                    .child(field_label("automation-where-label", "Where"))
-                                    .when(!editing, |el| el.child(segmented().children(TargetKind::ALL.into_iter().map(
-                                        |kind| {
-                                            segment(
-                                                ("automation-target-kind", kind as usize),
-                                                kind.label(),
-                                                form.target_kind == kind,
-                                            )
-                                            .disabled(form.submitting || editing)
-                                            .when(!form.submitting && !editing, |el| {
-                                                el.on_activate(cx, move |this, _, cx| {
-                                                    if let Some(form) = &mut this.automation_form {
-                                                        form.target_kind = kind;
-                                                        form.submit_error = None;
-                                                    }
-                                                    this.invalidate_stale_automation_policy(cx);
-                                                    this.fetch_automation_policy(cx);
-                                                    cx.notify();
-                                                })
-                                            })
-                                        },
-                                    )))),
-                            )
-                            .when(form.target_kind != TargetKind::Directory, |el| {
-                                el.child(
-                                    row()
-                                        .flex_wrap()
-                                        .gap_2()
-                                        .child(
-                                            menu_chip(
-                                                "automation-project",
-                                                None,
-                                                Some(
-                                                    icon("folder")
-                                                        .size(px(13.))
-                                                        .text_color(rgb(palette.mint)),
-                                                ),
-                                                project_name.into(),
-                                                "Choose which project this automation works in."
-                                                    .into(),
-                                                place_locked,
-                                            )
-                                            .relative()
-                                            .child(self.anchor_probe("automation-project"))
-                                            .on_activate(cx, |this, window, cx| {
-                                                this.anchor_next("automation-project");
-                                                this.open_automation_projects(window, cx);
-                                            }),
-                                        )
-                                        .when_some(project_path_label, |el, path| {
-                                            el.child(
-                                                tag("automation-project-path", path, palette.subtle)
-                                                    .font_family(mono())
-                                                    .min_w_0()
-                                                    .truncate(),
-                                            )
-                                        }),
-                                )
-                            })
-                            .when(form.target_kind == TargetKind::Directory && editing, |el| {
-                                el.child(
-                                    tag(
-                                        "automation-folder-path",
-                                        form.directory.read(cx).text().to_owned(),
-                                        palette.muted,
-                                    )
-                                    .font_family(mono())
-                                    .min_w_0()
-                                    .truncate(),
-                                )
-                            })
-                            .when(form.target_kind == TargetKind::Directory && !editing, |el| {
-                                el.child(
-                                    row()
-                                        .gap_2()
-                                        .child(div().flex_1().min_w_0().child(form.directory.clone()))
-                                        .child(
-                                            toned_button(
-                                                "automation-choose-folder",
-                                                "Choose folder…",
-                                                Tone::Filled,
-                                            )
-                                            .disabled(form.submitting)
-                                            .when(!form.submitting, |el| {
-                                                el.on_activate(cx, |this, window, cx| {
-                                                    this.open_automation_folder_browser(window, cx);
-                                                })
-                                            }),
-                                        ),
-                                )
-                            })
-                            .child(field_hint(
-                                "automation-where-hint",
-                                if editing {
-                                    "An automation keeps the place and harness it was created with. To change them, make a new automation."
-                                } else {
-                                    form.target_kind.hint()
-                                },
-                            ))
-                            .when_some(target_error, |el, error| {
-                                el.child(field_error("automation-where-error", error))
-                            }),
-                    )
-                    // 4. Schedule
-                    .child(
-                        column()
-                            .gap(px(6.))
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .child(field_label("automation-schedule-label", "Schedule"))
+                                    .child(field_label("automation-schedule-label", "When"))
                                     .child(segmented().children(
                                         ScheduleKind::ALL.into_iter().map(|kind| {
                                             segment(
@@ -2825,7 +2791,119 @@ impl Plait {
                                 el.child(field_error("automation-tz-error", error))
                             }),
                     )
-                    // 5. Agent
+                    // 3. Where
+                    .child(
+                        column()
+                            .gap(px(6.))
+                            .child(
+                                row()
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(field_label("automation-where-label", "Where"))
+                                    .when(!editing, |el| el.child(segmented().children(TargetKind::ALL.into_iter().map(
+                                        |kind| {
+                                            segment(
+                                                ("automation-target-kind", kind as usize),
+                                                kind.label(),
+                                                form.target_kind == kind,
+                                            )
+                                            .disabled(form.submitting || editing)
+                                            .when(!form.submitting && !editing, |el| {
+                                                el.on_activate(cx, move |this, _, cx| {
+                                                    if let Some(form) = &mut this.automation_form {
+                                                        form.target_kind = kind;
+                                                        form.submit_error = None;
+                                                    }
+                                                    this.invalidate_stale_automation_policy(cx);
+                                                    this.fetch_automation_policy(cx);
+                                                    cx.notify();
+                                                })
+                                            })
+                                        },
+                                    )))),
+                            )
+                            .when(form.target_kind != TargetKind::Directory, |el| {
+                                el.child(
+                                    row()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            menu_chip(
+                                                "automation-project",
+                                                None,
+                                                Some(
+                                                    icon("folder")
+                                                        .size(px(13.))
+                                                        .text_color(rgb(palette.mint)),
+                                                ),
+                                                project_name.into(),
+                                                "Choose which project this automation works in."
+                                                    .into(),
+                                                place_locked,
+                                            )
+                                            .relative()
+                                            .child(self.anchor_probe("automation-project"))
+                                            .on_activate(cx, |this, window, cx| {
+                                                this.anchor_next("automation-project");
+                                                this.open_automation_projects(window, cx);
+                                            }),
+                                        )
+                                        .when_some(project_path_label, |el, path| {
+                                            el.child(
+                                                tag("automation-project-path", path, palette.subtle)
+                                                    .font_family(mono())
+                                                    .min_w_0()
+                                                    .truncate(),
+                                            )
+                                        }),
+                                )
+                            })
+                            .when(form.target_kind == TargetKind::Directory && editing, |el| {
+                                el.child(
+                                    tag(
+                                        "automation-folder-path",
+                                        form.directory.read(cx).text().to_owned(),
+                                        palette.muted,
+                                    )
+                                    .font_family(mono())
+                                    .min_w_0()
+                                    .truncate(),
+                                )
+                            })
+                            .when(form.target_kind == TargetKind::Directory && !editing, |el| {
+                                el.child(
+                                    row()
+                                        .gap_2()
+                                        .child(div().flex_1().min_w_0().child(form.directory.clone()))
+                                        .child(
+                                            toned_button(
+                                                "automation-choose-folder",
+                                                "Choose folder…",
+                                                Tone::Filled,
+                                            )
+                                            .disabled(form.submitting)
+                                            .when(!form.submitting, |el| {
+                                                el.on_activate(cx, |this, window, cx| {
+                                                    this.open_automation_folder_browser(window, cx);
+                                                })
+                                            }),
+                                        ),
+                                )
+                            })
+                            .child(field_hint(
+                                "automation-where-hint",
+                                if editing {
+                                    "An automation keeps the place and harness it was created with. To change them, make a new automation."
+                                } else {
+                                    form.target_kind.hint()
+                                },
+                            ))
+                            .when_some(target_error, |el, error| {
+                                el.child(field_error("automation-where-error", error))
+                            }),
+                    )
+                    // 4. Agent
                     .child(
                         column()
                             .gap(px(6.))
@@ -2911,6 +2989,34 @@ impl Plait {
                             .child(field_hint("automation-agent-hint", agent_hint))
                             .when_some(agent_error, |el, error| {
                                 el.child(field_error("automation-agent-error", error))
+                            }),
+                    )
+                    // 5. The automation read back, with its name
+                    .child(
+                        column()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(ITEM_CORNER))
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.bg))
+                            .when_some(read_back, |el, sentence| {
+                                el.child(
+                                    div()
+                                        .text_size(px(TYPE_CONTROL_SIZE))
+                                        .line_height(px(TYPE_CONTROL_LINE))
+                                        .text_color(rgb(palette.text))
+                                        .child(a11y_text("automation-read-back", sentence)),
+                                )
+                            })
+                            .child(field_hint(
+                                "automation-name-label",
+                                "Each run is a new turn in one thread, named:",
+                            ))
+                            .child(form.name.clone())
+                            .when_some(name_error, |el, error| {
+                                el.child(field_error("automation-name-error", error))
                             }),
                     )
                     // 6. Optional catch-up window

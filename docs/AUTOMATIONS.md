@@ -38,18 +38,27 @@ created, and **Delete…**.
 An automation has:
 
 - **Instructions:** the message sent at each run.
-- **Where it works:** a project, or any directory on that machine.
 - **When:** once at a time, hourly, daily at a time, on weekdays at a time, or
   weekly on chosen days. The time zone is shown and defaults to this Mac's.
   Before you save, the form shows the schedule in words and its next three
   run times in that time zone, worked out by the host's rules, daylight
   saving included. A one-time schedule whose time has passed says it would
-  not run. The rest of the planned form is in the
-  [design](../DESIGN.md#new-automation--partly-built-step-33).
+  not run.
+- **Where it works:** a project, or any directory on that machine.
 - **Harness, model and mode:** chosen like a new thread's.
 - **Catch-up window:** how late a missed run may still start. The default
   follows the schedule: 30 minutes for hourly, 12 hours for daily, weekday
   and weekly schedules, and 12 hours for a one-time run.
+- **A name.** The form suggests one from the first sentence of the
+  instructions until you type your own.
+
+The form asks for the instructions, when, where and the agent in that order.
+Its header names the machine the automation will live on, and under the
+agent it reads the automation back before you create it:
+`Every weekday at 09:00, Pi will work in forecast on studio, in its own
+worktree.` The time zone is added when it is not this Mac's. Pickers for the
+time, date and time zone, and creating with a first run at once, are planned
+([design](../DESIGN.md#new-automation--partly-built-step-33)).
 
 Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
 **Delete**, on the card's menu and at the top of its thread. A new automation
