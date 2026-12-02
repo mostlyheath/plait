@@ -123,6 +123,8 @@ pub(super) struct AutomationForm {
     pub(super) unconfirmed_attempt: Option<UnconfirmedAttempt>,
     pub(super) submitted_once: bool,
     pub(super) submitting: bool,
+    /// Create and run once now: a first run is asked for once it is set up.
+    pub(super) run_after_create: bool,
     submit_generation: u64,
     /// `(message, is_warning)` — amber when unconfirmed/warning, red on definitive refusal.
     pub(super) submit_error: Option<(String, bool)>,
@@ -140,6 +142,9 @@ fn to_automation_policy(policy: HostCommandPolicy) -> AutomationCommandPolicy {
         HostCommandPolicy::Trusted => AutomationCommandPolicy::Trusted,
     }
 }
+
+const FIRST_RUN_TIP: &str =
+    "Creates the automation, starts a run as soon as it is set up, and opens its thread.";
 
 fn field_label(id: &'static str, text: &'static str) -> Div {
     div()
@@ -687,7 +692,7 @@ impl Plait {
             window,
             |this, _, event: &ComposerEvent, window, cx| {
                 if matches!(event, ComposerEvent::Submit { .. }) {
-                    this.submit_automation_form(window, cx);
+                    this.create_automation(false, window, cx);
                 }
             },
         ));
@@ -759,6 +764,7 @@ impl Plait {
             unconfirmed_attempt: None,
             submitted_once: false,
             submitting: false,
+            run_after_create: false,
             submit_generation: 0,
             submit_error: None,
             editing: None,
@@ -1657,6 +1663,27 @@ impl Plait {
             != Some(&unconfirmed.definition)
     }
 
+    /// Create, with or without a first run once the automation is set up.
+    /// A retry of an unconfirmed attempt keeps what that attempt asked for.
+    pub(super) fn create_automation(
+        &mut self,
+        run_first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self
+            .automation_form
+            .as_mut()
+            .filter(|form| !form.submitting)
+        else {
+            return;
+        };
+        if form.unconfirmed_attempt.is_none() {
+            form.run_after_create = run_first && form.editing.is_none();
+        }
+        self.submit_automation_form(window, cx);
+    }
+
     pub(super) fn submit_automation_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.automation_form.as_ref().is_none_or(|f| f.submitting) {
             return;
@@ -2184,8 +2211,13 @@ impl Plait {
                         .as_ref()
                         .filter(|form| form.submit_generation == generation);
                     let replaced = form.and_then(|form| form.replaces.clone());
+                    let run_first = form.is_some_and(|form| form.run_after_create);
                     if form.is_some() {
                         this.close_automation_form(true, window, cx);
+                    }
+                    if run_first {
+                        this.automations.first_run = Some(id.clone());
+                        this.watch_first_run(id, epoch, 0, window, cx);
                     }
                     // Only a set-up that is still failed is cleared away.
                     if let Some(old) = replaced.filter(|old| {
@@ -2529,6 +2561,8 @@ impl Plait {
         };
         let connected = self.host.connection.connected;
         let can_create = connected && !form.submitting;
+        // A first run is offered for a new automation, not an edit or a retry.
+        let offer_first_run = !editing && form.unconfirmed_attempt.is_none();
         let create_tip = if form.submitting {
             "Waiting for the host to accept this automation."
         } else if !connected && editing {
@@ -3237,6 +3271,25 @@ impl Plait {
                                                 })
                                             }),
                                     )
+                                    .when(offer_first_run, |el| {
+                                        el.child(
+                                            toned_button(
+                                                "automation-form-create-run",
+                                                "Create and run once now",
+                                                Tone::Filled,
+                                            )
+                                            .disabled(!can_create)
+                                            .aria_description(FIRST_RUN_TIP)
+                                            .tooltip(|_, cx| {
+                                                cx.new(|_| TextTooltip(FIRST_RUN_TIP.into())).into()
+                                            })
+                                            .when(can_create, |el| {
+                                                el.on_activate(cx, |this, window, cx| {
+                                                    this.create_automation(true, window, cx);
+                                                })
+                                            }),
+                                        )
+                                    })
                                     .when(!edited_after_unconfirmed, |el| {
                                         el.child(
                                             toned_button(
@@ -3261,7 +3314,7 @@ impl Plait {
                                             })
                                             .when(can_create, |el| {
                                                 el.on_activate(cx, |this, window, cx| {
-                                                    this.submit_automation_form(window, cx);
+                                                    this.create_automation(false, window, cx);
                                                 })
                                             }),
                                         )

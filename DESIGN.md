@@ -809,8 +809,8 @@ receipt:
 
 The form keeps its fields and what it sends. It changes how they are
 asked. The order, the read-back, the suggested name, the machine in the
-header, the next runs, the two places and the options are built; the
-pickers, `starting from` and creating with a first run are planned.
+header, the next runs, the two places, the options and creating with a
+first run are built; the pickers and `starting from` are planned.
 
 - **Order — built.** Instructions, When, Where, Agent, then a box that
   reads the automation back: `Every weekday at 09:00, Pi will work in
@@ -851,8 +851,13 @@ pickers, `starting from` and creating with a first run are planned.
   every run, on time or not (issue #360). A typed `0` is saved as asked
   with a warning that says so. Options open by themselves on a saved choice that is not
   the default, and on an error inside.
-- **Create and run once now** beside `Create`: it creates the automation,
-  asks for a run with the built Run now, and opens the thread.
+- **Create and run once now — built**, beside `Create`: it creates the
+  automation, asks for a run with the built Run now once the automation is
+  set up, and opens the thread. The wish is held by the window, not saved:
+  it waits up to two minutes for set-up, and ends without a run if set-up
+  fails, the connection drops, or the app quits first. A set-up that is
+  still going after two minutes says so on the card. Retrying an attempt
+  the host did not confirm keeps the wish; an edit is never offered it.
 
 ## Other views — Built
 

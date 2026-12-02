@@ -63,7 +63,7 @@ Its header names the machine the automation will live on, and under the
 agent it reads the automation back before you create it:
 `Every weekday at 09:00, Pi will work in forecast on studio, in its own
 worktree.` The time zone is added when it is not this Mac's. Pickers for the
-time, date and time zone, and creating with a first run at once, are planned
+time, date and time zone are planned
 ([design](../DESIGN.md#new-automation--partly-built-step-33)).
 
 Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
@@ -132,6 +132,13 @@ and changes it directly. The
 schedule uses the kinds listed above; **Once** defaults to today's date in the
 chosen time zone. The form reads the command policy for that place before it
 creates anything, and refuses if it cannot, rather than guessing a broader one.
+
+**Create and run once now** creates the automation, starts one run as soon
+as it is set up, and opens its thread, so you can see what a run does
+before the schedule first fires. The run is the same as **Run now**. Plait
+waits up to two minutes for set-up while the window stays connected; if
+set-up fails or the app quits first, no run is started and the schedule is
+unchanged.
 
 Nothing is scheduled until the host confirms **Create**. Each open form has one
 creation request, so pressing Create again after a lost reply never makes a
