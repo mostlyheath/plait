@@ -140,6 +140,12 @@ that the application's frame or latency goals are met.
   connected, connecting, offline, and update-available states. Native checks cover
   the sheet corners, window dragging, and the foot controls by pointer and keyboard.
   Those checks and frame measurements are pending.
+- The machine chip and `Runs on` label have headless `machine-chip-*` scenes
+  for this Mac and a remote machine, with the sidebar shown and hidden, at
+  both window sizes, under 760 wide, and one in the light default, and a
+  `machine-runs-on-long-model-narrow` scene. Tests check their accessible
+  names. The native window title, the chip's hover text, VoiceOver, and frame
+  measurements have not been inspected on a Mac.
 - Sidebar card scenes cover the state words, the worktree branch, missing
   metadata, selection and hover, inline rename, both menus, archived threads,
   folded and missing projects, and scrolling 300 threads across six projects.

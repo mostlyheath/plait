@@ -46,7 +46,7 @@ and watch behavior. This Mac's existing lists import into its host once.
 Every machine's Git and file reads go through its host, including this Mac;
 an older local host without the required capability prompts for a host update. The host watches open checkouts
 and pushes debounced status changes. The status line names and switches machines;
-the window title names a remote machine. Writes carry operation IDs and replay
+the header, the message box and the window title name the window's machine. Writes carry operation IDs and replay
 their first outcome on retry.
 
 The `scripts/speed-check.sh` check measured 8–15 ms added on Linux and passed

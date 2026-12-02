@@ -132,8 +132,8 @@ is no tab row above the header, no workspace bar, and no status line.
   top) either has no fill of its own or takes the same radius on that corner.
 
 Keep project, checkout, and thread context visible at every width. The
-window uses one machine at a time; its name is in the sidebar's foot. From
-[step 28](#28-name-the-machine) the header and the message box name it too,
+window uses one machine at a time; its name is in the sidebar's foot, and
+the header and the message box name it too ([step 28](#28-name-the-machine)),
 so it stays on screen while the sidebar is hidden.
 
 ## Built today, to be replaced
@@ -597,14 +597,15 @@ form, and how a window names its machine. A machine is named by what its
 host reports. This Mac is named by its host name, with `This Mac` beside it
 in hint text where there is room. One machine has one name everywhere.
 
-### Naming the machine — Planned (step 28)
+### Naming the machine — Built (step 28)
 
 - **Header.** A machine chip is the first chip, before the project: the
   machine glyph and the machine's name, in main text on the hover fill, so
   it reads before the project and branch. Hover text gives the name, `This
   Mac` or how it is reached, and its state. It opens the machine menu. When
   the window is under 760 wide the header drops the project and branch and
-  keeps the machine.
+  keeps the machine. The chip keeps its own width, up to 150, while the
+  project and branch shorten beside it.
 - **Message box.** The settings row gains `Runs on <machine>` after the
   approval mode: the machine glyph and the words, in secondary text. It is a
   label, not a control. When the row is tight it shortens to the glyph and
@@ -1598,7 +1599,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 ### 28. Name the machine
 
 - The header's machine chip, `Runs on <machine>` in the message box, and
-  the window title, as [Naming the machine](#naming-the-machine--planned-step-28)
+  the window title, as [Naming the machine](#naming-the-machine--built-step-28)
   says. The same name in all three and in the sidebar.
 - **Scenes:** `machine-chip-*` for this Mac and a remote machine, with the
   sidebar shown and hidden, at both window sizes, one in the light default;
