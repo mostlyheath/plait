@@ -5,7 +5,7 @@ use plait_client::{
     },
     automations::AutomationItem,
     host::{
-        ThinkingLevel,
+        RecordKind, RecordState, ThinkingLevel, TurnRecord,
         automations::{
             LastResult, OccurrenceOutcome, Schedule, State, Summary, automation_id_for_request,
         },
@@ -132,6 +132,7 @@ pub(super) fn scenes(
     });
     capture_both(&mut h, &format!("automations-{suffix}"));
     card_scenes(&mut h, repository, suffix);
+    runs_scenes(&mut h, repository, suffix);
 
     // Empty automation creation form (dark and light, wide and narrow).
     h.update(|p, w, cx| {
@@ -278,6 +279,184 @@ fn state_automations(repository: &Path, now: u64) -> (Vec<AutomationItem>, Vec<T
     failed.definition = editable_automation(repository).definition;
     items.extend([preparing, failed]);
     (items, threads)
+}
+
+fn run_record(request: &str, outcome: plait_client::host::TurnOutcome) -> TurnRecord {
+    TurnRecord {
+        id: format!("rec-{request}"),
+        request_ids: vec![request.into()],
+        request_ids_offset: 0,
+        request_ids_total: 1,
+        kind: RecordKind::Turn,
+        undoes: None,
+        outcome: Some(outcome),
+        state: RecordState::Ready,
+        head_moved: false,
+        after_restart: false,
+        paths: Vec::new(),
+        paths_offset: 0,
+        paths_total: 0,
+        not_covered: Vec::new(),
+        not_covered_offset: 0,
+        not_covered_total: 0,
+        created_at: 0,
+    }
+}
+
+/// The Runs list at the top of the open automation's thread: closed, then
+/// open with a run that can be opened, runs whose turns are not loaded, a
+/// skip and a miss.
+fn runs_scenes(h: &mut Harness, repository: &Path, suffix: &str) {
+    use plait_client::{
+        automations::Detail,
+        host::{
+            TurnOutcome,
+            automations::{Automation, DetailReply, Occurrence, Target},
+        },
+    };
+    const HOUR: u64 = 3_600_000;
+    let now = now_ms();
+    let receipt = |id: &str, age: u64, outcome, detail: Option<&str>| Occurrence {
+        automation_id: None,
+        request_id: id.into(),
+        revision: None,
+        due: now - age,
+        outcome,
+        detail: detail.map(str::to_owned),
+    };
+    let mut definition = editable_automation(repository).definition.unwrap();
+    definition.name = "Daily dependency check".into();
+    definition.target = Target::Project {
+        checkout: repository.to_path_buf(),
+    };
+    definition.schedule = Schedule::Weekdays {
+        time: "09:00".into(),
+        time_zone: "America/New_York".into(),
+    };
+    let reply = DetailReply {
+        automation: Automation {
+            id: "auto-active".into(),
+            thread_id: Some(THREAD.into()),
+            definition,
+            revision: Some(1),
+            state: State::Active,
+            pause_reason: None,
+            cursor: now,
+            missed_count: 1,
+            admission_request_id: None,
+            error: None,
+        },
+        occurrences: vec![
+            receipt("run-today", HOUR / 4, OccurrenceOutcome::Queued, None),
+            receipt(
+                "run-skipped",
+                24 * HOUR,
+                OccurrenceOutcome::Skipped,
+                Some("Checkout is busy."),
+            ),
+            receipt("run-failed", 48 * HOUR, OccurrenceOutcome::Queued, None),
+            receipt("run-missed", 72 * HOUR, OccurrenceOutcome::Missed, None),
+            receipt("run-older", 96 * HOUR, OccurrenceOutcome::Queued, None),
+        ],
+    };
+    // The newest run sent the open thread's first message.
+    h.change_snapshot(|snapshot| snapshot.messages[0].id = "request-run-today".into());
+    let mut earlier = None;
+    h.update(|p, _, cx| {
+        let epoch = p.automations.epoch;
+        assert!(p.automations.apply_detail(epoch, Detail::worded(reply)));
+        earlier = Some(std::mem::replace(
+            &mut p.workspace.turn_records.data,
+            Arc::new(vec![
+                run_record("run-today", TurnOutcome::Finished),
+                run_record("run-failed", TurnOutcome::Failed),
+            ]),
+        ));
+        cx.notify();
+    });
+    capture_both(h, &format!("automation-runs-closed-{suffix}"));
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-runs-closed");
+        assert!(frame.has_node(Role::Button, |node| {
+            node.label.as_deref() == Some("Runs, 5. 1 skipped, 1 missed")
+        }));
+        assert!(!frame.has_node(Role::ListItem, |_| true));
+    }
+
+    h.update(|p, _, cx| {
+        p.automations.toggle_runs("auto-active");
+        cx.notify();
+    });
+    capture_both(h, &format!("automation-runs-open-{suffix}"));
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-runs-open");
+        assert!(frame.has_node(Role::List, |node| {
+            node.label.as_deref() == Some("Runs, newest first")
+        }));
+        let has = |role, ending: &str| {
+            frame.has_node(role, |node| {
+                node.label
+                    .as_deref()
+                    .is_some_and(|label| label.ends_with(ending))
+            })
+        };
+        // Only the run whose message is loaded offers to open it.
+        assert!(has(Role::Button, ". Started. Turn finished. Open this run"));
+        assert!(has(Role::ListItem, ". Started. Turn failed"));
+        assert!(has(Role::ListItem, ". Skipped: Checkout is busy."));
+        assert!(has(Role::ListItem, ". Missed"));
+        // No record is loaded for the oldest run, so nothing is said of its end.
+        assert!(has(Role::ListItem, ". Started"));
+
+        let run = frame
+            .nodes
+            .iter()
+            .find(|node| {
+                node.label
+                    .as_deref()
+                    .is_some_and(|label| label.ends_with("Open this run"))
+            })
+            .expect("a run that opens")
+            .bounds
+            .center();
+        h.update(|p, _, _| p.workspace.live_scroll.scroll_to_end());
+        h.draw();
+        for event in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: run,
+                click_count: 1,
+                ..Default::default()
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: run,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            h.pointer(event);
+        }
+        h.update(|p, _, _| {
+            let row = p.workspace.live_layout.row_of_message["request-run-today"];
+            assert_eq!(p.workspace.live_scroll.logical_scroll_top().item_ix, row);
+        });
+    }
+
+    // Leave the thread as the scenes after this one expect it.
+    h.change_snapshot(|snapshot| snapshot.messages[0].id = "m1".into());
+    h.update(|p, _, cx| {
+        p.workspace.turn_records.data = earlier.take().unwrap();
+        p.automations
+            .set_for_test(true, sample_automations(repository));
+        p.automations.runs_open = None;
+        p.workspace.live_scroll.scroll_to_end();
+        cx.notify();
+    });
 }
 
 /// The folded project, the section header and `New automation…` come first.

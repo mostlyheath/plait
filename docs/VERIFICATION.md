@@ -158,6 +158,15 @@ that the application's frame or latency goals are met.
   words, and the menu's actions. Opening the menu by pointer and right-click,
   its focus return, VoiceOver, and both themes have not been inspected in the
   native app.
+- An automation's runs have headless `automation-runs-closed-*` and
+  `automation-runs-open-*` scenes at both window sizes and in both themes,
+  with started, skipped and missed runs and turns that finished and failed.
+  Tests check the accessible names, that a run opens its message, the wording
+  of times across a daylight-saving change, and the count of runs not drawn.
+  Runtime tests check against a real host that a receipt's request ID is its
+  turn's, and that a plain folder keeps no turn record. The list has not been
+  inspected in the native app, with VoiceOver, or against a host with a long
+  history.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

@@ -6,8 +6,9 @@ use std::{
 };
 
 use crate::{
+    automation_form::{WallClock, ZoneRules},
     host::{
-        ThreadSummary,
+        self, RecordKind, ThreadSummary, TurnOutcome, TurnRecord,
         automations::{
             Definition, DetailReply, LastResult, Occurrence, OccurrenceOutcome, Schedule, State,
             Summary,
@@ -15,6 +16,210 @@ use crate::{
     },
     navigation::{self, ThreadRowState},
 };
+
+/// How many receipts the Runs list draws. The host keeps them all.
+pub const RUNS_SHOWN: usize = 50;
+
+/// When each of an automation's newest receipts was due, on the wall clock
+/// of the automation's time zone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunTimes {
+    zone: String,
+    words: HashMap<u64, String>,
+}
+
+impl RunTimes {
+    /// Reads the zone's rules from disk: call on a background executor,
+    /// never in render. A zone this machine cannot read words nothing.
+    pub fn read(detail: &DetailReply) -> Self {
+        let zone = detail.automation.definition.schedule.time_zone().trim();
+        let Some(rules) = ZoneRules::read(zone) else {
+            return Self::default();
+        };
+        let words = newest(&detail.occurrences)
+            .into_iter()
+            .take(RUNS_SHOWN)
+            .filter_map(|receipt| {
+                let secs = i64::try_from(receipt.due / 1000).ok()?;
+                Some((receipt.due, due_words(rules.wall_clock(secs)?)))
+            })
+            .collect();
+        Self {
+            zone: zone.to_owned(),
+            words,
+        }
+    }
+
+    /// Words made for another time zone are not this schedule's.
+    fn get(&self, schedule: &Schedule, due: u64) -> Option<&str> {
+        (self.zone == schedule.time_zone().trim())
+            .then(|| self.words.get(&due))
+            .flatten()
+            .map(String::as_str)
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn due_words(at: WallClock) -> String {
+    let weekday = short_weekday(at.weekday).unwrap_or_default();
+    let month = MONTHS
+        .get(at.month.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or_default();
+    format!(
+        "{weekday}, {month} {} at {:02}:{:02}",
+        at.day, at.hour, at.minute
+    )
+}
+
+fn newest(occurrences: &[Occurrence]) -> Vec<&Occurrence> {
+    let mut newest: Vec<_> = occurrences.iter().collect();
+    newest.sort_by_key(|receipt| std::cmp::Reverse(receipt.due));
+    newest
+}
+
+/// A `get_automation` reply, with its receipts' due times when they were worded.
+pub struct Detail {
+    pub reply: DetailReply,
+    times: Option<RunTimes>,
+}
+
+impl From<DetailReply> for Detail {
+    fn from(reply: DetailReply) -> Self {
+        Self { reply, times: None }
+    }
+}
+
+impl Detail {
+    /// Words the reply's due times. It reads the zone's rules from disk:
+    /// background executor only.
+    pub fn worded(reply: DetailReply) -> Self {
+        let times = Some(RunTimes::read(&reply));
+        Self { reply, times }
+    }
+}
+
+/// Reads an automation and words its receipts' due times. It waits on the
+/// host and reads the zone's rules from disk: background executor only.
+pub fn read_detail(client: &host::Client, id: &str) -> Result<Detail, host::Error> {
+    host::automations::get(client, id).map(Detail::worded)
+}
+
+/// The ID of the message a run sent, from its receipt's request ID. The host
+/// submits a run under that ID, as it does a typed message.
+pub fn run_message_id(request_id: &str) -> String {
+    format!("request-{request_id}")
+}
+
+/// One row of an automation's Runs list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRow {
+    pub request_id: String,
+    /// When it was due: wall-clock words in the automation's time zone, or
+    /// its age when the zone's rules were not read.
+    pub when: String,
+    pub outcome: OccurrenceOutcome,
+    /// What happened, with the host's reason: `Started`, `Skipped: Checkout is busy.`
+    pub what: String,
+    /// How the run's turn ended, when the host recorded it and the record is loaded.
+    pub ended: Option<TurnOutcome>,
+}
+
+/// An automation's receipts, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    pub rows: Vec<RunRow>,
+    pub total: usize,
+    /// Receipts older than the rows.
+    pub earlier: usize,
+    pub skipped: usize,
+    pub missed: usize,
+}
+
+impl Runs {
+    /// What the closed list says: how many runs did not start.
+    pub fn note(&self) -> Option<String> {
+        let parts: Vec<_> = [(self.skipped, "skipped"), (self.missed, "missed")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| format!("{count} {word}"))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
+/// `records` are the automation thread's loaded turn records. A run whose
+/// record is not among them says only what its receipt says.
+pub fn runs(item: &AutomationItem, records: &[TurnRecord], now_ms: u64) -> Runs {
+    let count = |outcome| {
+        item.occurrences
+            .iter()
+            .filter(|receipt| receipt.outcome == outcome)
+            .count()
+    };
+    let rows = newest(&item.occurrences)
+        .into_iter()
+        .take(RUNS_SHOWN)
+        .map(|receipt| RunRow {
+            request_id: receipt.request_id.clone(),
+            when: item
+                .run_times
+                .get(&item.summary.schedule, receipt.due)
+                .map_or_else(|| ago(receipt.due, now_ms), str::to_owned),
+            outcome: receipt.outcome,
+            what: run_words(receipt.outcome, receipt.detail.as_deref()),
+            ended: (receipt.outcome == OccurrenceOutcome::Queued)
+                .then(|| turn_end(records, &receipt.request_id))
+                .flatten(),
+        })
+        .collect();
+    Runs {
+        rows,
+        total: item.occurrences.len(),
+        earlier: item.occurrences.len().saturating_sub(RUNS_SHOWN),
+        skipped: count(OccurrenceOutcome::Skipped),
+        missed: count(OccurrenceOutcome::Missed),
+    }
+}
+
+fn turn_end(records: &[TurnRecord], request_id: &str) -> Option<TurnOutcome> {
+    records
+        .iter()
+        .find(|record| {
+            record.kind == RecordKind::Turn && record.request_ids.iter().any(|id| id == request_id)
+        })
+        .and_then(|record| record.outcome)
+}
+
+pub fn ended_word(outcome: TurnOutcome) -> &'static str {
+    match outcome {
+        TurnOutcome::Finished => "Finished",
+        TurnOutcome::Failed => "Failed",
+        TurnOutcome::Stopped => "Stopped",
+        TurnOutcome::Interrupted => "Interrupted",
+    }
+}
+
+fn run_words(outcome: OccurrenceOutcome, detail: Option<&str>) -> String {
+    if outcome == OccurrenceOutcome::Pending {
+        return "Starting…".into();
+    }
+    let label = outcome_label(outcome);
+    match detail.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(detail) => format!("{label}: {detail}"),
+        None => label.to_owned(),
+    }
+}
+
+fn ago(time: u64, now_ms: u64) -> String {
+    match navigation::age(Some(time), now_ms).as_str() {
+        "now" => "just now".to_owned(),
+        age => format!("{age} ago"),
+    }
+}
 
 /// Combined sidebar and header view model for one host automation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +231,7 @@ pub struct AutomationItem {
     pub error: Option<String>,
     pub definition: Option<Definition>,
     pub occurrences: Vec<Occurrence>,
+    pub run_times: RunTimes,
 }
 
 impl AutomationItem {
@@ -41,11 +247,21 @@ impl AutomationItem {
             error,
             definition: None,
             occurrences: Vec::new(),
+            run_times: RunTimes::default(),
         }
     }
 
     /// Merges a `get_automation` reply into this item.
-    pub fn apply_detail(&mut self, detail: DetailReply) {
+    pub fn apply_detail(&mut self, detail: impl Into<Detail>) {
+        let Detail {
+            reply: detail,
+            times,
+        } = detail.into();
+        // A reply without worded times keeps the ones it has: they are
+        // keyed by due time and zone, so they cannot mislabel a receipt.
+        if let Some(times) = times {
+            self.run_times = times;
+        }
         let record = detail.automation;
         self.summary.name = record.definition.name.clone();
         self.summary.schedule = record.definition.schedule.clone();
@@ -158,6 +374,8 @@ pub struct AutomationsState {
     refresh_revision: u64,
     pub busy: Option<String>,
     pub confirm_delete: Option<String>,
+    /// The automation whose Runs list is open. Closed at first.
+    pub runs_open: Option<String>,
     /// Inline status or error note for one automation: `(id, message, is_error)`.
     pub note: Option<(String, String, bool)>,
     pub error: Option<String>,
@@ -188,6 +406,7 @@ impl AutomationsState {
         self.loading = false;
         self.busy = None;
         self.confirm_delete = None;
+        self.runs_open = None;
         self.note = None;
         self.error = None;
         self.pending_open_thread = None;
@@ -354,11 +573,12 @@ impl AutomationsState {
         true
     }
 
-    pub fn apply_detail(&mut self, epoch: u64, detail: DetailReply) -> bool {
+    pub fn apply_detail(&mut self, epoch: u64, detail: impl Into<Detail>) -> bool {
         if self.epoch != epoch {
             return false;
         }
-        let id = detail.automation.id.clone();
+        let detail = detail.into();
+        let id = detail.reply.automation.id.clone();
         if let Some(existing) = self.items.iter_mut().find(|item| item.summary.id == id) {
             existing.apply_detail(detail);
             self.refresh_queued |= existing.needs_deadline;
@@ -376,6 +596,9 @@ impl AutomationsState {
         self.items.retain(|item| item.summary.id != id);
         if self.confirm_delete.as_deref() == Some(id) {
             self.confirm_delete = None;
+        }
+        if self.runs_open.as_deref() == Some(id) {
+            self.runs_open = None;
         }
         if self
             .note
@@ -395,6 +618,11 @@ impl AutomationsState {
             self.confirm_delete = id;
             self.bump();
         }
+    }
+
+    pub fn toggle_runs(&mut self, id: &str) {
+        self.runs_open = (self.runs_open.as_deref() != Some(id)).then(|| id.to_owned());
+        self.bump();
     }
 
     pub fn set_note(&mut self, id: String, message: String, is_error: bool) {
@@ -705,11 +933,7 @@ pub fn format_last_result(last: Option<&LastResult>, now_ms: u64) -> Option<Last
         .as_deref()
         .map(str::trim)
         .filter(|text| !text.is_empty());
-    let when = match age.as_str() {
-        "" => None,
-        "now" => Some("just now".to_owned()),
-        age => Some(format!("{age} ago")),
-    };
+    let when = (!age.is_empty()).then(|| ago(last.due, now_ms));
     let compact = match (last.outcome, detail, when) {
         // Not decided yet, so it has no time of its own to give.
         (OccurrenceOutcome::Pending, ..) => "Starting…".to_owned(),
@@ -938,6 +1162,165 @@ mod tests {
             let face = card_face(&item, Some(&thread(ThreadStatus::Running)), &none);
             assert_eq!((face.mark, face.word), (mark, Some(word)));
         }
+    }
+
+    fn receipt(id: &str, due: u64, outcome: OccurrenceOutcome, detail: Option<&str>) -> Occurrence {
+        Occurrence {
+            automation_id: None,
+            request_id: id.into(),
+            revision: None,
+            due,
+            outcome,
+            detail: detail.map(str::to_owned),
+        }
+    }
+
+    fn turn_record(request: &str, outcome: Option<TurnOutcome>) -> TurnRecord {
+        TurnRecord {
+            id: format!("rec-{request}"),
+            request_ids: vec![request.into()],
+            request_ids_offset: 0,
+            request_ids_total: 1,
+            kind: RecordKind::Turn,
+            undoes: None,
+            outcome,
+            state: host::RecordState::Ready,
+            head_moved: false,
+            after_restart: false,
+            paths: Vec::new(),
+            paths_offset: 0,
+            paths_total: 0,
+            not_covered: Vec::new(),
+            not_covered_offset: 0,
+            not_covered_total: 0,
+            created_at: 0,
+        }
+    }
+
+    // 2026-12-02 14:00 UTC, a Wednesday: 09:00 in New York.
+    const WEDNESDAY: u64 = 1_796_220_000_000;
+    const DAY: u64 = 86_400_000;
+
+    fn detail_with(occurrences: Vec<Occurrence>) -> DetailReply {
+        let mut detail = sample_detail(State::Active);
+        detail.occurrences = occurrences;
+        detail
+    }
+
+    #[test]
+    fn runs_are_listed_newest_first_with_what_happened_and_how_each_ended() {
+        use OccurrenceOutcome::*;
+        let detail = detail_with(vec![
+            receipt("monday", WEDNESDAY - 2 * DAY, Missed, None),
+            receipt("wednesday", WEDNESDAY, Queued, None),
+            receipt(
+                "tuesday",
+                WEDNESDAY - DAY,
+                Skipped,
+                Some(" Checkout is busy. "),
+            ),
+            receipt("friday", WEDNESDAY - 5 * DAY, Queued, None),
+            receipt("thursday", WEDNESDAY - 6 * DAY, Queued, None),
+        ]);
+        let mut item = AutomationItem::from_summary(sample_summary("a1", State::Active));
+        item.apply_detail(Detail::worded(detail));
+        let records = [
+            turn_record("wednesday", Some(TurnOutcome::Finished)),
+            // A run still going has a record and no ending yet.
+            turn_record("friday", None),
+            // A skipped run started no turn, whatever a record claims.
+            turn_record("tuesday", Some(TurnOutcome::Failed)),
+        ];
+        let runs = runs(&item, &records, WEDNESDAY + 60_000);
+        let rows: Vec<_> = runs
+            .rows
+            .iter()
+            .map(|row| (row.when.as_str(), row.what.as_str(), row.ended))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "Wed, Dec 2 at 09:00",
+                    "Started",
+                    Some(TurnOutcome::Finished)
+                ),
+                ("Tue, Dec 1 at 09:00", "Skipped: Checkout is busy.", None),
+                ("Mon, Nov 30 at 09:00", "Missed", None),
+                ("Fri, Nov 27 at 09:00", "Started", None),
+                // No record is loaded for this run, so nothing is said of its end.
+                ("Thu, Nov 26 at 09:00", "Started", None),
+            ]
+        );
+        assert_eq!((runs.total, runs.earlier), (5, 0));
+        assert_eq!(runs.note().as_deref(), Some("1 skipped · 1 missed"));
+        assert_eq!(
+            run_message_id(&runs.rows[0].request_id),
+            "request-wednesday"
+        );
+    }
+
+    #[test]
+    fn run_times_follow_the_automations_zone_across_daylight_saving() {
+        // 09:00 in New York the Friday before and the Monday after the clocks go back.
+        let (before, after) = (1_793_365_200_000, 1_793_628_000_000);
+        let detail = detail_with(vec![
+            receipt("before", before, OccurrenceOutcome::Queued, None),
+            receipt("after", after, OccurrenceOutcome::Queued, None),
+        ]);
+        let times = RunTimes::read(&detail);
+        let schedule = &detail.automation.definition.schedule;
+        assert_eq!(times.get(schedule, before), Some("Fri, Oct 30 at 09:00"));
+        assert_eq!(times.get(schedule, after), Some("Mon, Nov 2 at 09:00"));
+        // Times worded for one zone are not shown once the schedule names another.
+        let moved = Schedule::Daily {
+            time: "09:00".into(),
+            time_zone: "Asia/Tokyo".into(),
+        };
+        assert_eq!(times.get(&moved, before), None);
+    }
+
+    #[test]
+    fn a_run_falls_back_to_its_age_and_old_runs_are_counted_not_drawn() {
+        let now = WEDNESDAY;
+        let mut item = AutomationItem::from_summary(sample_summary("a1", State::Active));
+        // A reply applied without worded times, as a zone this machine cannot read leaves it.
+        item.apply_detail(detail_with(
+            (0..RUNS_SHOWN as u64 + 3)
+                .map(|hour| {
+                    receipt(
+                        &format!("r{hour}"),
+                        now - hour * 3_600_000,
+                        OccurrenceOutcome::Pending,
+                        None,
+                    )
+                })
+                .collect(),
+        ));
+        let runs = runs(&item, &[], now);
+        assert_eq!(runs.rows.len(), RUNS_SHOWN);
+        assert_eq!((runs.total, runs.earlier), (RUNS_SHOWN + 3, 3));
+        assert_eq!(runs.rows[0].when, "just now");
+        assert_eq!(runs.rows[2].when, "2h ago");
+        assert_eq!(runs.rows[0].what, "Starting…");
+        assert_eq!(runs.note(), None);
+    }
+
+    #[test]
+    fn the_runs_list_is_closed_at_first_and_closes_with_its_automation() {
+        let mut state = AutomationsState::default();
+        state.apply_summary(0, sample_summary("a1", State::Active));
+        assert_eq!(state.runs_open, None);
+        state.toggle_runs("a1");
+        assert_eq!(state.runs_open.as_deref(), Some("a1"));
+        state.toggle_runs("a1");
+        assert_eq!(state.runs_open, None);
+        state.toggle_runs("a1");
+        assert!(state.apply_deleted(0, "a1"));
+        assert_eq!(state.runs_open, None);
+        state.toggle_runs("a1");
+        state.reset_for_machine();
+        assert_eq!(state.runs_open, None);
     }
 
     #[test]

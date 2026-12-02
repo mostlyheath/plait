@@ -44,8 +44,10 @@ for evidence and limits.
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the
   [design](../DESIGN.md#automations--planned-steps-31-to-33), steps 31 to
-  33. Tying a run to its turn may need a host contract change, agreed
-  separately. Step 31, the card and its menu, is built.
+  33. Step 31, the card and its menu, and step 32, the list of runs, are
+  built. A run is tied to its turn by the receipt's request ID, which needed
+  no host contract change
+  ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)).
 
 ### Next
 
