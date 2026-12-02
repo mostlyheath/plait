@@ -130,7 +130,46 @@ impl Plait {
             .position(|m| m.id == self.machines.active)
             .unwrap_or(0);
         self.machines.picker_scroll.scroll_to_item(index + 1);
-        window.focus(&self.machine_trigger, cx);
+        // Typing filters the list, so the field has focus from the start.
+        let search = cx.new(|cx| {
+            super::text_field::TextField::new("Find a machine", "Find a machine", cx).search()
+        });
+        cx.observe(&search, |this, _, cx| this.machine_search_changed(cx))
+            .detach();
+        window.focus(&search.focus_handle(cx), cx);
+        self.machines.search = Some(search);
+        cx.notify();
+    }
+
+    /// What is typed in the menu's search field.
+    fn machine_search(&self, cx: &App) -> String {
+        self.machines
+            .search
+            .as_ref()
+            .map(|field| field.read(cx).text().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// The highlight follows the filter: the first machine it keeps.
+    fn machine_search_changed(&mut self, cx: &mut Context<Self>) {
+        let choices = self.machine_choices(cx);
+        let first = choices
+            .iter()
+            .find(|choice| matches!(choice, Choice::Machine(_)))
+            .or(choices.first());
+        self.machines.cursor = first.cloned();
+        self.machines.picker_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// Closes the menu. Focus goes back to the control when the menu held it.
+    pub(super) fn close_machine_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigation.menu = None;
+        if let Some(search) = self.machines.search.take()
+            && search.focus_handle(cx).is_focused(window)
+        {
+            window.focus(&self.machine_trigger, cx);
+        }
         cx.notify();
     }
 
@@ -159,7 +198,7 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigation.menu = None;
+        self.close_machine_menu(window, cx);
         if self.machines.active == id
             && self
                 .machines
@@ -177,9 +216,18 @@ impl Plait {
         cx.notify();
     }
 
-    fn machine_choices(&self) -> Vec<Choice> {
+    fn machine_choices(&self, cx: &App) -> Vec<Choice> {
+        let saved = self.preferences.value.machines.list();
+        let addresses: Vec<String> = saved.iter().map(|m| address(&m.transport)).collect();
+        let kept = plait_client::machine_links::filter(
+            saved
+                .iter()
+                .zip(&addresses)
+                .map(|(machine, address)| (machine.name.as_str(), address.as_str())),
+            &self.machine_search(cx),
+        );
         let mut choices = Vec::new();
-        for m in self.preferences.value.machines.list() {
+        for m in kept.into_iter().map(|index| &saved[index]) {
             choices.push(Choice::Machine(m.id.clone()));
             if m.id == self.machines.active {
                 if self.machine_offline() {
@@ -214,7 +262,7 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigation.menu = None;
+        self.close_machine_menu(window, cx);
         match choice {
             Choice::Machine(id) => self.pick_machine(id, window, cx),
             Choice::Reconnect => {
@@ -251,15 +299,21 @@ impl Plait {
             || self.settings_open
             || self.overlay.is_some()
             || key.modifiers != Modifiers::default()
+            // Return and Escape belong to an input method while it composes.
+            || self
+                .machines
+                .search
+                .as_ref()
+                .is_some_and(|field| field.read(cx).is_composing())
         {
             return false;
         }
-        let choices = self.machine_choices();
+        let choices = self.machine_choices(cx);
         let index = choices
             .iter()
             .position(|c| Some(c) == self.machines.cursor.as_ref());
         match key.key.as_str() {
-            "escape" => self.navigation.menu = None,
+            "escape" => self.close_machine_menu(window, cx),
             "enter" => {
                 if let Some(index) = index {
                     self.activate_choice(choices[index].clone(), window, cx);
@@ -320,8 +374,27 @@ impl Plait {
                     cx.notify();
                 }
             }))
-            .child(tag("machine-menu-heading", "Machines", colors().muted));
-        let choices = self.machine_choices();
+            .children(
+                self.machines
+                    .search
+                    .clone()
+                    .map(|field| div().flex_shrink_0().pb_1().child(field)),
+            );
+        let choices = self.machine_choices(cx);
+        if !choices
+            .iter()
+            .any(|choice| matches!(choice, Choice::Machine(_)))
+        {
+            panel = panel.child(
+                tag(
+                    "machine-menu-empty",
+                    format!("No machine matches “{}”.", self.machine_search(cx).trim()),
+                    colors().subtle,
+                )
+                .px_2()
+                .py_1(),
+            );
+        }
         let mut entries = choices.into_iter().peekable();
         while let Some(choice) = entries.next() {
             match choice {

@@ -1875,7 +1875,7 @@ impl Plait {
             .child(icon("down").size(px(12.)))
             .on_activate(cx, |this, window, cx| {
                 if this.navigation.menu.as_deref() == Some("machines") {
-                    this.navigation.menu = None;
+                    this.close_machine_menu(window, cx);
                 } else {
                     this.open_machine_picker(window, cx);
                 }

@@ -47,6 +47,8 @@ pub(super) struct MachinesUi {
     pub(super) install: Option<super::machine_install::MachineInstall>,
     pub(super) update: Option<super::machine_update::MachineUpdate>,
     pub(super) build_cache: build_cache::State,
+    /// The machine menu's search field, made each time the menu opens.
+    pub(super) search: Option<Entity<TextField>>,
     /// What the other saved machines' hosts report, for the machine menu.
     pub(super) links: plait_client::machine_links::MachineLinks,
     /// False until launch is over, so no link competes with it.

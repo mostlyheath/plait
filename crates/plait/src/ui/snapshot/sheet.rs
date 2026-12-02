@@ -257,6 +257,14 @@ fn update_offer() -> super::super::update::UpdateState {
     }))
 }
 
+/// Whether the machine menu's search field has keyboard focus.
+fn search_focused(p: &super::super::Plait, window: &Window, cx: &App) -> bool {
+    p.machines
+        .search
+        .as_ref()
+        .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+}
+
 fn picker_harness(test: &str) -> Option<(Harness, PathBuf)> {
     if !isolated(test) {
         return None;
@@ -385,6 +393,140 @@ fn the_machine_menu_says_what_every_machine_is_doing() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
+/// Typing in the menu filters its machines by name or address; the
+/// highlight follows the filter, and Escape hands focus back to the control.
+#[core::prelude::v1::test]
+fn typing_in_the_machine_menu_filters_it() {
+    use super::super::machine_picker::Choice;
+    use plait_client::{machines::Transport, remote::ssh::SshDestination};
+    let Some((mut h, scratch)) = picker_harness("sheet::typing_in_the_machine_menu_filters_it")
+    else {
+        return;
+    };
+    h.update(|p, window, cx| {
+        let machines = &mut p.preferences.value.machines;
+        *machines = Default::default();
+        machines
+            .add(
+                "studio",
+                Transport::Ssh {
+                    destination: SshDestination::new("dev@studio").unwrap(),
+                    port: None,
+                    store: None,
+                },
+            )
+            .unwrap();
+        machines
+            .add(
+                "build",
+                Transport::Tailnet {
+                    host: "builder".into(),
+                    port: 7744,
+                },
+            )
+            .unwrap();
+        p.open_machine_picker(window, cx);
+    });
+    h.draw();
+    let id = |h: &mut Harness, slot: usize| {
+        h.window
+            .update(&mut h.cx, |p, _, _| {
+                p.preferences.value.machines.list()[slot].id.clone()
+            })
+            .unwrap()
+    };
+    let (local, studio, build) = (id(&mut h, 0), id(&mut h, 1), id(&mut h, 2));
+    let type_in = |h: &mut Harness, text: &'static str| {
+        h.update(|p, _, cx| {
+            let field = p
+                .machines
+                .search
+                .clone()
+                .expect("the menu has a search field");
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        });
+        h.draw();
+    };
+    #[cfg(debug_assertions)]
+    let rows = |h: &mut Harness| -> Vec<String> {
+        h.draw_a11y()
+            .nodes
+            .iter()
+            .filter(|n| n.path.contains("machine-use-"))
+            .filter_map(|n| n.label.as_ref())
+            .filter_map(|label| label.split(',').next().map(str::to_owned))
+            .collect()
+    };
+    h.update(|p, w, cx| {
+        assert!(search_focused(p, w, cx));
+        assert_eq!(p.machines.cursor, Some(Choice::Machine(local.clone())));
+    });
+    #[cfg(debug_assertions)]
+    {
+        assert_eq!(rows(&mut h), ["This Mac", "studio", "build"]);
+        assert!(
+            h.draw_a11y()
+                .has_node(Role::SearchInput, |n| n.label.as_deref()
+                    == Some("Find a machine"))
+        );
+    }
+
+    // By name, in any case; the highlight moves to the first machine kept.
+    type_in(&mut h, "BU");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(build.clone()))));
+    #[cfg(debug_assertions)]
+    assert_eq!(rows(&mut h), ["build"]);
+    // By address.
+    type_in(&mut h, "dev@");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(studio.clone()))));
+    #[cfg(debug_assertions)]
+    assert_eq!(rows(&mut h), ["studio"]);
+    // Arrows move through what is left: the machine, then Add and Manage.
+    h.keystroke("down");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Add)));
+    h.keystroke("up");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(studio.clone()))));
+
+    // Nothing matches: the menu says so and still offers Add machine.
+    type_in(&mut h, "nowhere");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Add)));
+    #[cfg(debug_assertions)]
+    {
+        assert!(rows(&mut h).is_empty());
+        assert!(
+            h.draw_a11y()
+                .nodes
+                .iter()
+                .any(|n| { n.value.as_deref() == Some("No machine matches “nowhere”.") })
+        );
+    }
+    h.capture("machine-menu-no-match");
+    type_in(&mut h, "");
+    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(local.clone()))));
+    #[cfg(debug_assertions)]
+    assert_eq!(rows(&mut h).len(), 3);
+
+    // Escape closes the menu and hands focus back to the control. The next
+    // time it opens, the field is empty again.
+    type_in(&mut h, "stu");
+    h.keystroke("escape");
+    h.update(|p, w, _| {
+        assert!(p.navigation.menu.is_none());
+        assert!(p.machine_trigger.is_focused(w));
+        assert!(p.machines.search.is_none());
+    });
+    h.keystroke("ctrl-m");
+    h.draw();
+    h.update(|p, w, cx| {
+        assert!(search_focused(p, w, cx));
+        assert_eq!(p.machines.search.as_ref().unwrap().read(cx).text(), "");
+        assert_eq!(p.machines.cursor, Some(Choice::Machine(local.clone())));
+        p.preferences.value.machines = Default::default();
+    });
+    drop(h);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
 #[core::prelude::v1::test]
 fn machine_picker_focus_and_composer_keys() {
     let Some((mut h, scratch)) = picker_harness("sheet::machine_picker_focus_and_composer_keys")
@@ -411,7 +553,8 @@ fn machine_picker_focus_and_composer_keys() {
         h.draw();
         h.update(|p, w, cx| {
             assert_eq!(p.navigation.menu.as_deref(), Some("machines"));
-            assert!(p.machine_trigger.is_focused(w));
+            // The search field has focus, so typing filters at once.
+            assert!(search_focused(p, w, cx));
             let c = p.workspace.composers[THREAD].read(cx);
             assert!(c.can_send() && c.can_stop());
         });
@@ -432,8 +575,11 @@ fn machine_picker_focus_and_composer_keys() {
         } else {
             h.keystroke(key);
         }
-        h.update(|p, _, cx| {
+        h.update(|p, w, cx| {
             assert!(p.navigation.menu.is_none());
+            // Closed from the keyboard, focus is back on the control; a
+            // composer that took focus first keeps it.
+            assert_eq!(p.machine_trigger.is_focused(w), !move_focus);
             let c = p.workspace.composers[THREAD].read(cx);
             assert!(!c.hint().contains("again to stop"));
             assert_eq!(c.saved_draft(), ("unsent", 1, &None));
@@ -444,7 +590,15 @@ fn machine_picker_focus_and_composer_keys() {
     h.draw();
     h.keystroke("ctrl-m");
     h.draw();
+    // Tab moves from the field to the rows; the menu stays while it holds focus.
     h.keystroke("tab");
+    h.draw();
+    h.update(|p, w, cx| {
+        assert_eq!(p.navigation.menu.as_deref(), Some("machines"));
+        assert!(p.machine_menu_focus.contains_focused(w, cx));
+        assert!(!search_focused(p, w, cx));
+    });
+    h.update(|p, w, cx| p.focus_composer(w, cx));
     h.draw();
     h.update(|p, _, _| assert!(p.navigation.menu.is_none()));
     h.keystroke("ctrl-m");
@@ -610,9 +764,9 @@ fn foot_activation_and_next_thread_shortcut() {
     // Press the machine at the top, then close its menu with Enter. Focus
     // is still on the control, so Enter opens the menu again.
     super::settings_modal::click(&mut h, 60., 59.);
-    h.update(|p, w, _| {
+    h.update(|p, w, cx| {
         assert_eq!(p.navigation.menu.as_deref(), Some("machines"));
-        assert!(p.machine_trigger.is_focused(w));
+        assert!(search_focused(p, w, cx));
     });
     let enter = |h: &mut Harness| {
         h.draw();

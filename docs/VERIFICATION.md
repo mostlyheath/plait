@@ -145,6 +145,9 @@ that the application's frame or latency goals are met.
   in both defaults. Tests cover the link state (start, restart on an edited
   connection, end on removal or a move, replies from an ended link dropped,
   the back-off) and the host read against an in-process host, old and new.
+  A test types in the menu's search field and checks the rows kept, the
+  highlight, the no-match line, and focus returning to the control on Escape;
+  typing through an input method is unchecked.
   No link has been run against a real machine: an SSH link kept open for
   hours, a machine that sleeps and wakes, and a host that drops the
   connection mid-read are unchecked. The step's bench (launch and thread
