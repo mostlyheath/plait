@@ -149,6 +149,10 @@ pub struct Preferences {
     /// The machine selected on this desktop; older preferences default to local.
     #[serde(deserialize_with = "lenient")]
     pub selected_machine: crate::machines::MachineId,
+    /// The one machine the sidebar lists, by this device's choice. `None`
+    /// lists every saved machine.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub listed_machine: Option<crate::machines::MachineId>,
     pub jump_target: JumpTarget,
     /// Ask before each edit and command. Off by default: runs approve their own
     /// edits and sandboxed commands, and file protections still apply.

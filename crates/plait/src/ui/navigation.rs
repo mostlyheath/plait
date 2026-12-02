@@ -115,6 +115,8 @@ struct RowCacheKey {
     automations_loading: bool,
     /// What the other machines list changed.
     links: u64,
+    /// The one machine the sidebar is asked to list.
+    listed: Option<plait_client::machines::MachineId>,
 }
 
 impl Navigation {
@@ -377,6 +379,7 @@ impl Plait {
             automations_collapsed: self.automations.collapsed,
             automations_loading: self.automations.loading,
             links: self.machines.links.revision(),
+            listed: self.listed_machine().map(|machine| machine.id.clone()),
         };
         let mut cache = self.navigation.row_cache.borrow_mut();
         if cache.key.as_ref() == Some(&key) {
@@ -384,6 +387,8 @@ impl Plait {
         }
         self.ensure_elsewhere(&mut cache);
         let elsewhere = cache.elsewhere.clone();
+        let listing =
+            plait_client::elsewhere::Listing::of(key.listed.as_ref(), &self.machines.active);
         cache.activity =
             nav::machine_activity(self.host.connection.threads(), &self.lists().unread);
         cache.needs_me = nav::needs_me_count(self.host.connection.threads(), &self.lists().unread);
@@ -404,18 +409,25 @@ impl Plait {
             let matching = grouped.get(project.checkout.as_path());
             let draft = drafted == Some(project.checkout.as_path());
             let open = !self.project_collapsed(&project.checkout);
-            let there = elsewhere
-                .shared
-                .get(&project.checkout)
-                .map_or(&[][..], |copies| &copies.threads);
-            rows.push(Row::Project {
-                index: pi,
-                after: !rows.is_empty(),
-                folded: (!open)
-                    .then(|| matching.map_or(0, Vec::len) + there.len())
-                    .filter(|count| *count > 0),
-            });
-            if draft {
+            let copies = elsewhere.shared.get(&project.checkout);
+            let there =
+                copies.map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
+            let listed = elsewhere.lists_project(copies, true, listing);
+            let own_count = if listing.own() {
+                matching.map_or(0, Vec::len)
+            } else {
+                0
+            };
+            if listed {
+                rows.push(Row::Project {
+                    index: pi,
+                    after: !rows.is_empty(),
+                    folded: (!open)
+                        .then(|| own_count + there.len())
+                        .filter(|count| *count > 0),
+                });
+            }
+            if draft && listing.own() {
                 rows.push(Row::Draft);
             }
             let own = match grouped.get_mut(project.checkout.as_path()) {
@@ -430,13 +442,18 @@ impl Plait {
                 }
                 None => &[],
             };
-            if open {
-                self.push_cards(own, there, &elsewhere, &mut rows);
+            // The shortcuts still step through the window's own threads.
+            let own = if listing.own() { own } else { &[] };
+            if open && listed {
+                self.push_cards(own, &there, &elsewhere, &mut rows);
             }
         }
         for (index, project) in elsewhere.only.iter().enumerate() {
+            if !elsewhere.lists_project(Some(&project.copies), false, listing) {
+                continue;
+            }
             let open = !self.navigation.elsewhere_collapsed.contains(&project.key);
-            let there = &project.copies.threads;
+            let there = elsewhere.listed_threads(&project.copies, listing);
             rows.push(Row::ElsewhereProject {
                 index,
                 after: !rows.is_empty(),
@@ -446,7 +463,8 @@ impl Plait {
                 rows.extend(there.iter().copied().map(Row::Elsewhere));
             }
         }
-        if self.automations.supported {
+        // Automations are the window's machine's own.
+        if self.automations.supported && listing.own() {
             let open = !self.automations.collapsed;
             let count = self.automations.items.len();
             rows.push(Row::AutomationsHeader {
@@ -1105,7 +1123,13 @@ impl Plait {
                 }
             }))
             .when(empty, |el| {
-                el.child(tag("navigation-empty", "No matching threads.", colors().muted).p_2())
+                let text = match self.listed_machine() {
+                    Some(machine) if machine.id != self.machines.active => {
+                        format!("Nothing is listed on {} yet.", machine.name)
+                    }
+                    _ => "No matching threads.".to_owned(),
+                };
+                el.child(tag("navigation-empty", text, colors().muted).p_2())
             })
             .when(!empty, |el| {
                 el.child(
@@ -2101,6 +2125,7 @@ impl Plait {
             .child(self.machine_switcher(cx))
             .child(self.actions(cx))
             .child(self.navigation_controls())
+            .children(self.machine_filter(cx))
             .child(self.tree(cx))
             .child(div().px_2().child(self.open_project_row(cx)))
             .child(self.sidebar_foot(cx))

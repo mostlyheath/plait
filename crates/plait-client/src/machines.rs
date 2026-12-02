@@ -198,6 +198,15 @@ impl Machines {
     pub fn get(&self, id: &MachineId) -> Option<&Machine> {
         self.0.iter().find(|m| &m.id == id)
     }
+    /// The machine the sidebar lists alone, given the saved choice: one of
+    /// the saved machines, and only while there is more than one to choose
+    /// from. A choice for a machine since removed lists them all again.
+    pub fn listed(&self, chosen: Option<&MachineId>) -> Option<&Machine> {
+        if self.0.len() < 2 {
+            return None;
+        }
+        self.get(chosen?)
+    }
     pub fn add(
         &mut self,
         name: impl Into<String>,
@@ -290,6 +299,21 @@ mod tests {
             host: "node".into(),
             port: 22,
         }
+    }
+
+    #[test]
+    fn the_sidebar_lists_one_machine_only_while_it_is_a_choice() {
+        let mut machines = Machines::default();
+        let local = machines.list()[0].id.clone();
+        // One machine: there is nothing to choose between.
+        assert!(machines.listed(Some(&local)).is_none());
+        let node = machines.add("Node", remote()).unwrap();
+        assert!(machines.listed(None).is_none());
+        assert_eq!(machines.listed(Some(&node)).unwrap().name, "Node");
+        assert_eq!(machines.listed(Some(&local)).unwrap().id, local);
+        // The chosen machine is removed: every machine is listed again.
+        machines.remove(&node).unwrap();
+        assert!(machines.listed(Some(&node)).is_none());
     }
     #[test]
     fn machines_operations_and_limits() {

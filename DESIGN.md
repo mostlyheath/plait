@@ -828,9 +828,9 @@ machine, so a person sees all their work without switching to find it.
 With one saved machine nothing here changes what is drawn.
 
 Built so far: the projects and threads of every machine are listed, with
-their badges, and a thread on another machine opens from its card. The
-filter, `Needs you` across machines and a draft that chooses its machine
-are not built; [step 36](#36-every-machine-in-one-sidebar) says which is
+their badges, a thread on another machine opens from its card, and the
+filter chooses whose work is listed. `Needs you` across machines and a
+draft that chooses its machine are not built; [step 36](#36-every-machine-in-one-sidebar) says which is
 which.
 
 **Where it comes from.** The links of step 35. Each link keeps what it
@@ -883,9 +883,11 @@ one. A thread on the window's machine carries none.
 **Filter.** When more than one machine is saved, a row above the project
 groups chooses what is listed: `All`, the default, or one machine. It is a
 segmented control for up to three machines and a menu button beyond that.
-The choice is the window's, kept with the device's preferences. Choosing a
-machine other than the window's lists that machine without moving the
-window to it.
+The choice is kept with the device's preferences, so it is the same in
+every window. Choosing a machine other than the window's lists that
+machine without moving the window to it: the window's own threads, its
+draft row and its automations are hidden while it is chosen. The segments
+use the names the person saved.
 
 **Needs you.** The count is every listed machine's threads that need the
 person, counted as the machine menu counts them. The overview lists them
@@ -1977,7 +1979,13 @@ host or the protocol.
   can choose its machine (36e); the sidebar's thread shortcuts step
   through the window's own threads only; `Needs you` still counts the
   window's machine (36d).
-- **36c. The filter.** `All` or one machine, kept per device.
+- **36c. The filter. Built.** `All` or one machine, kept per device
+  (`listed_machine` in the preferences). Segments for up to three saved
+  machines, a button with a menu beyond that. Listing another machine
+  hides the window's own threads, its draft row and its automations, and
+  moves the window nowhere; a choice for a machine since removed lists
+  every machine again. **Scenes:** `sidebar-filter-all`,
+  `sidebar-filter-machine`, `sidebar-filter-menu`.
 - **36d. Needs you.** The count and the overview across machines.
 - **36e. A draft chooses its machine** in the message box.
 - **Bench:** the sidebar's rows are built no slower than `main` with one
