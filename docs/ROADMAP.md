@@ -31,12 +31,27 @@ for evidence and limits.
   [#129](https://github.com/mostlyheath/plait/issues/129).
 - Write an end-to-end walkthrough of how the system works. See
   [#134](https://github.com/mostlyheath/plait/issues/134).
+- Make the machine a window works on plain, and adding one simple: name the
+  machine in the header and the message box, move the switcher to the top of
+  the sidebar, let a person tint a machine, add a machine in one checked
+  flow, and show every machine's state in the machine menu. Agreed on
+  2026-12-01; see the [design](../DESIGN.md#machines--planned-steps-28-to-30-and-34-to-36),
+  steps 28 to 30, 34 and 35. Plait reads `~/.ssh/config` and the Tailscale
+  app's machine list on this Mac for suggestions, and keeps a link to each
+  saved machine for its state.
+- Make an automation's runs readable and its form plain: the card shows its
+  thread's state, runs are listed, and the form shows the next three runs
+  and reads the automation back. Agreed on 2026-12-01; see the
+  [design](../DESIGN.md#automations--planned-steps-31-to-33), steps 31 to
+  33. Tying a run to its turn may need a host contract change, agreed
+  separately.
 
 ### Next
 
 - Show several independent machines in one sidebar. Hosts report a
   fingerprint per project and the client can group copies across machines;
   no view uses it yet. See [#133](https://github.com/mostlyheath/plait/issues/133).
+  It follows the machine menu's links ([design](../DESIGN.md#every-machine-in-one-sidebar--planned-step-36), step 36).
 - Update Linux hosts in place, from the machine and from the Mac. Prebuilt
   Linux hosts are published with each release and install from the Mac.
 - Complete independent client and host releases and update flows.
