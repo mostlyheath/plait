@@ -336,7 +336,8 @@ fn the_machine_menu_says_what_every_machine_is_doing() {
                         automations: Some(3),
                     },
                     host_version: Some("0.1.0".into()),
-                }),
+                }
+                .into()),
                 _ => Err("No answer.".into()),
             }));
             p.sync_machine_links(cx);

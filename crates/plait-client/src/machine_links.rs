@@ -2,16 +2,21 @@
 //! whether its host answers, and what that host is doing. The machine menu
 //! draws this, so a person sees every machine without switching to it.
 //!
+//! A link also keeps the host's projects and threads as it last listed
+//! them, so the sidebar can list every machine's work.
+//!
 //! A link is a background loop owned by the desktop. This module holds what
 //! the loop reports and decides when it reads again; it starts nothing.
 
 use crate::{
-    host::{self, Client, ThreadSummary},
+    host::{self, Client, ThreadSummary, workspace},
     machines::{MachineId, Transport},
-    navigation::{machine_activity, needs_me_count},
+    navigation::{WorktreeOf, machine_activity, needs_me_count},
+    projects::{HostId, HostProjects},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -42,6 +47,37 @@ pub struct Reading {
     pub host_version: Option<String>,
 }
 
+/// What a host lists, kept for the sidebar: who the host is, and its
+/// projects and threads as it last answered.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    /// The host's own identity. `None` from a host too old to have a
+    /// workspace, which lists its threads and nothing else.
+    pub host: Option<workspace::HostIdentity>,
+    pub projects: Vec<workspace::Project>,
+    pub worktrees: BTreeMap<PathBuf, WorktreeOf>,
+    /// The newest threads, as many as a link reads.
+    pub threads: Vec<ThreadSummary>,
+    pub unread: BTreeSet<String>,
+}
+
+/// One read of a machine's host: what its row says, and what it lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub reading: Reading,
+    pub rows: Rows,
+}
+
+impl From<Reading> for Answer {
+    /// An answer that lists nothing: the counts alone.
+    fn from(reading: Reading) -> Self {
+        Self {
+            reading,
+            rows: Rows::default(),
+        }
+    }
+}
+
 /// What is known about one machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Report {
@@ -58,6 +94,9 @@ struct Entry {
     epoch: u64,
     transport: Transport,
     report: Report,
+    /// What the host last listed. A read that fails leaves it, so a machine
+    /// that stops answering keeps its rows; they go with the link.
+    rows: Option<Rows>,
     failures: u32,
 }
 
@@ -97,6 +136,7 @@ impl MachineLinks {
                     epoch: self.epochs,
                     transport: transport.clone(),
                     report: Report::Checking,
+                    rows: None,
                     failures: 0,
                 },
             );
@@ -118,16 +158,17 @@ impl MachineLinks {
         &mut self,
         id: &MachineId,
         epoch: u64,
-        result: Result<Reading, String>,
+        result: Result<Answer, String>,
     ) -> Option<Duration> {
         let entry = self
             .entries
             .get_mut(id)
             .filter(|entry| entry.epoch == epoch)?;
         match result {
-            Ok(reading) => {
+            Ok(answer) => {
                 entry.failures = 0;
-                entry.report = Report::Reachable(reading);
+                entry.report = Report::Reachable(answer.reading);
+                entry.rows = Some(answer.rows);
             }
             Err(reason) => {
                 entry.failures = entry.failures.saturating_add(1);
@@ -145,10 +186,74 @@ impl MachineLinks {
             .map_or(&CHECKING, |entry| &entry.report)
     }
 
+    /// What `id`'s host last listed: `None` until its link first answers,
+    /// and again once the link is dropped or replaced.
+    pub fn rows(&self, id: &MachineId) -> Option<&Rows> {
+        self.entries.get(id)?.rows.as_ref()
+    }
+
+    /// The rows kept for `id` as the sidebar lists them, under the name the
+    /// person gave the machine. `online` is whether its last read answered.
+    pub fn listed<'a>(&'a self, id: &'a MachineId, name: &'a str) -> Option<Listed<'a>> {
+        let entry = self.entries.get(id)?;
+        Some(Listed {
+            machine: id,
+            name,
+            online: matches!(entry.report, Report::Reachable(_)),
+            rows: entry.rows.as_ref()?,
+        })
+    }
+
     /// Whether anything is watched.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// A saved machine and what its host lists.
+#[derive(Clone, Copy, Debug)]
+pub struct Listed<'a> {
+    pub machine: &'a MachineId,
+    /// The saved machine's name, which is what the sidebar calls it.
+    pub name: &'a str,
+    pub online: bool,
+    pub rows: &'a Rows,
+}
+
+impl Listed<'_> {
+    /// The host these rows are from. A host too old to say who it is
+    /// stands for itself, under its saved machine.
+    fn host(&self) -> HostId {
+        match &self.rows.host {
+            Some(host) => HostId(host.id.clone()),
+            None => HostId(format!("machine:{}", self.machine.as_str())),
+        }
+    }
+}
+
+/// The hosts to group into one sidebar, with the saved machine each is
+/// listed under. Two saved machines that reach one host are one machine:
+/// the first given stands for it, so give the window's own machine first
+/// and the rest in their saved order.
+pub fn hosts<'a>(listed: impl IntoIterator<Item = Listed<'a>>) -> Vec<(MachineId, HostProjects)> {
+    let mut seen = BTreeSet::new();
+    listed
+        .into_iter()
+        .filter_map(|machine| {
+            let host = machine.host();
+            seen.insert(host.clone()).then(|| {
+                let projects = HostProjects {
+                    host,
+                    name: machine.name.to_owned(),
+                    online: machine.online,
+                    projects: machine.rows.projects.clone(),
+                    threads: machine.rows.threads.clone(),
+                    worktrees: machine.rows.worktrees.clone(),
+                };
+                (machine.machine.clone(), projects)
+            })
+        })
+        .collect()
 }
 
 /// What a list of threads counts to, the way the sidebar counts its own:
@@ -166,37 +271,54 @@ pub fn counts(
     }
 }
 
-/// Reads one machine's host over `client`: its threads, what is unread, its
+/// Reads one machine's host over `client`: its threads, its workspace, its
 /// automations, and its version. Four short requests; call it on a
 /// background executor. A host too old to have a workspace or automations
-/// answers the rest, and counts nothing for what it lacks.
-pub fn read(client: &Client) -> Result<Reading, host::Error> {
+/// answers the rest, and counts and lists nothing for what it lacks.
+pub fn read(client: &Client) -> Result<Answer, host::Error> {
     let page: host::ThreadsPage = client.send(&host::Request::list_threads_page(
         None,
         Some(THREADS_READ),
         None,
         false,
     ))?;
-    let unread = match host::workspace::view(client) {
-        Ok(view) => view
-            .seen
-            .into_iter()
-            .filter(|seen| seen.unread)
-            .map(|seen| seen.thread_id)
-            .collect(),
-        Err(error) if host::workspace::needs_host_update(&error) => BTreeSet::new(),
+    let mut rows = match host::workspace::view(client) {
+        Ok(view) => rows_of(view),
+        Err(error) if host::workspace::needs_host_update(&error) => Rows::default(),
         Err(error) => return Err(error),
     };
+    rows.threads = page.threads;
     let automations = host::automations::list(client)?.map(|list| list.len());
     // The version is a detail of the row, never a reason to call it off.
     let host_version = host::release::host_info(client)
         .ok()
         .flatten()
         .and_then(|info| info.release);
-    Ok(Reading {
-        counts: counts(&page.threads, &unread, automations),
+    let reading = Reading {
+        counts: counts(&rows.threads, &rows.unread, automations),
         host_version,
-    })
+    };
+    Ok(Answer { reading, rows })
+}
+
+/// What a host's workspace lists, without its threads.
+fn rows_of(view: workspace::View) -> Rows {
+    Rows {
+        host: Some(view.host),
+        projects: view.projects,
+        worktrees: view
+            .worktrees
+            .iter()
+            .map(|tree| (tree.folder.clone(), WorktreeOf::from(tree)))
+            .collect(),
+        threads: Vec::new(),
+        unread: view
+            .seen
+            .into_iter()
+            .filter(|seen| seen.unread)
+            .map(|seen| seen.thread_id)
+            .collect(),
+    }
 }
 
 /// The wait before the next read: the refresh interval after an answer, and
@@ -327,6 +449,51 @@ mod tests {
         }
     }
 
+    fn answer(working: usize, need_you: usize, automations: Option<usize>) -> Answer {
+        reading(working, need_you, automations).into()
+    }
+
+    fn thread(id: &str, checkout: &str, updated_at: u64) -> ThreadSummary {
+        ThreadSummary {
+            id: id.into(),
+            checkout: checkout.into(),
+            updated_at: Some(updated_at),
+            ..Default::default()
+        }
+    }
+
+    /// A host that lists one repository, a copy of the one every host has.
+    fn rows(host: Option<&str>, path: &str, threads: &[(&str, u64)]) -> Rows {
+        Rows {
+            host: host.map(|id| workspace::HostIdentity {
+                id: id.into(),
+                name: format!("{id}.example"),
+                platform: "linux".into(),
+            }),
+            projects: vec![workspace::Project {
+                path: path.into(),
+                vcs: Some("git".into()),
+                fingerprint: Some(plait_protocol::host::git::Fingerprint {
+                    roots: vec!["root".into()],
+                    remote: None,
+                }),
+                ..Default::default()
+            }],
+            threads: threads
+                .iter()
+                .map(|(id, updated_at)| thread(id, path, *updated_at))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn listing(rows: Rows) -> Answer {
+        Answer {
+            reading: reading(0, 0, None),
+            rows,
+        }
+    }
+
     #[test]
     fn a_link_starts_once_and_again_when_its_connection_changes() {
         let (studio, build) = (id("studio"), id("build"));
@@ -346,7 +513,7 @@ mod tests {
         assert_eq!(restarted.len(), 1);
         assert_eq!(restarted[0].1, moved);
         assert!(!links.current(&build, old));
-        assert_eq!(links.record(&build, old, Ok(reading(4, 0, None))), None);
+        assert_eq!(links.record(&build, old, Ok(answer(4, 0, None))), None);
         assert_eq!(links.report(&build), &Report::Checking);
         assert!(links.current(&build, restarted[0].2));
     }
@@ -360,13 +527,13 @@ mod tests {
         let epoch = started.iter().find(|link| link.0 == build).unwrap().2;
         assert!(
             links
-                .record(&build, epoch, Ok(reading(1, 0, None)))
+                .record(&build, epoch, Ok(answer(1, 0, None)))
                 .is_some()
         );
 
         // The window moved to `build`, so only `studio` is watched now.
         assert!(links.sync([(&studio, &local)]).is_empty());
-        assert_eq!(links.record(&build, epoch, Ok(reading(1, 0, None))), None);
+        assert_eq!(links.record(&build, epoch, Ok(answer(1, 0, None))), None);
         assert_eq!(links.report(&build), &Report::Checking);
 
         // Watched again later, it starts fresh with a new epoch.
@@ -399,7 +566,7 @@ mod tests {
 
         // One answer and it is read at the usual pace again.
         assert_eq!(
-            links.record(&build, epoch, Ok(reading(0, 0, Some(0)))),
+            links.record(&build, epoch, Ok(answer(0, 0, Some(0)))),
             Some(REFRESH)
         );
         assert_eq!(
@@ -461,14 +628,14 @@ mod tests {
                     }
                     _ if old => unknown,
                     "workspace_view" => {
-                        json!({"ok": true, "result": {"schema": 1, "host": {"id": "h", "name": "studio", "platform": "linux"}, "revision": 4, "projects": [], "worktrees": [], "seen": [{"thread_id": "c", "updated_at": 2, "state": "idle", "unread": true}]}})
+                        json!({"ok": true, "result": {"schema": 1, "host": {"id": "h", "name": "studio", "platform": "linux"}, "revision": 4, "projects": [{"path": "/repo", "hidden": false}], "worktrees": [{"folder": "/trees/fix", "main": "/repo", "branch": "fix", "creation_id": null, "identity": null}], "seen": [{"thread_id": "c", "updated_at": 2, "state": "idle", "unread": true}]}})
                     }
                     "list_automations" => json!({"ok": true, "result": {"automations": []}}),
                     _ => unknown,
                 }
             })
         };
-        let reading = read(&host(false, asked.clone())).unwrap();
+        let Answer { reading, rows } = read(&host(false, asked.clone())).unwrap();
         assert_eq!(
             *asked.lock().unwrap(),
             [
@@ -487,9 +654,23 @@ mod tests {
             }
         );
         assert_eq!(reading.host_version, None);
+        // What it lists is kept for the sidebar.
+        assert_eq!(rows.host.as_ref().map(|host| host.id.as_str()), Some("h"));
+        assert_eq!(rows.projects.len(), 1);
+        assert_eq!(rows.projects[0].path, PathBuf::from("/repo"));
+        assert_eq!(
+            rows.worktrees[&PathBuf::from("/trees/fix")].main,
+            PathBuf::from("/repo")
+        );
+        assert_eq!(rows.threads.len(), 3);
+        assert_eq!(rows.unread, BTreeSet::from(["c".to_owned()]));
 
-        // A host with no workspace and no automations: its threads still count.
-        let reading = read(&host(true, Arc::default())).unwrap();
+        // A host with no workspace and no automations: its threads still
+        // count and are listed, under no host identity.
+        let Answer { reading, rows } = read(&host(true, Arc::default())).unwrap();
+        assert_eq!(rows.host, None);
+        assert!(rows.projects.is_empty());
+        assert_eq!(rows.threads.len(), 3);
         assert_eq!(
             reading.counts,
             Counts {
@@ -498,6 +679,131 @@ mod tests {
                 automations: None,
             }
         );
+    }
+
+    #[test]
+    fn a_machine_that_stops_answering_keeps_its_last_rows() {
+        let build = id("build");
+        let there = tailnet(7744);
+        let mut links = MachineLinks::default();
+        let epoch = links.sync([(&build, &there)])[0].2;
+        // Nothing is listed until the link first answers.
+        assert_eq!(links.rows(&build), None);
+        assert!(links.listed(&build, "Build").is_none());
+
+        let listed = rows(Some("h-build"), "/srv/app", &[("t1", 5)]);
+        links.record(&build, epoch, Ok(listing(listed.clone())));
+        assert_eq!(links.rows(&build), Some(&listed));
+        assert!(links.listed(&build, "Build").unwrap().online);
+
+        // It stops answering: the rows stay, and say it is not reachable.
+        links.record(&build, epoch, Err("No answer.".into()));
+        assert_eq!(links.rows(&build), Some(&listed));
+        let kept = links.listed(&build, "Build").unwrap();
+        assert!(!kept.online);
+        assert_eq!(kept.rows.threads.len(), 1);
+
+        // It answers again with less: what it lists now replaces the rest.
+        let fewer = rows(Some("h-build"), "/srv/app", &[]);
+        links.record(&build, epoch, Ok(listing(fewer.clone())));
+        assert_eq!(links.rows(&build), Some(&fewer));
+        assert!(links.listed(&build, "Build").unwrap().online);
+    }
+
+    #[test]
+    fn a_link_that_ends_takes_its_rows_with_it() {
+        let (studio, build) = (id("studio"), id("build"));
+        let (local, there) = (Transport::Local, tailnet(7744));
+        let mut links = MachineLinks::default();
+        let started = links.sync([(&studio, &local), (&build, &there)]);
+        for (machine, _, epoch) in &started {
+            let listed = rows(Some(machine.as_str()), "/srv/app", &[("t", 1)]);
+            links.record(machine, *epoch, Ok(listing(listed)));
+        }
+        assert!(links.rows(&build).is_some());
+
+        // The machine is removed, or the window moved to it.
+        links.sync([(&studio, &local)]);
+        assert_eq!(links.rows(&build), None);
+        assert!(links.listed(&build, "Build").is_none());
+        assert!(links.rows(&studio).is_some());
+
+        // An edited connection is a new link: its rows wait for its answer,
+        // and a late answer from the old link lists nothing.
+        let old = started.iter().find(|link| link.0 == studio).unwrap().2;
+        let moved = tailnet(7745);
+        links.sync([(&studio, &moved)]);
+        assert_eq!(links.rows(&studio), None);
+        let late = rows(Some("studio"), "/srv/app", &[("t", 1)]);
+        assert_eq!(links.record(&studio, old, Ok(listing(late))), None);
+        assert_eq!(links.rows(&studio), None);
+    }
+
+    #[test]
+    fn two_entries_to_one_host_are_one_machine() {
+        use crate::projects::{ProjectLinks, group};
+        let (laptop, studio, direct, old) = (id("laptop"), id("studio"), id("direct"), id("old"));
+        // The window's machine, read from its own connection.
+        let here = rows(Some("h-laptop"), "/home/dev/app", &[("mine", 9)]);
+        // One host saved twice, over SSH and over Tailscale, and a host too
+        // old to say who it is.
+        let over_ssh = rows(Some("h-studio"), "/srv/app", &[("theirs", 7)]);
+        let directly = rows(Some("h-studio"), "/srv/app", &[("theirs", 7)]);
+        let mut unnamed = rows(None, "/srv/legacy", &[("older", 3)]);
+        unnamed.projects.clear();
+        let listed = |machine, name, online, rows| Listed {
+            machine,
+            name,
+            online,
+            rows,
+        };
+        let machines = hosts([
+            listed(&laptop, "Laptop", true, &here),
+            listed(&studio, "Studio", true, &over_ssh),
+            listed(&direct, "Studio direct", false, &directly),
+            listed(&old, "Old", true, &unnamed),
+        ]);
+        assert_eq!(
+            machines
+                .iter()
+                .map(|(machine, host)| (machine.as_str(), host.host.0.as_str(), host.online))
+                .collect::<Vec<_>>(),
+            [
+                ("laptop", "h-laptop", true),
+                ("studio", "h-studio", true),
+                ("old", "machine:old", true),
+            ]
+        );
+
+        // The copies of one repository are one project, under the names the
+        // person gave the machines, with each machine's thread listed once.
+        let hosts: Vec<_> = machines.into_iter().map(|(_, host)| host).collect();
+        let groups = group(&hosts, &ProjectLinks::default(), None);
+        assert_eq!(groups.len(), 2);
+        let app = groups.iter().find(|group| group.name == "app").unwrap();
+        assert_eq!(
+            app.copies
+                .iter()
+                .map(|copy| copy.host_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Laptop", "Studio"]
+        );
+        assert_eq!(
+            app.threads
+                .iter()
+                .map(|(host, thread)| (host.0.as_str(), thread.id.as_str()))
+                .collect::<Vec<_>>(),
+            [("h-laptop", "mine"), ("h-studio", "theirs")]
+        );
+        let legacy = groups.iter().find(|group| group.name == "legacy").unwrap();
+        assert_eq!(legacy.copies[0].host_name, "Old");
+        assert_eq!(legacy.threads.len(), 1);
+
+        // Listing one machine keeps its copy and its threads alone.
+        let only = group(&hosts, &ProjectLinks::default(), Some(&hosts[1].host));
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].threads.len(), 1);
+        assert_eq!(only[0].threads[0].1.id, "theirs");
     }
 
     fn line(report: &Report, this_window: bool) -> String {

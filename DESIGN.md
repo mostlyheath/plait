@@ -838,7 +838,9 @@ below, until Plait quits.
 
 **One machine, one entry.** Two saved entries that reach the same host
 (one over SSH, one over Tailscale) report the same host identity and count
-as one machine, the first in the saved list.
+as one machine: the window's own when it is one of them, and otherwise the
+first in the saved list. A host too old to report an identity counts as
+its own machine and lists its threads under the folders they ran in.
 
 **Projects.** Copies of a project on several machines are one project in
 the sidebar. They are matched as the client already matches them: a shared
@@ -1947,9 +1949,10 @@ Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--speci
 and built in these steps, each its own pull request. None changes the
 host or the protocol.
 
-- **36a. What a link keeps.** A link keeps its host's identity, projects
-  and threads, not only their counts, in `plait-client`, and groups them
-  with the window's own by `projects::group`. No view changes.
+- **36a. What a link keeps. Built.** A link keeps its host's identity,
+  projects, worktrees, threads and what is unread, not only their counts
+  (`machine_links::Rows`), and `machine_links::hosts` turns the kept rows
+  into what `projects::group` groups. No view reads them yet.
   **Tests:** two entries to one host are one machine; a machine that
   stops answering keeps its last rows; a link that ends takes its rows
   with it.

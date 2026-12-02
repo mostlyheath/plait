@@ -8,7 +8,7 @@ use gpui::*;
 use plait_client::{
     host::Client,
     machine::Link,
-    machine_links::{self, Counts, Reading, Report},
+    machine_links::{self, Answer, Counts, Reading, Report},
     machines::{MachineId, Transport},
 };
 use std::time::Duration;
@@ -19,12 +19,12 @@ const LAUNCH_DELAY: Duration = Duration::from_secs(3);
 /// What a scene's machines answer, in place of a connection.
 #[cfg(test)]
 pub(super) type TestLink =
-    std::sync::Arc<dyn Fn(&Transport) -> Result<Reading, String> + Send + Sync>;
+    std::sync::Arc<dyn Fn(&Transport) -> Result<Answer, String> + Send + Sync>;
 
 /// How a link reads: the client the read before left, and how the machine
 /// is reached.
 type Read = std::sync::Arc<
-    dyn Fn(Option<Client>, &Transport) -> (Result<Reading, String>, Option<Client>) + Send + Sync,
+    dyn Fn(Option<Client>, &Transport) -> (Result<Answer, String>, Option<Client>) + Send + Sync,
 >;
 
 #[cfg(test)]
@@ -38,7 +38,7 @@ fn scripted_read(answer: TestLink) -> Read {
 fn read_link(
     held: Option<Client>,
     transport: &Transport,
-) -> (Result<Reading, String>, Option<Client>) {
+) -> (Result<Answer, String>, Option<Client>) {
     let client = match held {
         Some(client) => client,
         None => match probe_machine(transport.clone()) {
@@ -47,7 +47,7 @@ fn read_link(
         },
     };
     match machine_links::read(&client) {
-        Ok(reading) => (Ok(reading), Some(client)),
+        Ok(answer) => (Ok(answer), Some(client)),
         Err(error) => (Err(error.to_string()), None),
     }
 }
