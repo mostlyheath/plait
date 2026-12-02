@@ -9,7 +9,7 @@ use crate::{
     host::{ThreadSummary, workspace},
     machine_links::{Listed, Rows, hosts},
     machines::MachineId,
-    navigation::{Preferences, card_order},
+    navigation::{Preferences, card_order, needs_attention},
     projects::{HostId, ProjectGroup, ProjectLinks, group},
 };
 use std::{
@@ -145,6 +145,35 @@ impl Elsewhere {
                     .any(|&index| self.machines.get(index).is_some_and(|m| m.id == *id))
             }),
         }
+    }
+
+    /// The other machines' threads that need the person, among the machines
+    /// `listing` lists, in the order cards take. A thread needs the person
+    /// as it does in the machine menu's count: it waits on them, failed, was
+    /// interrupted, or finished unread. A machine that is not answering
+    /// counts for nothing, as in the menu: what it last listed may be old.
+    pub fn needing_you(&self, listing: Listing) -> Vec<usize> {
+        let waits = |thread: &Thread| {
+            let Some(machine) = self.machines.get(thread.machine) else {
+                return false;
+            };
+            let listed = match listing {
+                Listing::All => true,
+                Listing::Window => false,
+                Listing::Other(id) => machine.id == *id,
+            };
+            listed && machine.online && needs_attention(&thread.summary, &machine.lists.unread)
+        };
+        let mut found: Vec<usize> = (0..self.threads.len())
+            .filter(|&index| waits(&self.threads[index]))
+            .collect();
+        found.sort_by_key(|&index| {
+            let thread = &self.threads[index];
+            let unread = &self.machines[thread.machine].lists.unread;
+            let (priority, updated, id) = card_order(&thread.summary, unread);
+            (priority, updated, thread.machine, id)
+        });
+        found
     }
 
     /// The other machines' threads of a project that `listing` keeps, in
@@ -631,6 +660,70 @@ mod tests {
         assert_eq!(kept(app, only_studio), ["studio:s-app"]);
         assert_eq!(kept(site, only_studio), ["studio:s-site"]);
         assert!(found.lists_project(Some(site), false, only_studio));
+    }
+
+    #[test]
+    fn what_waits_on_other_machines_is_counted_as_the_menu_counts_it() {
+        let here = Here::new(vec![project("/home/dev/app", "root-app")]);
+        let (studio, build) = (id("studio"), id("build"));
+        let with_status = |id: &str, checkout: &str, at: u64, status| ThreadSummary {
+            status,
+            ..thread(id, checkout, at)
+        };
+        let mut on_studio = rows(
+            "h-studio",
+            vec![
+                project("/srv/app", "root-app"),
+                project("/srv/site", "root-site"),
+            ],
+            vec![
+                with_status("working", "/srv/app", 9, ThreadStatus::Running),
+                with_status("failed", "/srv/site", 4, ThreadStatus::Error),
+                thread("finished", "/srv/app", 6),
+                thread("read", "/srv/app", 7),
+            ],
+        );
+        on_studio.unread.insert("finished".into());
+        let on_build = rows(
+            "h-build",
+            vec![project("/work/app", "root-app")],
+            vec![with_status(
+                "approval",
+                "/work/app",
+                2,
+                ThreadStatus::AwaitingApproval,
+            )],
+        );
+        let waiting = |found: &Elsewhere, listing| {
+            let kept = Copies {
+                threads: found.needing_you(listing),
+                ..Default::default()
+            };
+            ids(found, &kept)
+        };
+        let found = here.sees([
+            listed(&studio, "Studio", &on_studio),
+            listed(&build, "Build", &on_build),
+        ]);
+        // Approvals first, then failures, then what finished unread.
+        assert_eq!(
+            waiting(&found, Listing::All),
+            ["build:approval", "studio:failed", "studio:finished"]
+        );
+        assert!(waiting(&found, Listing::Window).is_empty());
+        assert_eq!(waiting(&found, Listing::Other(&build)), ["build:approval"]);
+        assert_eq!(
+            waiting(&found, Listing::Other(&studio)),
+            ["studio:failed", "studio:finished"]
+        );
+
+        // A machine that stopped answering counts for nothing.
+        let off = Listed {
+            online: false,
+            ..listed(&studio, "Studio", &on_studio)
+        };
+        let found = here.sees([off, listed(&build, "Build", &on_build)]);
+        assert_eq!(waiting(&found, Listing::All), ["build:approval"]);
     }
 
     #[test]

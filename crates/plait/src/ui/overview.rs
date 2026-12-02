@@ -188,6 +188,7 @@ impl Plait {
             .flex_1()
             .min_h_0()
             .child(self.overview_bar(&grid.counts, cx))
+            .children(self.overview_elsewhere(cx))
             .child(
                 column()
                     .id("overview-grid")

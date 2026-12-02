@@ -94,6 +94,10 @@ struct RowCache {
     /// What the other saved machines add, and what it was built from.
     elsewhere: Rc<Elsewhere>,
     elsewhere_key: Option<ElsewhereKey>,
+    /// The listed other machines' threads that need the person.
+    needs_elsewhere: Rc<Vec<usize>>,
+    /// Whether the window's own threads are listed, and so counted.
+    own_listed: bool,
     #[cfg(test)]
     recomputations: usize,
 }
@@ -368,6 +372,22 @@ impl Plait {
         self.navigation.row_cache.borrow().needs_me
     }
 
+    /// The listed other machines' threads that need the person, by their
+    /// index in what those machines list.
+    pub(super) fn needs_elsewhere(&self) -> Rc<Vec<usize>> {
+        self.ensure_navigation_rows();
+        self.navigation.row_cache.borrow().needs_elsewhere.clone()
+    }
+
+    /// How many threads wait for the person on the machines the sidebar
+    /// lists: the window's own, and every other listed machine's.
+    pub(super) fn needs_you(&self) -> usize {
+        self.ensure_navigation_rows();
+        let cache = self.navigation.row_cache.borrow();
+        let own = if cache.own_listed { cache.needs_me } else { 0 };
+        own + cache.needs_elsewhere.len()
+    }
+
     fn ensure_navigation_rows(&self) {
         let key = RowCacheKey {
             threads_revision: self.host.connection.threads_revision(),
@@ -389,6 +409,8 @@ impl Plait {
         let elsewhere = cache.elsewhere.clone();
         let listing =
             plait_client::elsewhere::Listing::of(key.listed.as_ref(), &self.machines.active);
+        cache.needs_elsewhere = Rc::new(elsewhere.needing_you(listing));
+        cache.own_listed = listing.own();
         cache.activity =
             nav::machine_activity(self.host.connection.threads(), &self.lists().unread);
         cache.needs_me = nav::needs_me_count(self.host.connection.threads(), &self.lists().unread);
@@ -1902,8 +1924,7 @@ impl Plait {
     }
 
     fn needs_me_row(&self, cx: &mut Context<Self>) -> Control {
-        self.ensure_navigation_rows();
-        let count = self.navigation.row_cache.borrow().needs_me;
+        let count = self.needs_you();
         let tint = if count == 0 {
             colors().subtle
         } else {

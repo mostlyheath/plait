@@ -158,7 +158,9 @@ that the application's frame or latency goals are met.
   segments and as a menu, and checks what each lists, that the window stays
   on its machine, and that removing the chosen machine lists all again
   (scenes `sidebar-filter-all`, `sidebar-filter-machine`,
-  `sidebar-filter-menu`). The switch itself is simulated: nothing here was
+  `sidebar-filter-menu`). A third checks that `Needs you` counts the listed
+  machines, follows the filter, and that the overview's `On other machines`
+  card starts the switch (scene `overview-other-machines`). The switch itself is simulated: nothing here was
   run against two real machines, and the time to build the sidebar's rows with
   several machines has not been measured.
   A test checks that a failed switch's reason and its two buttons sit under
