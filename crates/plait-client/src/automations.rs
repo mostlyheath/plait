@@ -369,6 +369,20 @@ pub struct AutomationsState {
     pub epoch: u64,
     /// Thread ID to open once the thread list catches up with a newly placed automation.
     pub pending_open_thread: Option<String>,
+    /// The automation created with a first run asked for, until that run is
+    /// requested or given up. Never saved: it ends with the connection.
+    pub first_run: Option<String>,
+}
+
+/// What to do about the run asked for when an automation was created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstRun {
+    /// Still being set up, or another action is in flight.
+    Wait,
+    /// Set up: ask for the run now.
+    Start,
+    /// It cannot run as it stands, or the wish is gone.
+    GiveUp,
 }
 
 impl AutomationsState {
@@ -395,6 +409,7 @@ impl AutomationsState {
         self.note = None;
         self.error = None;
         self.pending_open_thread = None;
+        self.first_run = None;
         self.generation = self.generation.wrapping_add(1);
         self.action_generation = self.action_generation.wrapping_add(1);
         self.bump();
@@ -521,6 +536,23 @@ impl AutomationsState {
         }
         self.bump();
         true
+    }
+
+    /// Whether the first run asked for `id` at creation can be requested yet.
+    /// A run needs the automation set up, and one action goes at a time.
+    pub fn first_run_step(&self, id: &str) -> FirstRun {
+        if self.first_run.as_deref() != Some(id) {
+            return FirstRun::GiveUp;
+        }
+        match self.by_id(id).filter(|item| item.supported()) {
+            Some(item) => match item.summary.state {
+                State::Preparing => FirstRun::Wait,
+                State::Active if self.busy.is_some() => FirstRun::Wait,
+                State::Active => FirstRun::Start,
+                _ => FirstRun::GiveUp,
+            },
+            None => FirstRun::GiveUp,
+        }
     }
 
     pub fn begin_action(&mut self, epoch: u64, id: String) -> Option<u64> {
@@ -1454,6 +1486,42 @@ mod tests {
         });
         state.apply_summary(0, summary);
         assert_eq!(state.next_refresh_delay(6000), None);
+    }
+
+    #[test]
+    fn a_first_run_waits_for_set_up_and_gives_up_on_what_cannot_run() {
+        let mut state = AutomationsState::default();
+        state.apply_summary(0, sample_summary("a", State::Preparing));
+        // No run was asked for at creation.
+        assert_eq!(state.first_run_step("a"), FirstRun::GiveUp);
+
+        state.first_run = Some("a".into());
+        assert_eq!(state.first_run_step("a"), FirstRun::Wait);
+        // The wish is for one automation only.
+        assert_eq!(state.first_run_step("b"), FirstRun::GiveUp);
+
+        state.apply_summary(0, sample_summary("a", State::Active));
+        assert_eq!(state.first_run_step("a"), FirstRun::Start);
+        // One action goes at a time.
+        let generation = state.begin_action(0, "a".into()).unwrap();
+        assert_eq!(state.first_run_step("a"), FirstRun::Wait);
+        assert!(state.finish_action(0, generation));
+        assert_eq!(state.first_run_step("a"), FirstRun::Start);
+
+        for stuck in [State::Failed, State::Paused] {
+            state.apply_summary(0, sample_summary("a", stuck));
+            assert_eq!(state.first_run_step("a"), FirstRun::GiveUp, "{stuck:?}");
+        }
+        let mut newer = sample_summary("a", State::Active);
+        newer.schedule = Schedule::Unsupported;
+        state.apply_summary(0, newer);
+        assert_eq!(state.first_run_step("a"), FirstRun::GiveUp);
+
+        // A reconnect forgets the wish: the run is never asked for by surprise.
+        state.first_run = Some("a".into());
+        state.reset_for_reconnect(1);
+        assert_eq!(state.first_run, None);
+        assert_eq!(state.first_run_step("a"), FirstRun::GiveUp);
     }
 
     #[test]

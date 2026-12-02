@@ -11,7 +11,7 @@ use super::{
 use gpui::{prelude::*, *};
 use plait_client::{
     automations::{
-        AutomationItem, CardMark, Detail, RunRow, action_checks, card_face, ended_word,
+        AutomationItem, CardMark, Detail, FirstRun, RunRow, action_checks, card_face, ended_word,
         format_last_result, format_next_run, outcome_label, read_detail, run_message_id, runs,
         schedule_with_zone, schedule_words, state_label,
     },
@@ -21,6 +21,12 @@ use plait_client::{
     },
 };
 use std::time::Duration;
+
+/// How often, and how many times, a first run waits on set-up: two minutes.
+const FIRST_RUN_WAIT: Duration = Duration::from_millis(500);
+const FIRST_RUN_WAITS: u32 = 240;
+/// The list is read again every this many waits: five seconds.
+const FIRST_RUN_REFRESH: u32 = 10;
 
 fn state_tint(state: State) -> u32 {
     let palette = colors();
@@ -434,6 +440,54 @@ impl Plait {
             });
         })
         .detach();
+    }
+
+    /// Create and run once now: asks for the run once the automation is set
+    /// up, and opens its thread. Set-up reports through the list, so this
+    /// reads it and asks for it again every few seconds. The wish lasts
+    /// while this window stays connected to the machine.
+    pub(super) fn watch_first_run(
+        &mut self,
+        id: String,
+        epoch: u64,
+        waited: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.host.connection.epoch != epoch {
+            return;
+        }
+        match self.automations.first_run_step(&id) {
+            FirstRun::Start => {
+                self.automations.first_run = None;
+                self.run_automation_now(id.clone(), cx);
+                self.open_automation(id, window, cx);
+            }
+            FirstRun::Wait if waited < FIRST_RUN_WAITS => {
+                // The list's own polling of a set-up backs off and stops.
+                if waited % FIRST_RUN_REFRESH == FIRST_RUN_REFRESH - 1 {
+                    self.refresh_automations(cx);
+                }
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(FIRST_RUN_WAIT).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.watch_first_run(id, epoch, waited + 1, window, cx);
+                    });
+                })
+                .detach();
+            }
+            FirstRun::Wait => {
+                self.automations.first_run = None;
+                self.automations.set_note(
+                    id,
+                    "Still setting up, so no run was started. Use Run now when it is ready.".into(),
+                    false,
+                );
+                cx.notify();
+            }
+            // A set-up that failed says so on its card.
+            FirstRun::GiveUp => self.automations.first_run = None,
+        }
     }
 
     fn run_automation_now(&mut self, id: String, cx: &mut Context<Self>) {

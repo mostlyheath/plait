@@ -2210,6 +2210,177 @@ fn a_failed_set_up_is_deleted_once_its_retry_is_created() {
 }
 
 #[core::prelude::v1::test]
+fn create_and_run_once_asks_for_one_run_when_set_up_is_done() {
+    if !isolated("automations::create_and_run_once_asks_for_one_run_when_set_up_is_done") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autofirst-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let set_up = Arc::new(AtomicBool::new(false));
+    let ready = set_up.clone();
+    let target = repository.clone();
+    let host = ScriptedAutomationHost::start(move |request| match request["op"].as_str() {
+        Some("create_automation") => json!({
+            "ok": true,
+            "result": {
+                "automation": {
+                    "id": "auto_new",
+                    "state": "preparing",
+                    "admission_request_id": "automation-auto_new",
+                    "cursor": 1735722000000u64,
+                    "error": null
+                }
+            }
+        }),
+        Some("list_automations") => json!({"ok": true, "result": {"automations": [{
+            "id": "auto_new",
+            "name": "Docs check",
+            "schedule": {"kind": "weekdays", "time": "09:00", "timeZone": "UTC"},
+            "target_path": target,
+            "state": if ready.load(Ordering::Relaxed) { "active" } else { "preparing" },
+            "next_run": null,
+            "last_result": null
+        }]}}),
+        Some("run_automation_now") => json!({"ok": true, "result": {"occurrence": {
+            "request_id": "manual-first",
+            "due": 1735722000000u64,
+            "outcome": "queued",
+            "detail": null
+        }}}),
+        _ => json!({"ok": false, "error": {"code": "internal", "message": "unused"}}),
+    });
+
+    let mut h = Harness::new(&repository, None, 1380., 860.);
+    h.connect(&repository, false);
+    attach_test_journal(&mut h);
+    h.update(|p, _, _| p.automations.set_for_test(true, Vec::new()));
+    open_filled_form(
+        &mut h,
+        "Docs check",
+        "Check the docs for broken links.",
+        Some(HostCommandPolicy::Sandboxed),
+    );
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-form-first-run");
+        assert!(frame.has_node(Role::Button, |node| {
+            node.label.as_deref() == Some("Create and run once now")
+        }));
+    }
+    h.window
+        .update(&mut h.cx, |p, w, cx| p.create_automation(true, w, cx))
+        .unwrap();
+    wait_until(&mut h, |p, _| {
+        p.automation_form.is_none() && p.automations.by_id("auto_new").is_some()
+    });
+    let runs = |host: &ScriptedAutomationHost| {
+        host.requests()
+            .iter()
+            .filter(|r| r["op"] == "run_automation_now")
+            .count()
+    };
+    // Nothing is asked for while it is still being set up.
+    h.update(|p, w, cx| {
+        assert_eq!(p.automations.first_run.as_deref(), Some("auto_new"));
+        let epoch = p.host.connection.epoch;
+        p.watch_first_run("auto_new".into(), epoch, 0, w, cx);
+        assert_eq!(p.automations.first_run.as_deref(), Some("auto_new"));
+    });
+    h.settle();
+    assert_eq!(runs(&host), 0);
+
+    set_up.store(true, Ordering::Relaxed);
+    h.update(|p, _, cx| p.refresh_automations(cx));
+    wait_until(&mut h, |p, _| {
+        p.automations
+            .by_id("auto_new")
+            .is_some_and(|item| item.summary.state == State::Active)
+    });
+    h.update(|p, w, cx| {
+        let epoch = p.host.connection.epoch;
+        p.watch_first_run("auto_new".into(), epoch, 0, w, cx);
+        // Asked for once: the wish is spent, so a later look asks for nothing.
+        assert_eq!(p.automations.first_run, None);
+        p.watch_first_run("auto_new".into(), epoch, 0, w, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while runs(&host) == 0 {
+        h.settle();
+        assert!(Instant::now() < deadline, "the first run was not asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.settle();
+    let requests = host.requests();
+    let run: Vec<_> = requests
+        .iter()
+        .filter(|r| r["op"] == "run_automation_now")
+        .collect();
+    assert_eq!(run.len(), 1);
+    assert_eq!(run[0]["id"], "auto_new");
+
+    drop(h);
+    drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
+fn a_plain_create_asks_for_no_first_run() {
+    if !isolated("automations::a_plain_create_asks_for_no_first_run") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autoplain-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let host = ScriptedAutomationHost::start(move |request| match request["op"].as_str() {
+        Some("create_automation") => json!({
+            "ok": true,
+            "result": {
+                "automation": {
+                    "id": "auto_new",
+                    "state": "active",
+                    "admission_request_id": "automation-auto_new",
+                    "cursor": 1735722000000u64,
+                    "error": null
+                }
+            }
+        }),
+        _ => json!({"ok": false, "error": {"code": "internal", "message": "unused"}}),
+    });
+
+    let mut h = Harness::new(&repository, None, 1380., 860.);
+    h.connect(&repository, false);
+    attach_test_journal(&mut h);
+    h.update(|p, _, _| p.automations.set_for_test(true, Vec::new()));
+    open_filled_form(
+        &mut h,
+        "Docs check",
+        "Check the docs for broken links.",
+        Some(HostCommandPolicy::Sandboxed),
+    );
+    // Pressing the other button first, then Create, leaves no wish behind.
+    h.update(|p, _, _| p.automation_form.as_mut().unwrap().run_after_create = true);
+    h.window
+        .update(&mut h.cx, |p, w, cx| p.create_automation(false, w, cx))
+        .unwrap();
+    wait_until(&mut h, |p, _| {
+        p.automation_form.is_none() && p.automations.by_id("auto_new").is_some()
+    });
+    h.settle();
+    h.update(|p, _, _| assert_eq!(p.automations.first_run, None));
+    assert!(
+        !host
+            .requests()
+            .iter()
+            .any(|r| r["op"] == "run_automation_now")
+    );
+
+    drop(h);
+    drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
 fn a_pi_draft_opens_the_form_with_its_schedule_and_the_threads_agent() {
     if !isolated("automations::a_pi_draft_opens_the_form_with_its_schedule_and_the_threads_agent") {
         return;

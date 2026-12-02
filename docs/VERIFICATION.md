@@ -216,6 +216,12 @@ that the application's frame or latency goals are met.
   Options open. The choices have not been pressed in the native app, and no
   automation created with `Skip it` has been watched missing a run on a
   live host.
+- **Create and run once now** has a test against a scripted host: no run is
+  asked for while the automation is being set up, exactly one is asked for
+  once it is active, and a plain Create asks for none. It has not been run
+  against a real host, where set-up makes a worktree: the wait for set-up,
+  the thread opening on its own, and the two-minute limit are unchecked
+  there and in the native app.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver
