@@ -222,6 +222,13 @@ that the application's frame or latency goals are met.
   against a real host, where set-up makes a worktree: the wait for set-up,
   the thread opening on its own, and the two-minute limit are unchecked
   there and in the native app.
+- The form's lists for the time, minute, date and time zone have a test
+  that opens each, searches it, chooses from it, types a value it does not
+  hold, and checks a value that does not read is not offered. The
+  `automation-form-time-list-*` and `automation-form-zone-list-*` scenes
+  draw them. The time zone list is this device's zone database, read here
+  on Linux; macOS's database has not been read by it, and the lists have
+  not been used with a pointer or VoiceOver in the native app.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

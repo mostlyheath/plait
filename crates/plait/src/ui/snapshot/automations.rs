@@ -147,6 +147,21 @@ pub(super) fn scenes(
     });
     capture_both(&mut h, &format!("automation-form-empty-{suffix}"));
 
+    // The lists a schedule is chosen from: times, and time zones searched.
+    h.update(|p, w, cx| {
+        p.anchor_next("automation-time");
+        p.open_automation_schedule_picker(crate::ui::automation_form::ScheduleField::Time, w, cx);
+    });
+    capture_both(&mut h, &format!("automation-form-time-list-{suffix}"));
+    h.update(|p, w, cx| {
+        p.close_overlay(true, w, cx);
+        p.anchor_next("automation-tz");
+        p.open_automation_schedule_picker(crate::ui::automation_form::ScheduleField::Zone, w, cx);
+    });
+    set_query(&mut h, "new");
+    capture_both(&mut h, &format!("automation-form-zone-list-{suffix}"));
+    h.update(|p, w, cx| p.close_overlay(true, w, cx));
+
     // A plain folder worked in place, with the options for a missed run open.
     h.update(|p, _, cx| {
         if let Some(form) = &mut p.automation_form {
@@ -2206,6 +2221,156 @@ fn a_failed_set_up_is_deleted_once_its_retry_is_created() {
 
     drop(h);
     drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
+fn the_schedule_is_chosen_from_lists_or_typed() {
+    use crate::ui::automation_form::ScheduleField;
+    if !isolated("automations::the_schedule_is_chosen_from_lists_or_typed") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autopick-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut h = Harness::with_host(&repository, None, 1380., 860., None);
+    h.connect(&repository, false);
+    h.update(|p, w, cx| {
+        p.automations.set_for_test(true, Vec::new());
+        p.open_automation_form(w, cx);
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-form-chips");
+        for label in ["At: 09:00", "Time zone: UTC"] {
+            assert!(
+                frame.has_node(Role::Button, |node| node.label.as_deref() == Some(label)),
+                "{label}"
+            );
+        }
+        // Nothing asks for a time, date or zone to be typed in a format.
+        assert!(!frame.nodes.iter().any(|node| {
+            node.value
+                .as_deref()
+                .is_some_and(|text| text.contains("HH:mm") || text.contains("IANA"))
+        }));
+    }
+    let pick = |h: &mut Harness, field: ScheduleField| {
+        h.update(move |p, w, cx| p.open_automation_schedule_picker(field, w, cx));
+        h.settle();
+    };
+    let text = |h: &mut Harness, field: ScheduleField| {
+        let mut text = String::new();
+        h.update(|p, _, cx| {
+            let form = p.automation_form.as_ref().expect("form open");
+            let holder = match field {
+                ScheduleField::Time => &form.time,
+                ScheduleField::Minute => &form.hourly_minute,
+                ScheduleField::Date => &form.once_date,
+                ScheduleField::Zone => &form.time_zone,
+            };
+            text = holder.read(cx).text().to_owned();
+        });
+        text
+    };
+
+    // Time: every half hour, a search, and a time between them typed in.
+    pick(&mut h, ScheduleField::Time);
+    let times = shown(&mut h);
+    assert_eq!(times.len(), 48);
+    assert_eq!((times[0].as_str(), times[47].as_str()), ("00:00", "23:30"));
+    set_query(&mut h, "17:3");
+    assert_eq!(shown(&mut h), ["17:30"]);
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Time), "17:30");
+    h.update(|p, _, _| assert!(p.overlay.is_none() && p.automation_form.is_some()));
+    pick(&mut h, ScheduleField::Time);
+    set_query(&mut h, "7:45");
+    assert_eq!(shown(&mut h)[0], "Use 07:45");
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Time), "07:45");
+    // A time between the half hours is listed once it is the one chosen.
+    pick(&mut h, ScheduleField::Time);
+    assert!(shown(&mut h).contains(&"07:45".to_owned()));
+    set_query(&mut h, "lunch");
+    assert!(shown(&mut h).is_empty());
+    press(&mut h, "escape");
+    assert_eq!(text(&mut h, ScheduleField::Time), "07:45");
+
+    // The list opens on the chosen time, so Enter keeps it.
+    pick(&mut h, ScheduleField::Time);
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Time), "07:45");
+
+    // Minute, for an hourly schedule.
+    h.update(|p, _, cx| {
+        p.automation_form.as_mut().unwrap().schedule_kind = ScheduleKind::Hourly;
+        cx.notify();
+    });
+    pick(&mut h, ScheduleField::Minute);
+    assert_eq!(shown(&mut h).len(), 12);
+    set_query(&mut h, "7");
+    assert_eq!(shown(&mut h)[0], "Use :07");
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Minute), "07");
+    pick(&mut h, ScheduleField::Minute);
+    set_query(&mut h, "60");
+    assert!(shown(&mut h).is_empty());
+    press(&mut h, "escape");
+
+    // Date, for a one-time schedule: the days ahead, and a later one typed.
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().unwrap();
+        form.schedule_kind = ScheduleKind::Once;
+        form.once_date
+            .update(cx, |field, cx| field.set_text("2026-06-01", cx));
+        cx.notify();
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        assert!(frame.has_node(Role::Button, |node| {
+            node.label
+                .as_deref()
+                .is_some_and(|label| label.starts_with("On: Mon, Jun 1"))
+        }));
+    }
+    pick(&mut h, ScheduleField::Date);
+    let days = shown(&mut h);
+    // The chosen day is listed even when it is not among the days ahead.
+    assert!(days.len() >= 90, "{}", days.len());
+    set_query(&mut h, "2031-03-01");
+    assert_eq!(shown(&mut h), ["Use Sat, Mar 1, 2031"]);
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Date), "2031-03-01");
+    pick(&mut h, ScheduleField::Date);
+    set_query(&mut h, "2031-02-30");
+    assert!(shown(&mut h).is_empty());
+    press(&mut h, "escape");
+
+    // Time zone: this device's zones by name, and one typed whole.
+    pick(&mut h, ScheduleField::Zone);
+    assert_eq!(shown(&mut h)[0], "UTC");
+    set_query(&mut h, "Mars/Olympus_Mons");
+    assert_eq!(shown(&mut h), ["Use Mars/Olympus_Mons"]);
+    // Part of a name is a search, never a zone to use.
+    set_query(&mut h, "Olympus");
+    assert!(shown(&mut h).is_empty());
+    set_query(&mut h, "Europe/Paris");
+    press(&mut h, "enter");
+    assert_eq!(text(&mut h, ScheduleField::Zone), "Europe/Paris");
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        assert!(frame.has_node(Role::Button, |node| {
+            node.label.as_deref() == Some("Time zone: Europe/Paris")
+        }));
+    }
+
+    drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
 }
 

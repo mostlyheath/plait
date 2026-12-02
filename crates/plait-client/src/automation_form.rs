@@ -22,7 +22,7 @@ const MAX_INSTRUCTIONS_BYTES: usize = 60_000;
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 const MAX_TZIF_BYTES: u64 = 256 * 1024;
-const ZONEINFO_ROOTS: [&str; 2] = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo"];
+pub(crate) const ZONEINFO_ROOTS: [&str; 2] = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo"];
 
 /// Shown when the host's command policy for a target cannot be fetched.
 pub const POLICY_UNAVAILABLE_ERROR: &str =

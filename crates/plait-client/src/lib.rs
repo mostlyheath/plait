@@ -61,6 +61,7 @@ pub mod wire;
 pub mod history;
 pub mod navigation;
 pub mod next_runs;
+pub mod schedule_choices;
 
 pub mod display_text;
 pub mod worktree_graph;

@@ -12,7 +12,7 @@ use super::{
     harnesses::harness_of,
     model_picker::ModelPurpose,
     new_thread::nearest_level,
-    palette::{Item, Options, Palette},
+    palette::{Item, Options, Palette, Typed},
     permissions::{Permissions, menu_chip},
     text_field::{TextField, TextFieldEvent},
     theme::*,
@@ -42,6 +42,9 @@ use plait_client::{
     host_state::request_id as new_request_id,
     machines::MachineId,
     next_runs::{Upcoming, upcoming},
+    schedule_choices::{
+        date_choices, date_words, minute_choices, minute_words, read_time_zones, time_choices,
+    },
 };
 use std::{path::PathBuf, rc::Rc};
 
@@ -95,6 +98,8 @@ pub(super) struct AutomationForm {
     /// The rules of the zone named in the field, once read, to show the
     /// next runs.
     zone_rules: Option<(String, ZoneRules)>,
+    /// This device's time zones, once read, for the time zone list.
+    zones: Vec<String>,
     pub(super) harness: HarnessId,
     pub(super) model: Option<ModelChoice>,
     pub(super) mode: Option<String>,
@@ -143,8 +148,198 @@ fn to_automation_policy(policy: HostCommandPolicy) -> AutomationCommandPolicy {
     }
 }
 
+/// A value of the schedule that is chosen from a list or typed into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum ScheduleField {
+    Time,
+    Minute,
+    Date,
+    Zone,
+}
+
+/// How far ahead the date list runs; a later date can still be typed.
+const DATE_CHOICES: usize = 90;
+
 const FIRST_RUN_TIP: &str =
     "Creates the automation, starts a run as soon as it is set up, and opens its thread.";
+
+fn picker_options(name: &str, placeholder: &str, current: String, note: &str) -> Options {
+    Options {
+        name: name.to_owned().into(),
+        placeholder: placeholder.to_owned().into(),
+        empty: "Nothing to choose from. Type a value.".into(),
+        initial: Some(current.into()),
+        mark: None,
+        aside: None,
+        note: Some(note.to_owned().into()),
+    }
+}
+
+/// One row of a schedule list. The value in the form is marked.
+fn schedule_item(field: ScheduleField, value: &str, title: String, current: &str) -> Item {
+    let item = Item::new(
+        value.to_owned(),
+        title,
+        Command::AutomationSchedule(field, value.to_owned()),
+    );
+    if value == current {
+        item.badge("Current", colors().blue)
+    } else {
+        item
+    }
+}
+
+/// A typed value the list does not hold, offered ahead of the matches.
+fn typed_item(
+    field: ScheduleField,
+    value: String,
+    words: String,
+    items: &[Item],
+) -> Option<(Item, bool)> {
+    if items.iter().any(|item| item.key.as_ref() == value) {
+        return None;
+    }
+    let item = Item::new(
+        format!("typed:{value}"),
+        format!("Use {words}"),
+        Command::AutomationSchedule(field, value),
+    )
+    .glyph("plus", colors().mint);
+    Some((item, true))
+}
+
+fn time_picker(current: &str) -> (Vec<Item>, Options, Typed) {
+    use plait_client::automation_form::parse_hh_mm;
+    let current = parse_hh_mm(current).unwrap_or_default();
+    let mut times = time_choices();
+    // A time between the half hours is still the one chosen.
+    if !current.is_empty() && !times.contains(&current) {
+        times.push(current.clone());
+        times.sort();
+    }
+    let items = times
+        .iter()
+        .map(|time| schedule_item(ScheduleField::Time, time, time.clone(), &current))
+        .collect();
+    let typed: Typed = Rc::new(|text, items| {
+        let time = parse_hh_mm(text.trim()).ok()?;
+        typed_item(ScheduleField::Time, time.clone(), time, items)
+    });
+    let options = picker_options(
+        "Time of each run",
+        "Search, or type a time such as 07:45…",
+        current,
+        "Times are on a 24-hour clock, in the schedule's time zone.",
+    );
+    (items, options, typed)
+}
+
+fn minute_picker(current: &str) -> (Vec<Item>, Options, Typed) {
+    use plait_client::automation_form::parse_minute;
+    let two = |minute: u8| format!("{minute:02}");
+    let current = parse_minute(current).ok();
+    let mut minutes = minute_choices();
+    if let Some(minute) = current.filter(|minute| !minutes.contains(minute)) {
+        minutes.push(minute);
+        minutes.sort_unstable();
+    }
+    let chosen = current.map(two).unwrap_or_default();
+    let items = minutes
+        .iter()
+        .map(|minute| {
+            schedule_item(
+                ScheduleField::Minute,
+                &two(*minute),
+                minute_words(*minute),
+                &chosen,
+            )
+        })
+        .collect();
+    let typed: Typed = Rc::new(move |text, items| {
+        let minute = parse_minute(text.trim().trim_start_matches(':')).ok()?;
+        typed_item(
+            ScheduleField::Minute,
+            two(minute),
+            minute_words(minute),
+            items,
+        )
+    });
+    let options = picker_options(
+        "Minute of each hour",
+        "Search, or type a minute from 0 to 59…",
+        chosen,
+        "An hourly automation runs at this minute of every hour.",
+    );
+    (items, options, typed)
+}
+
+fn date_picker(current: &str, today: &str) -> (Vec<Item>, Options, Typed) {
+    use plait_client::automation_form::parse_date;
+    let current = parse_date(current).unwrap_or_default();
+    let mut items: Vec<Item> = date_choices(today, DATE_CHOICES)
+        .into_iter()
+        .map(|day| {
+            let detail = match day.note {
+                Some(note) => format!("{note} · {}", day.date),
+                None => day.date.clone(),
+            };
+            schedule_item(ScheduleField::Date, &day.date, day.words, &current).detail(detail)
+        })
+        .collect();
+    // A date beyond the list, or before today, is still the one chosen.
+    if !current.is_empty()
+        && !items.iter().any(|item| item.key.as_ref() == current)
+        && let Some(words) = date_words(&current, today)
+    {
+        let chosen =
+            schedule_item(ScheduleField::Date, &current, words, &current).detail(current.clone());
+        items.insert(0, chosen);
+    }
+    let today = today.to_owned();
+    let typed: Typed = Rc::new(move |text, items| {
+        let date = parse_date(text.trim()).ok()?;
+        let words = date_words(&date, &today)?;
+        typed_item(ScheduleField::Date, date, words, items)
+    });
+    let options = picker_options(
+        "Day of the run",
+        "Search, or type a date such as 2027-03-01…",
+        current,
+        "The day is in the schedule's time zone.",
+    );
+    (items, options, typed)
+}
+
+fn zone_picker(current: &str, zones: &[String]) -> (Vec<Item>, Options, Typed) {
+    let current = validate_time_zone(current).unwrap_or_default();
+    let mut names: Vec<&str> = zones.iter().map(String::as_str).collect();
+    if !current.is_empty() && !names.contains(&current.as_str()) {
+        names.insert(0, &current);
+    }
+    let items = names
+        .into_iter()
+        .map(|zone| {
+            schedule_item(ScheduleField::Zone, zone, zone.replace('_', " "), &current)
+                .detail(zone.to_owned())
+        })
+        .collect();
+    let typed: Typed = Rc::new(|text, items| {
+        let zone = validate_time_zone(text.trim()).ok()?;
+        // A partial name such as `Paris` is a search, not a zone to use.
+        if !zone.contains('/') && !zone.eq_ignore_ascii_case("utc") {
+            return None;
+        }
+        let (item, _) = typed_item(ScheduleField::Zone, zone.clone(), zone, items)?;
+        Some((item.detail("The host checks it when you create"), false))
+    });
+    let options = picker_options(
+        "Time zone of the schedule",
+        "Search time zones, such as Chicago or Europe…",
+        current,
+        "Daylight saving follows this zone's rules.",
+    );
+    (items, options, typed)
+}
 
 fn field_label(id: &'static str, text: &'static str) -> Div {
     div()
@@ -739,6 +934,7 @@ impl Plait {
             detected_time_zone: Some("UTC".into()),
             device_time_zone: None,
             zone_rules: None,
+            zones: Vec::new(),
             harness: seed.harness,
             model: seed.model,
             mode: seed.mode,
@@ -783,6 +979,7 @@ impl Plait {
         }
         self.restore_unconfirmed_automation_attempt(cx);
         self.load_automation_zone_rules(cx);
+        self.load_automation_zones(cx);
         cx.notify();
     }
 
@@ -893,6 +1090,179 @@ impl Plait {
             });
         })
         .detach();
+    }
+
+    /// Reads this device's time zones on the background executor, for the
+    /// time zone list. Until they arrive the list offers what can be typed.
+    fn load_automation_zones(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.automation_form.as_mut() else {
+            return;
+        };
+        if cfg!(test) {
+            // A scene draws one frame, so it reads the small table at once.
+            form.zones = read_time_zones();
+            return;
+        }
+        let token = form.token;
+        let task = cx.background_executor().spawn(async { read_time_zones() });
+        cx.spawn(async move |this, cx| {
+            let zones = task.await;
+            let _ = this.update(cx, |this, _| {
+                if let Some(form) = this
+                    .automation_form
+                    .as_mut()
+                    .filter(|form| form.token == token)
+                {
+                    form.zones = zones;
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Today in the schedule's zone as the form last worked it out, or in
+    /// UTC until it has: enough to say `Today` and leave this year unsaid.
+    fn automation_today(form: &AutomationForm) -> String {
+        form.default_once_date
+            .clone()
+            .unwrap_or_else(today_utc_date)
+    }
+
+    /// The schedule's values as chips. Each opens a list that also takes a
+    /// typed value, so nothing the old fields accepted is lost.
+    fn automation_schedule_chips(&self, form: &AutomationForm, cx: &Context<Self>) -> Div {
+        let blocked = form
+            .submitting
+            .then_some("Waiting for the host to accept this automation.");
+        let chip = |field: ScheduleField,
+                    id: &'static str,
+                    caption: Option<&'static str>,
+                    value: String,
+                    tip: &'static str| {
+            menu_chip(id, caption, None, value.into(), tip.into(), blocked)
+                .relative()
+                .child(self.anchor_probe(id))
+                .on_activate(cx, move |this, window, cx| {
+                    this.anchor_next(id);
+                    this.open_automation_schedule_picker(field, window, cx);
+                })
+        };
+        // A value that does not read is shown as typed, beside its error.
+        let or_typed = |text: &str, words: Option<String>, empty: &str| {
+            words.unwrap_or_else(|| {
+                if text.trim().is_empty() {
+                    empty.to_owned()
+                } else {
+                    text.trim().to_owned()
+                }
+            })
+        };
+        let time = form.time.read(cx).text().to_owned();
+        let minute = form.hourly_minute.read(cx).text().to_owned();
+        let date = form.once_date.read(cx).text().to_owned();
+        let zone = form.time_zone.read(cx).text().to_owned();
+        let kind = form.schedule_kind;
+        row()
+            .flex_wrap()
+            .gap_2()
+            .when(kind == ScheduleKind::Once, |el| {
+                let words = date_words(&date, &Self::automation_today(form));
+                el.child(chip(
+                    ScheduleField::Date,
+                    "automation-date",
+                    Some("On"),
+                    or_typed(&date, words, "Choose a date"),
+                    "Choose the day of the run.",
+                ))
+            })
+            .when(kind == ScheduleKind::Hourly, |el| {
+                let words = plait_client::automation_form::parse_minute(&minute)
+                    .ok()
+                    .map(minute_words);
+                el.child(chip(
+                    ScheduleField::Minute,
+                    "automation-minute",
+                    Some("At minute"),
+                    or_typed(&minute, words, "Choose a minute"),
+                    "Choose the minute of each hour.",
+                ))
+            })
+            .when(kind != ScheduleKind::Hourly, |el| {
+                let words = plait_client::automation_form::parse_hh_mm(&time).ok();
+                el.child(chip(
+                    ScheduleField::Time,
+                    "automation-time",
+                    Some("At"),
+                    or_typed(&time, words, "Choose a time"),
+                    "Choose the time of each run.",
+                ))
+            })
+            .child(
+                chip(
+                    ScheduleField::Zone,
+                    "automation-tz",
+                    None,
+                    or_typed(&zone, None, "Choose a time zone"),
+                    "Choose the time zone the schedule is read in.",
+                )
+                .max_w(px(260.))
+                .aria_label(format!("Time zone: {}", zone.trim())),
+            )
+    }
+
+    /// A chosen or typed schedule value goes into the field that holds it,
+    /// so validation, the next runs and the read-back follow as they did.
+    pub(in crate::ui) fn choose_automation_schedule(
+        &mut self,
+        field: ScheduleField,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self
+            .automation_form
+            .as_ref()
+            .filter(|form| !form.submitting)
+        else {
+            return;
+        };
+        let holder = match field {
+            ScheduleField::Time => form.time.clone(),
+            ScheduleField::Minute => form.hourly_minute.clone(),
+            ScheduleField::Date => form.once_date.clone(),
+            ScheduleField::Zone => form.time_zone.clone(),
+        };
+        holder.update(cx, |holder, cx| holder.set_text(&value, cx));
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn open_automation_schedule_picker(
+        &mut self,
+        field: ScheduleField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self
+            .automation_form
+            .as_ref()
+            .filter(|form| !form.submitting)
+        else {
+            return;
+        };
+        let (items, options, typed) = match field {
+            ScheduleField::Time => time_picker(form.time.read(cx).text()),
+            ScheduleField::Minute => minute_picker(form.hourly_minute.read(cx).text()),
+            ScheduleField::Date => date_picker(
+                form.once_date.read(cx).text(),
+                &Self::automation_today(form),
+            ),
+            ScheduleField::Zone => zone_picker(form.time_zone.read(cx).text(), &form.zones),
+        };
+        let palette = cx.new(|cx| {
+            let mut palette = Palette::new(options, items, window, cx).picker();
+            palette.set_typed(typed, cx);
+            palette
+        });
+        self.present(palette, None, window, cx);
     }
 
     /// Options start folded: what happens to a run that was missed.
@@ -2819,59 +3189,7 @@ impl Plait {
                                     }),
                                 ))
                             })
-                            .child(
-                                row()
-                                    .flex_wrap()
-                                    .items_end()
-                                    .gap_3()
-                                    .when(form.schedule_kind == ScheduleKind::Hourly, |el| {
-                                        el.child(
-                                            column()
-                                                .w(px(110.))
-                                                .gap(px(4.))
-                                                .child(field_hint(
-                                                    "automation-minute-label",
-                                                    "Minute (0–59)",
-                                                ))
-                                                .child(form.hourly_minute.clone()),
-                                        )
-                                    })
-                                    .when(form.schedule_kind == ScheduleKind::Once, |el| {
-                                        el.child(
-                                            column()
-                                                .w(px(140.))
-                                                .gap(px(4.))
-                                                .child(field_hint(
-                                                    "automation-date-label",
-                                                    "Date (YYYY-MM-DD)",
-                                                ))
-                                                .child(form.once_date.clone()),
-                                        )
-                                    })
-                                    .when(form.schedule_kind != ScheduleKind::Hourly, |el| {
-                                        el.child(
-                                            column()
-                                                .w(px(110.))
-                                                .gap(px(4.))
-                                                .child(field_hint(
-                                                    "automation-time-label",
-                                                    "Time (HH:mm)",
-                                                ))
-                                                .child(form.time.clone()),
-                                        )
-                                    })
-                                    .child(
-                                        column()
-                                            .flex_1()
-                                            .min_w(px(170.))
-                                            .gap(px(4.))
-                                            .child(field_hint(
-                                                "automation-tz-label",
-                                                "Time zone (IANA)",
-                                            ))
-                                            .child(form.time_zone.clone()),
-                                    ),
-                            )
+                            .child(self.automation_schedule_chips(form, cx))
                             .when_some(schedule_preview, |el, preview| {
                                 el.child(
                                     row()

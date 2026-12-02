@@ -809,8 +809,8 @@ receipt:
 
 The form keeps its fields and what it sends. It changes how they are
 asked. The order, the read-back, the suggested name, the machine in the
-header, the next runs, the two places, the options and creating with a
-first run are built; the pickers and `starting from` are planned.
+header, the next runs, the lists for when, the two places, the options
+and creating with a first run are built; `starting from` is planned.
 
 - **Order — built.** Instructions, When, Where, Agent, then a box that
   reads the automation back: `Every weekday at 09:00, Pi will work in
@@ -825,9 +825,16 @@ first run are built; the pickers and `starting from` are planned.
   titled thread or a draft keeps that name. The form opens in Instructions.
 - **Machine — built.** The form's header names the machine the automation
   will live on, as `On studio`.
-- **When.** The kind as today. A time is chosen from a list in the device's
-  time format, a date from a date field, weekdays from chips. The time zone
-  is a chip that opens a searchable list, and starts as the device's.
+- **When — built.** The kind as today, and weekdays from chips. The time,
+  the minute of an hourly schedule, the date of a one-time schedule and the
+  time zone are chips: `At 09:00`, `At minute :15`, `On Fri, Dec 4`,
+  `America/Chicago`. Each opens the searchable list the other pickers use:
+  every half hour, every five minutes, the next 90 days, and the device's
+  time zones. The list also takes a typed value, so a time such as `07:45`,
+  a later date such as `2027-03-01` or a zone by its full name can still be
+  given, and nothing asks for a format. The time zone starts as the
+  device's. Times stay on a 24-hour clock: the device's time format is not
+  read.
 - **Next runs — built.** Under When, the next three run times, computed
   by the rules the host uses, time zone and daylight saving included:
   `Next: Tue, Dec 1 at 09:00 · Wed, Dec 2 at 09:00 · Thu, Dec 3 at 09:00`,

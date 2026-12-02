@@ -85,6 +85,8 @@ pub(super) enum Command {
     AutomationHarness(HarnessId),
     AutomationApproval(plait_client::host::ApprovalMode),
     AutomationThinking(plait_client::host::ThinkingLevel),
+    /// A time, minute, date or time zone chosen or typed in the form's lists.
+    AutomationSchedule(super::automation_form::ScheduleField, String),
 }
 
 impl Clone for Command {
@@ -142,6 +144,9 @@ impl Clone for Command {
             Self::AutomationHarness(id) => Self::AutomationHarness(*id),
             Self::AutomationApproval(mode) => Self::AutomationApproval(*mode),
             Self::AutomationThinking(level) => Self::AutomationThinking(*level),
+            Self::AutomationSchedule(field, value) => {
+                Self::AutomationSchedule(*field, value.clone())
+            }
         }
     }
 }
@@ -622,6 +627,9 @@ impl Plait {
             Command::AutomationHarness(id) => self.choose_automation_harness(id, cx),
             Command::AutomationApproval(mode) => self.choose_automation_approval(mode, cx),
             Command::AutomationThinking(level) => self.choose_automation_thinking(level, cx),
+            Command::AutomationSchedule(field, value) => {
+                self.choose_automation_schedule(field, value, cx)
+            }
             Command::HarnessModel(id, choice) => match purpose {
                 Some(ModelPurpose::NewThread) => self.choose_draft_model(id, choice, cx),
                 Some(ModelPurpose::ThreadModel) => self.choose_thread_model(choice, window, cx),

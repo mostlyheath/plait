@@ -62,8 +62,13 @@ The form asks for the instructions, when, where and the agent in that order.
 Its header names the machine the automation will live on, and under the
 agent it reads the automation back before you create it:
 `Every weekday at 09:00, Pi will work in forecast on studio, in its own
-worktree.` The time zone is added when it is not this Mac's. Pickers for the
-time, date and time zone are planned
+worktree.` The time zone is added when it is not this Mac's.
+
+The time, the date of a one-time run and the time zone are chosen from
+lists you can search: every half hour, the next 90 days, and this Mac's time
+zones. Each list also takes a typed value, such as `07:45`, `2027-03-01` or
+a zone's full name. Times are on a 24-hour clock. Starting an automation
+from a branch or worktree of the project is planned
 ([design](../DESIGN.md#new-automation--partly-built-step-33)).
 
 Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
