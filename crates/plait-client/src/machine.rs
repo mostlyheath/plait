@@ -37,11 +37,66 @@ pub fn display_name(raw: &str) -> String {
     }
 }
 
+/// The state of the window's link to its machine's host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Connected,
+    Connecting,
+    Offline,
+}
+
+impl Link {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Connected => "Connected",
+            Self::Connecting => "Connecting…",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
+/// What a machine's name says in full where only the name is drawn: the name,
+/// how it is reached (`This Mac`, `SSH you@host`), and the link's state.
+pub fn summary(name: &str, reach: &str, link: Link) -> String {
+    format!("{name} · {reach} · {}", link.word())
+}
+
+/// Every window names its machine, so two windows are told apart.
+pub fn window_title(name: &str) -> String {
+    format!("Plait — {name}")
+}
+
+/// The message box's machine label. The short form is the name alone, beside
+/// its glyph, for a row with no room for the words.
+pub fn runs_on(name: &str, short: bool) -> String {
+    if short {
+        name.to_owned()
+    } else {
+        format!("Runs on {name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "local-host")]
     use super::local_name;
-    use super::{FALLBACK_NAME, display_name};
+    use super::{FALLBACK_NAME, Link, display_name, runs_on, summary, window_title};
+
+    #[test]
+    fn a_machine_is_named_with_its_reach_and_state() {
+        assert_eq!(
+            summary("studio", "This Mac", Link::Connected),
+            "studio · This Mac · Connected"
+        );
+        assert_eq!(
+            summary("build", "SSH you@build", Link::Offline),
+            "build · SSH you@build · Offline"
+        );
+        assert_eq!(Link::Connecting.word(), "Connecting…");
+        assert_eq!(window_title("studio"), "Plait — studio");
+        assert_eq!(runs_on("studio", false), "Runs on studio");
+        assert_eq!(runs_on("studio", true), "studio");
+    }
 
     #[test]
     fn domain_and_control_characters_are_removed() {

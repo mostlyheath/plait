@@ -38,7 +38,8 @@ for evidence and limits.
   2026-12-01; see the [design](../DESIGN.md#machines--planned-steps-28-to-30-and-34-to-36),
   steps 28 to 30, 34 and 35. Plait reads `~/.ssh/config` and the Tailscale
   app's machine list on this Mac for suggestions, and keeps a link to each
-  saved machine for its state.
+  saved machine for its state. Step 28, the name in the header, the message
+  box and the window title, is built.
 - Make an automation's runs readable and its form plain: the card shows its
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the

@@ -449,7 +449,7 @@ settled view. Late connection results are checked against the current attempt.
 [Machine selection](../crates/plait/src/ui/settings_machines.rs) · [Client switch](../crates/plait/src/ui/mod.rs) ·
 [Tab switch](../crates/plait/src/ui/tab_persistence.rs)
 
-The window title names the remote machine. The paths in the new view refer
+The header chip, the message box and the window title name the machine. The paths in the new view refer
 to that machine. Switching leaves accepted work running on the old one.
 Returning reads that host's current state, including work completed while
 the window was elsewhere. [Machine controls](../crates/plait/src/ui/settings_machines.rs) ·

@@ -138,10 +138,12 @@ pub(super) fn walk(output: Option<&Path>) {
 }
 
 fn narrow_chip_scenes(output: Option<&Path>) {
+    // The machine chip comes first and keeps its width, so each breakpoint
+    // sits that chip and a gap further out than it did without it.
     for (width, scene, chip_count) in [
-        (900., "header-chips-narrow", 2),
-        (828., "header-chips-title-minimum", 1),
-        (780., "header-chips-project-only", 0),
+        (973., "header-chips-narrow", 2),
+        (901., "header-chips-title-minimum", 1),
+        (853., "header-chips-project-only", 0),
     ] {
         let mut h = fixture(output, width, 600.);
         h.update(|p, _, _| {
@@ -199,6 +201,12 @@ fn assert_chip_labels(h: &mut Harness, chip_count: usize) -> f32 {
     };
     let project = label_width("project-name");
     let branch = label_width("branch-name");
+    // The machine is named whole at every width that keeps a chip row.
+    let machine = label_width("machine-name");
+    assert!(
+        machine.is_some_and(|w| w >= 30.),
+        "machine label width {machine:?}"
+    );
     assert_eq!(
         project.is_some(),
         chip_count >= 1,

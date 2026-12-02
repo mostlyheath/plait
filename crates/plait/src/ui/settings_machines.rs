@@ -151,15 +151,47 @@ impl Plait {
         }
     }
 
-    /// The window's title names another machine, so it is clear in the window
+    /// The window's title names its machine, so it is clear in the window
     /// list and the Dock which machine a window works on.
     pub(super) fn update_window_title(&self, window: &mut Window) {
-        let title = if self.host_is_local() {
-            "Plait".to_owned()
-        } else {
-            format!("Plait — {}", self.machine_label())
-        };
+        let title = plait_client::machine::window_title(&self.current_machine().name);
         window.set_window_title(&title);
+    }
+
+    /// The window's machine as its projects name it. Read from cached state,
+    /// so drawing it asks the system for nothing.
+    pub(super) fn machine_name(&self) -> String {
+        self.active_project()
+            .machines
+            .first()
+            .map_or_else(|| self.machine_label(), |machine| machine.name.clone())
+            .replace(['\r', '\n'], " ")
+    }
+
+    /// The machine's name with how it is reached and its link's state, for
+    /// hover text and accessible names where only the name is drawn.
+    pub(super) fn machine_summary(&self) -> String {
+        use plait_client::machine::Link;
+        let reach = if self.host_is_local() {
+            "This Mac".to_owned()
+        } else {
+            self.preferences
+                .value
+                .machines
+                .get(&self.machines.active)
+                .map_or_else(
+                    || "Another machine".to_owned(),
+                    |machine| super::machine_picker::address(&machine.transport),
+                )
+        };
+        let link = if self.host.connection.connecting || self.machines.connecting.is_some() {
+            Link::Connecting
+        } else if self.host.connection.connected {
+            Link::Connected
+        } else {
+            Link::Offline
+        };
+        plait_client::machine::summary(&self.machine_name(), &reach, link)
     }
 
     /// The connected machine, as projects and tabs name it.

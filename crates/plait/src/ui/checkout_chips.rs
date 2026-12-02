@@ -10,6 +10,7 @@ const TITLE_MIN: f32 = 160.;
 const DRAG_MIN: f32 = 16.;
 const PROJECT_CHROME: f32 = 28.; // 12-point icon, 4-point gap and two 6-point insets.
 const BRANCH_CHROME: f32 = PROJECT_CHROME + 2.; // Button border.
+const MACHINE_CAP: f32 = 150.;
 
 impl Plait {
     pub(super) fn checkout_context(
@@ -29,6 +30,8 @@ impl Plait {
             )
         });
         let in_header = title.is_some();
+        let machine = self.machine_name();
+        let machine_chip = self.machine_chip(cx);
         // The slot is laid out after the state and action buttons take their widths.
         container_query(move |size, window, _| {
             let reserve = title.as_ref().map_or(0., |title| {
@@ -36,7 +39,11 @@ impl Plait {
                     + GAP
                     + DRAG_MIN
             });
-            let room = f32::from(size.width) - reserve;
+            // The machine is named before the project and outlasts it.
+            let machine_width =
+                text_width(&machine, LABEL_SIZE, FontWeight::MEDIUM, window) + BRANCH_CHROME + 1.;
+            let machine_width = machine_width.min(MACHINE_CAP);
+            let room = f32::from(size.width) - reserve - machine_width - GAP;
             let project_width = chip_width(&project, PROJECT_CHROME, 160., window);
             let branch_width = branch
                 .as_ref()
@@ -47,6 +54,7 @@ impl Plait {
                 .gap(px(GAP))
                 .when(in_header, |el| el.pr(px(DRAG_MIN)))
                 .children(title.map(title_label))
+                .child(machine_chip.flex_shrink_0().w(px(machine_width)))
                 .when_some(project_width, |el, width| {
                     el.child(project_chip.w(px(width)))
                 })
@@ -55,6 +63,30 @@ impl Plait {
                 })
         })
         .h(px(CHIP_HEIGHT))
+    }
+
+    /// The window's machine, drawn before the project so it is read first.
+    /// It opens the machine menu.
+    pub(super) fn machine_chip(&self, cx: &mut Context<Self>) -> Control {
+        let name = self.machine_name();
+        let summary = self.machine_summary();
+        let tip = format!("{summary}. Switch machine…");
+        button("checkout-machine", "")
+            .map(|el| self.covered_tab_control(el))
+            .gap(px(4.))
+            .h(px(CHIP_HEIGHT))
+            .px(px(6.))
+            .min_w_0()
+            .rounded(px(6.))
+            .bg(rgba(colors().hover))
+            .text_size(px(LABEL_SIZE))
+            .text_color(rgb(colors().text))
+            .aria_label(format!("Machine: {summary}"))
+            .aria_keyshortcuts(self.shortcut_aria("machine.switch"))
+            .child(icon("machine").size(px(12.)))
+            .child(chip_label("machine-name", name))
+            .tooltip(move |_, cx| cx.new(|_| thread_controls::TextTooltip(tip.clone())).into())
+            .on_activate(cx, |this, window, cx| this.open_machine_picker(window, cx))
     }
 
     fn checkout_branch(&self) -> Option<(&str, bool)> {

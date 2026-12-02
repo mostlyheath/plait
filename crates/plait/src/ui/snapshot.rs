@@ -61,6 +61,7 @@ mod interface_font;
 mod isolation;
 mod issues;
 mod linear_settings;
+mod machine_name;
 mod machines;
 mod many_drafts;
 mod mcp;
@@ -2413,6 +2414,7 @@ fn walk(output: Option<&Path>) {
     let _ = std::fs::remove_dir_all(&scratch);
     let repository = fixture_repository(&scratch);
 
+    machine_name::walk(output);
     header::walk(output);
     documents::walk(output);
     git_step::walk(output);
