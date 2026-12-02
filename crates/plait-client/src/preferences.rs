@@ -365,6 +365,10 @@ impl Preferences {
 
     /// Add or remove a favorite. Returns whether the model is a favorite now.
     pub fn toggle_favorite(&mut self, harness: HarnessId, choice: &ModelChoice) -> bool {
+        // A harness from a newer host has no name to save a favorite under.
+        if harness == HarnessId::Other {
+            return false;
+        }
         let before = self.favorite_models.len();
         self.favorite_models.retain(|key| !key.is(harness, choice));
         let key = ModelKey::in_harness(harness, choice);
@@ -424,6 +428,19 @@ impl Preferences {
     /// A hand-edited file may repeat entries or exceed the limits.
     fn normalize(mut self) -> Self {
         self.navigation.normalize();
+        // A favorite from a harness this build does not know cannot be listed
+        // here or written back: `Other` has no name, and one failed encode
+        // would block every save. Pi has one spelling: no harness.
+        self.favorite_models.retain_mut(|key| {
+            if key.harness == Some(HarnessId::Pi) {
+                key.harness = None;
+            }
+            key.harness != Some(HarnessId::Other)
+        });
+        // Recent models are not kept by harness.
+        for key in &mut self.recent_models {
+            key.harness = None;
+        }
         for list in [&mut self.favorite_models, &mut self.recent_models] {
             let mut seen = std::collections::HashSet::new();
             list.retain(|key| key.fits() && seen.insert(key.clone()));
@@ -1275,6 +1292,48 @@ mod tests {
                 .unwrap()
                 .contains("harness")
         );
+    }
+
+    #[test]
+    fn a_favorite_from_an_unknown_harness_does_not_block_saving() {
+        let root = scratch("unknown-harness");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("desktop.json");
+        // As a newer build with another harness, or a hand edit, may leave it.
+        fs::write(
+            &path,
+            r#"{"hide_changed_files": true,
+                "favorite_models": [
+                    {"provider": "p", "model_id": "m", "harness": "later"},
+                    {"provider": "p", "model_id": "m", "harness": "pi"},
+                    {"provider": "p", "model_id": "m"},
+                    {"provider": "p", "model_id": "m", "harness": "codex"}],
+                "recent_models": [
+                    {"provider": "p", "model_id": "m", "harness": "later"},
+                    {"provider": "p", "model_id": "m"}]}"#,
+        )
+        .unwrap();
+        let same = choice("p", "m");
+        let loaded = load(&path).unwrap();
+        // The unknown harness's favorite is dropped; Pi's two spellings are one.
+        assert_eq!(
+            loaded.favorite_models,
+            vec![
+                ModelKey::from(&same),
+                ModelKey::in_harness(HarnessId::Codex, &same)
+            ]
+        );
+        assert_eq!(loaded.recent_models, vec![ModelKey::from(&same)]);
+        // Startup merges and saves what it loaded, with the other settings kept.
+        let mut merged = merge_startup(loaded.clone(), &Preferences::default()).unwrap();
+        assert!(merged.hide_changed_files);
+        assert_eq!(merged.favorite_models, loaded.favorite_models);
+        // A star in a harness with no name is not kept, so the next save works.
+        assert!(!merged.toggle_favorite(HarnessId::Other, &same));
+        assert!(!merged.is_favorite(HarnessId::Other, &same));
+        save(&path, &merged).unwrap();
+        assert_eq!(load(&path).unwrap(), merged);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
