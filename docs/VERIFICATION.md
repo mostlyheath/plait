@@ -148,6 +148,10 @@ that the application's frame or latency goals are met.
   A test types in the menu's search field and checks the rows kept, the
   highlight, the no-match line, and focus returning to the control on Escape;
   typing through an input method is unchecked.
+  A test checks that a failed switch's reason and its two buttons sit under
+  its own machine and in the arrows' path, and that a row opens to its
+  details and its actions land where they should; the reason shown is a
+  sample, not one a real connection gave.
   No link has been run against a real machine: an SSH link kept open for
   hours, a machine that sleeps and wakes, and a host that drops the
   connection mid-read are unchecked. The step's bench (launch and thread

@@ -755,7 +755,7 @@ tabs stay with it.
   so a connection that does not work is never saved. A machine in use moves
   to the link the checks opened. The sheet asks for no name.
 
-### Machine menu — Partly built (step 35)
+### Machine menu — Built (step 35)
 
 The menu shows what is happening on every saved machine, not only the one
 in the window.
@@ -774,14 +774,29 @@ in the window.
   that cannot be reached says `Not reachable`. The current machine carries
   `This window`. Built. A count of zero is left out, a host doing nothing
   says `Idle`, and a machine not yet answered says `Checking…` beside the
-  running mark. Until a row opens to its details, hovering it says how the
-  machine is reached.
+  running mark. The window's own machine says `Offline` when its host is
+  gone, as the control at the top of the sidebar does. Hovering a row says
+  how the machine is reached.
 - A failed switch stays in the menu, on its row, with the reason and
   `Retry` and `Edit connection…`. The window stays where it was, as built.
-  Planned: today the failed switch is two buttons under the list.
+  Built: `Could not switch.` and the reason the connection gave, under the
+  machine's row, then the two buttons. The arrows pass through them in
+  place. `Edit connection…` opens the sheet of step 34 for that machine,
+  which runs its checks again and offers to install Plait where it is
+  missing. This Mac has no connection to edit, so it offers only `Retry`.
 - A row opens to its details: how it is reached, its host's version, and
   `Rename…`, `Edit connection…`, `Check for host update`, `Remove…`.
-  Planned.
+  Built, with a chevron at the row's right end; one row is open at a time
+  and all are closed when the menu opens.
+  - `Rename…` and `Remove…` close the menu and continue in Settings →
+    Machines, where a removal is still confirmed.
+  - `Check for host update` is offered only on the window's own machine,
+    when it is reached over SSH: the check asks the window's connection.
+  - The host's version is what the machine's link last read, so the
+    window's own machine, which has no link, shows none. A machine that
+    cannot be reached shows the reason in its place.
+  - This Mac's details say `The host on this Mac` and offer nothing to
+    rename, edit or remove.
 - For the counts, Plait keeps a link to each saved machine and reads the
   workspace snapshot it already reads for the current one. Links start
   after launch, never delay it, and back off while a machine is off. Built:
@@ -1850,7 +1865,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 35. Machine menu
 
-- The menu in [Machine menu](#machine-menu--partly-built-step-35), and the links
+- The menu in [Machine menu](#machine-menu--built-step-35), and the links
   it needs. State for each saved machine lives in `plait-client`, keyed by
   the machine entry, with guards against a reply from an older link.
 - **Bench:** launch and thread switching, with three saved machines, are no

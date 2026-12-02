@@ -42,8 +42,8 @@ for evidence and limits.
   box and the window title, is built. Step 29, the machine control at the
   top of the sidebar, is built. Step 30, a tint a person may give a
   machine, is built. Step 35's rows, which say what every saved machine is
-  doing from a link Plait keeps to each, and its search field are built; a failed switch on its own row and a
-  row's details are not. Step 34's sheet, which checks a
+  doing from a link Plait keeps to each, its search field, a failed switch on its own row, and a row's details
+  are built. Step 34's sheet, which checks a
   machine before saving it, its suggestions, and renaming a saved machine
   or editing its connection, is built.
 - Make an automation's runs readable and its form plain: the card shows its

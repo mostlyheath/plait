@@ -138,14 +138,20 @@ fn picker_scene(h: &mut Harness, suffix: &str) {
                 },
             )
             .unwrap();
-        p.machines.failed_switch = Some(target);
+        p.machines.failed_switch = Some(target.clone());
+        p.machines.failed_reason =
+            Some("ssh: connect to host studio port 22: Connection refused".into());
         p.open_machine_picker(window, cx);
+        // One row open to its details, as a press on its chevron leaves it.
+        p.machines.details = Some(target);
     });
     capture_both(h, &format!("machine-picker-offline-failed-{suffix}"));
     h.update(move |p, _, _| {
         p.preferences.value.machines = saved;
         p.navigation.menu = None;
         p.machines.failed_switch = None;
+        p.machines.failed_reason = None;
+        p.machines.details = None;
     });
 }
 
@@ -390,6 +396,177 @@ fn the_machine_menu_says_what_every_machine_is_doing() {
             p.preferences.value.machines = Default::default();
         });
     }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// A switch that failed says why under its own machine, with Retry and Edit
+/// connection; and a row opens to how its machine is reached and what can
+/// be done with it.
+#[core::prelude::v1::test]
+fn a_failed_switch_stays_on_its_row_and_a_row_opens_to_its_details() {
+    use super::super::machine_picker::Choice;
+    use plait_client::{machines::Transport, remote::ssh::SshDestination};
+    let Some((mut h, scratch)) =
+        picker_harness("sheet::a_failed_switch_stays_on_its_row_and_a_row_opens_to_its_details")
+    else {
+        return;
+    };
+    h.update(|p, window, cx| {
+        let machines = &mut p.preferences.value.machines;
+        *machines = Default::default();
+        let studio = machines
+            .add(
+                "studio",
+                Transport::Ssh {
+                    destination: SshDestination::new("dev@studio").unwrap(),
+                    port: None,
+                    store: None,
+                },
+            )
+            .unwrap();
+        machines
+            .add(
+                "build",
+                Transport::Tailnet {
+                    host: "builder".into(),
+                    port: 7744,
+                },
+            )
+            .unwrap();
+        p.machines.failed_switch = Some(studio);
+        p.machines.failed_reason = Some("ssh: Connection refused".into());
+        p.open_machine_picker(window, cx);
+    });
+    h.draw();
+    let id = |h: &mut Harness, slot: usize| {
+        h.window
+            .update(&mut h.cx, |p, _, _| {
+                p.preferences.value.machines.list()[slot].id.clone()
+            })
+            .unwrap()
+    };
+    let (local, studio, build) = (id(&mut h, 0), id(&mut h, 1), id(&mut h, 2));
+
+    // The arrows pass through the failed machine's two ways on, in place.
+    let mut walked = vec![];
+    for _ in 0..6 {
+        h.keystroke("down");
+        walked.push(
+            h.window
+                .update(&mut h.cx, |p, _, _| p.machines.cursor.clone().unwrap())
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        walked,
+        [
+            Choice::Machine(studio.clone()),
+            Choice::Retry,
+            Choice::Settings,
+            Choice::Machine(build.clone()),
+            Choice::Add,
+            Choice::Manage,
+        ]
+    );
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("machine-menu-failed");
+        let top = |role: Role, label: &str| {
+            frame
+                .nodes
+                .iter()
+                .find(|n| {
+                    n.role == role && n.label.as_deref().is_some_and(|l| l.starts_with(label))
+                })
+                .unwrap_or_else(|| panic!("{label} is drawn"))
+                .bounds
+                .top()
+        };
+        let failed = top(Role::Alert, "Could not switch. ssh: Connection refused");
+        assert!(top(Role::Button, "studio, ") < failed);
+        assert!(failed < top(Role::Button, "Retry"));
+        assert!(top(Role::Button, "Edit connection…") < top(Role::Button, "build, "));
+
+        // A row's chevron opens its details; another's closes the first.
+        let press = |h: &mut Harness, label: &str| {
+            let at = h
+                .draw_a11y()
+                .nodes
+                .into_iter()
+                .find(|n| n.role == Role::Button && n.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label} is offered"))
+                .bounds
+                .center();
+            super::settings_modal::click(h, f32::from(at.x), f32::from(at.y));
+        };
+        let offered = |h: &mut Harness, label: &str| {
+            h.draw_a11y()
+                .has_node(Role::Button, |n| n.label.as_deref() == Some(label))
+        };
+        let said = |h: &mut Harness, text: &str| {
+            h.draw_a11y().nodes.iter().any(|n| {
+                n.path.contains("machine-details-reach") && n.value.as_deref() == Some(text)
+            })
+        };
+        press(&mut h, "Details for build");
+        h.update(|p, _, _| {
+            assert_eq!(p.machines.details, Some(build.clone()));
+            assert_eq!(p.navigation.menu.as_deref(), Some("machines"));
+        });
+        // The scene's machines have no link, so nothing is said of a version.
+        assert!(said(&mut h, "Tailnet builder:7744"));
+        for action in [
+            "Rename build…",
+            "Edit the connection to build…",
+            "Remove build…",
+        ] {
+            assert!(offered(&mut h, action), "{action}");
+        }
+        assert!(!offered(&mut h, "Check for host update"));
+        press(&mut h, "Details for This Mac");
+        h.update(|p, _, _| assert_eq!(p.machines.details, Some(local.clone())));
+        assert!(said(&mut h, "The host on this Mac"));
+        assert!(!offered(&mut h, "Rename build…"));
+        assert!(!offered(&mut h, "Rename This Mac…"));
+        press(&mut h, "Details for This Mac");
+        h.update(|p, _, _| assert_eq!(p.machines.details, None));
+
+        // Remove… closes the menu and asks in Settings before forgetting.
+        press(&mut h, "Details for build");
+        press(&mut h, "Remove build…");
+        h.update(|p, window, cx| {
+            assert!(p.navigation.menu.is_none() && p.settings_open);
+            assert_eq!(p.settings_tab, SettingsTab::Machines);
+            assert_eq!(p.machines.confirm_remove, Some(build.clone()));
+            assert_eq!(p.preferences.value.machines.list().len(), 3);
+            p.machines.confirm_remove = None;
+            p.show_settings(false, window, cx);
+            p.open_machine_picker(window, cx);
+            // Reopened, every row is closed again.
+            assert_eq!(p.machines.details, None);
+        });
+        h.draw();
+        press(&mut h, "Details for build");
+        press(&mut h, "Edit the connection to build…");
+        h.update(|p, window, cx| {
+            assert!(p.navigation.menu.is_none());
+            assert!(p.machines.add.is_some(), "the connection sheet is open");
+            p.close_add_machine(window, cx);
+        });
+    }
+    // Edit connection on the failed row opens the sheet for that machine.
+    h.update(|p, window, cx| {
+        p.open_machine_picker(window, cx);
+        p.activate_choice(Choice::Settings, window, cx);
+        assert!(p.navigation.menu.is_none());
+        assert!(p.machines.add.is_some(), "the connection sheet is open");
+        p.close_add_machine(window, cx);
+        p.preferences.value.machines = Default::default();
+        p.machines.failed_switch = None;
+        p.machines.failed_reason = None;
+    });
+    drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
 }
 

@@ -255,7 +255,8 @@ pub fn counts_words(counts: Counts) -> Vec<Word> {
 }
 
 /// What a row says under a machine's name. The window's own machine says
-/// `This window` first.
+/// `This window` first, and `Offline` when its host is gone, as the control
+/// at the top of the sidebar does.
 pub fn row_words(report: &Report, this_window: bool) -> Vec<Word> {
     let mut words = Vec::new();
     if this_window {
@@ -263,6 +264,7 @@ pub fn row_words(report: &Report, this_window: bool) -> Vec<Word> {
     }
     match report {
         Report::Checking => words.push(word("Checking…")),
+        Report::Unreachable(_) if this_window => words.push(word("Offline")),
         Report::Unreachable(_) => words.push(word("Not reachable")),
         Report::Reachable(reading) => words.extend(counts_words(reading.counts)),
     }
@@ -532,6 +534,13 @@ mod tests {
         assert_eq!(
             line(&Report::Unreachable("ssh: no route".into()), false),
             "Not reachable"
+        );
+        assert_eq!(
+            line(
+                &Report::Unreachable("The host is not connected.".into()),
+                true
+            ),
+            "This window · Offline"
         );
     }
 

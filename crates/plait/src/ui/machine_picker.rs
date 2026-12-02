@@ -45,6 +45,10 @@ pub(super) enum Choice {
     Manage,
 }
 
+/// Where a machine's name starts in its row; what is said under the row
+/// lines up with it.
+const MACHINE_INSET: f32 = 28.;
+
 fn cursor_key(key: &str, index: usize, count: usize) -> Option<usize> {
     match key {
         "up" => Some(index.saturating_sub(1)),
@@ -120,6 +124,7 @@ impl Plait {
         self.close_overlay(true, window, cx);
         self.sidebar = true;
         self.navigation.menu = Some("machines".into());
+        self.machines.details = None;
         self.machines.cursor = Some(Choice::Machine(self.machines.active.clone()));
         let index = self
             .preferences
@@ -242,15 +247,13 @@ impl Plait {
                     choices.push(Choice::Update);
                 }
             }
-        }
-        if self
-            .machines
-            .failed_switch
-            .as_ref()
-            .and_then(|id| self.preferences.value.machines.get(id))
-            .is_some()
-        {
-            choices.extend([Choice::Retry, Choice::Settings]);
+            // A failed switch stays with its machine, under its row.
+            if self.machines.failed_switch.as_ref() == Some(&m.id) {
+                choices.push(Choice::Retry);
+                if m.transport != Transport::Local {
+                    choices.push(Choice::Settings);
+                }
+            }
         }
         choices.extend([Choice::Add, Choice::Manage]);
         choices
@@ -275,12 +278,11 @@ impl Plait {
                     self.use_machine(id, window, cx);
                 }
             }
+            // The sheet runs the checks again, and offers to install Plait
+            // on a machine that answers but has none.
             Choice::Settings => {
-                self.machine_settings_page(window, cx);
-                if self.machines.install.is_none()
-                    && let Some(id) = self.machines.failed_switch.clone()
-                {
-                    self.check_install(id, cx);
+                if let Some(id) = self.machines.failed_switch.clone() {
+                    self.open_edit_connection(id, window, cx);
                 }
             }
             Choice::Add => self.open_add_machine(window, cx),
@@ -328,10 +330,7 @@ impl Plait {
                     choices[..=next]
                         .iter()
                         .filter(|choice| {
-                            matches!(
-                                choice,
-                                Choice::Machine(_) | Choice::Retry | Choice::Add | Choice::Manage
-                            )
+                            matches!(choice, Choice::Machine(_) | Choice::Add | Choice::Manage)
                         })
                         .count(),
                 );
@@ -398,6 +397,8 @@ impl Plait {
         let mut entries = choices.into_iter().peekable();
         while let Some(choice) = entries.next() {
             match choice {
+                // One block per machine: its row, then a failed switch, then
+                // its details, so the list scrolls by machine.
                 Choice::Machine(id) => {
                     let mut line = row()
                         .gap_1()
@@ -411,33 +412,16 @@ impl Plait {
                             line = line.child(self.picker_button(action, cx));
                         }
                     }
-                    panel = panel.child(line);
-                }
-                Choice::Retry => {
-                    let name = self
-                        .machines
-                        .failed_switch
-                        .as_ref()
-                        .and_then(|id| self.preferences.value.machines.get(id))
-                        .map(|m| m.name.as_str())
-                        .unwrap_or_default();
-                    let mut line = row()
-                        .gap_1()
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(TYPE_META_SIZE))
-                                .text_color(rgb(colors().amber))
-                                .child(format!("Switch failed: {name}")),
-                        )
-                        .child(self.picker_button(choice, cx));
-                    if let Some(action) = entries.next_if(|c| *c == Choice::Settings) {
-                        line = line.child(self.picker_button(action, cx));
+                    line = line.child(self.details_toggle(&id, cx));
+                    let mut block = column().flex_shrink_0().child(line);
+                    if entries.next_if(|c| *c == Choice::Retry).is_some() {
+                        let edit = entries.next_if(|c| *c == Choice::Settings).is_some();
+                        block = block.child(self.failed_switch_line(edit, cx));
                     }
-                    panel = panel.child(line);
+                    if self.machines.details.as_ref() == Some(&id) {
+                        block = block.child(self.machine_details(&id, cx));
+                    }
+                    panel = panel.child(block);
                 }
                 action => panel = panel.child(self.picker_button(action, cx)),
             }
@@ -478,6 +462,7 @@ impl Plait {
             .map(|slot| self.shortcut_label(&format!("machine_jump.{}", slot + 1)))
             .unwrap_or_default();
         let mut said = row().min_w_0().gap(px(4.)).text_size(px(TYPE_META_SIZE));
+        let last = words.len().saturating_sub(1);
         for (index, word) in words.into_iter().enumerate() {
             if index > 0 {
                 said = said.child(
@@ -489,7 +474,14 @@ impl Plait {
             }
             said = said.child(
                 div()
-                    .flex_shrink_0()
+                    // In a row made narrow by a button, the last word gives way.
+                    .map(|el| {
+                        if index == last {
+                            el.min_w_0().truncate()
+                        } else {
+                            el.flex_shrink_0()
+                        }
+                    })
                     .text_color(rgb(if word.needs_you {
                         colors().amber
                     } else {
@@ -542,12 +534,149 @@ impl Plait {
         })
     }
 
+    /// Why the last switch to a machine failed, under its row, with the two
+    /// ways on from it.
+    fn failed_switch_line(&self, edit: bool, cx: &Context<Self>) -> Div {
+        let reason = self
+            .machines
+            .failed_reason
+            .clone()
+            .unwrap_or_else(|| "The machine did not answer.".to_owned());
+        let said = format!("Could not switch. {reason}");
+        column()
+            .pl(px(MACHINE_INSET))
+            .pr_1()
+            .pb_1()
+            .gap_1()
+            .child(
+                tag("machine-switch-failed-text", said.clone(), colors().amber)
+                    .id("machine-switch-failed")
+                    .role(Role::Alert)
+                    .aria_label(said)
+                    .audited()
+                    .line_height(px(16.)),
+            )
+            .child(
+                row()
+                    .gap_1()
+                    .child(self.picker_button(Choice::Retry, cx))
+                    .when(edit, |el| {
+                        el.child(self.picker_button(Choice::Settings, cx))
+                    }),
+            )
+    }
+
+    /// Opens and closes a machine's details. One machine's are open at a time.
+    fn details_toggle(&self, id: &MachineId, cx: &Context<Self>) -> Control {
+        let open = self.machines.details.as_ref() == Some(id);
+        let name = self
+            .preferences
+            .value
+            .machines
+            .get(id)
+            .map(|machine| machine.name.clone())
+            .unwrap_or_default();
+        let id = id.clone();
+        icon_button(
+            SharedString::from(format!("machine-details-{}", id.as_str())),
+            if open { "down" } else { "right" },
+            format!("Details for {name}"),
+        )
+        .size(px(24.))
+        .aria_expanded(open)
+        .on_activate(cx, move |this, _, cx| {
+            this.machines.details = (!open).then(|| id.clone());
+            cx.notify();
+        })
+    }
+
+    /// What a row opens to: how the machine is reached, its host's version
+    /// when its link has read one, and what can be done with the entry.
+    fn machine_details(&self, id: &MachineId, cx: &Context<Self>) -> Div {
+        use plait_client::machine_links::Report;
+        let Some(machine) = self.preferences.value.machines.get(id) else {
+            return div();
+        };
+        let local = machine.transport == Transport::Local;
+        let reach = if local {
+            "The host on this Mac".to_owned()
+        } else {
+            address(&machine.transport)
+        };
+        let said = match self.machine_report(id) {
+            Report::Reachable(reading) => match reading.host_version {
+                Some(version) => format!("{reach} · Host {version}"),
+                None => reach,
+            },
+            Report::Unreachable(reason) if *id != self.machines.active => {
+                format!("{reach} · {reason}")
+            }
+            _ => reach,
+        };
+        let mut actions = row().gap_1().flex_wrap();
+        if !local {
+            let (rename, edit) = (id.clone(), id.clone());
+            actions = actions
+                .child(
+                    button("machine-details-rename", "Rename…")
+                        .aria_label(format!("Rename {}…", machine.name))
+                        .on_activate(cx, move |this, window, cx| {
+                            this.close_machine_menu(window, cx);
+                            this.machine_settings_page(window, cx);
+                            this.start_machine_rename(rename.clone(), window, cx);
+                        }),
+                )
+                .child(
+                    button("machine-details-edit", "Edit connection…")
+                        .aria_label(format!("Edit the connection to {}…", machine.name))
+                        .on_activate(cx, move |this, window, cx| {
+                            this.close_machine_menu(window, cx);
+                            this.open_edit_connection(edit.clone(), window, cx);
+                        }),
+                );
+        }
+        // The check asks the window's own connection, so it is this machine's only.
+        if *id == self.machines.active && self.can_check_host_update() {
+            actions = actions.child(
+                button("machine-details-update", "Check for host update").on_activate(
+                    cx,
+                    |this, window, cx| {
+                        this.close_machine_menu(window, cx);
+                        this.machine_settings_page(window, cx);
+                        this.check_host_update(cx);
+                    },
+                ),
+            );
+        }
+        if !local {
+            let remove = id.clone();
+            actions = actions.child(
+                button("machine-details-remove", "Remove…")
+                    .aria_label(format!("Remove {}…", machine.name))
+                    .on_activate(cx, move |this, window, cx| {
+                        // Settings asks before anything is forgotten.
+                        this.close_machine_menu(window, cx);
+                        this.machine_settings_page(window, cx);
+                        this.machines.build_cache.confirm_clear = false;
+                        this.machines.confirm_remove = Some(remove.clone());
+                    }),
+            );
+        }
+        column()
+            .pl(px(MACHINE_INSET))
+            .pr_1()
+            .pb_1()
+            .gap_1()
+            .child(tag("machine-details-reach", said, colors().subtle).line_height(px(16.)))
+            .child(actions)
+    }
+
     fn picker_button(&self, choice: Choice, cx: &Context<Self>) -> Control {
         let (id, label) = match choice {
             Choice::Reconnect => ("machine-reconnect", "Reconnect"),
             Choice::Update => ("machine-host-update", "Host update"),
             Choice::Retry => ("machine-retry", "Retry"),
-            Choice::Settings => ("machine-error-settings", "Open settings…"),
+            Choice::Settings => ("machine-error-settings", "Edit connection…"),
             Choice::Add => ("machine-add", "Add machine…"),
             Choice::Manage => ("machine-manage", "Manage machines…"),
             Choice::Machine(_) => unreachable!("machine rows have a dedicated control"),
