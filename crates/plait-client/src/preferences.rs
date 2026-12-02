@@ -104,11 +104,29 @@ pub fn clamp_code_size(size: u8) -> u8 {
 pub struct ModelKey {
     pub provider: String,
     pub model_id: String,
+    /// The harness whose list the model came from. Absent means Pi, so the
+    /// favorites saved before harnesses had models keep working. A custom Pi
+    /// endpoint may share a provider name with a harness, hence the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<HarnessId>,
 }
 
 impl ModelKey {
     fn fits(&self) -> bool {
         self.provider.len() + self.model_id.len() <= MODEL_KEY_LIMIT
+    }
+
+    /// The key for `choice` in `harness`'s list. Pi is stored as no harness.
+    pub fn in_harness(harness: HarnessId, choice: &ModelChoice) -> Self {
+        Self {
+            harness: (harness != HarnessId::Pi).then_some(harness),
+            ..Self::from(choice)
+        }
+    }
+
+    /// Whether this key is `choice` in `harness`'s list.
+    pub fn is(&self, harness: HarnessId, choice: &ModelChoice) -> bool {
+        self.harness.unwrap_or_default() == harness && self == choice
     }
 }
 
@@ -117,6 +135,7 @@ impl From<&ModelChoice> for ModelKey {
         Self {
             provider: choice.provider.clone(),
             model_id: choice.model_id.clone(),
+            harness: None,
         }
     }
 }
@@ -336,15 +355,19 @@ impl Preferences {
         self.fold_finished_work.unwrap_or(true)
     }
 
-    pub fn is_favorite(&self, choice: &ModelChoice) -> bool {
-        self.favorite_models.iter().any(|key| key == choice)
+    /// Whether `choice` is a favorite in `harness`'s list. The same provider and
+    /// model ID in another harness is a different favorite.
+    pub fn is_favorite(&self, harness: HarnessId, choice: &ModelChoice) -> bool {
+        self.favorite_models
+            .iter()
+            .any(|key| key.is(harness, choice))
     }
 
     /// Add or remove a favorite. Returns whether the model is a favorite now.
-    pub fn toggle_favorite(&mut self, choice: &ModelChoice) -> bool {
+    pub fn toggle_favorite(&mut self, harness: HarnessId, choice: &ModelChoice) -> bool {
         let before = self.favorite_models.len();
-        self.favorite_models.retain(|key| key != choice);
-        let key = ModelKey::from(choice);
+        self.favorite_models.retain(|key| !key.is(harness, choice));
+        let key = ModelKey::in_harness(harness, choice);
         if self.favorite_models.len() != before || !key.fits() {
             return false;
         }
@@ -1017,7 +1040,7 @@ mod tests {
             ..Default::default()
         };
         loaded.navigation.open(std::path::Path::new("/previous"));
-        loaded.toggle_favorite(&choice("p", "m"));
+        loaded.toggle_favorite(HarnessId::Pi, &choice("p", "m"));
         let mut edited = Preferences {
             hide_changed_files: true,
             ..Default::default()
@@ -1025,7 +1048,7 @@ mod tests {
         edited.navigation.open(std::path::Path::new("/current"));
         let merged = merge_startup(loaded, &edited).unwrap();
         assert!(merged.ask_before_actions && merged.hide_changed_files);
-        assert!(merged.is_favorite(&choice("p", "m")));
+        assert!(merged.is_favorite(HarnessId::Pi, &choice("p", "m")));
         assert_eq!(merged.navigation.opened.len(), 2);
     }
 
@@ -1066,7 +1089,7 @@ mod tests {
             panel_width: Some(402),
             ..Preferences::default()
         };
-        chosen.toggle_favorite(&choice("openai-codex", "gpt-5.6-luna"));
+        chosen.toggle_favorite(HarnessId::Pi, &choice("openai-codex", "gpt-5.6-luna"));
         chosen.record_recent(&choice("openrouter", "anthropic/claude-fable-5"));
         chosen.set_keymap(keymap(&[("thread.new", "cmd-t"), ("app.quit", "")]));
         chosen.default_harness = HarnessId::Codex;
@@ -1139,7 +1162,11 @@ mod tests {
             r#"{"favorite_models": [{"provider": "p", "model_id": "m", "later": true}]}"#,
         )
         .unwrap();
-        assert!(load(&path).unwrap().is_favorite(&choice("p", "m")));
+        assert!(
+            load(&path)
+                .unwrap()
+                .is_favorite(HarnessId::Pi, &choice("p", "m"))
+        );
         fs::write(&path, r#"{"recent_models": [{"provider": "p"}]}"#).unwrap();
         assert!(load(&path).unwrap_err().contains("invalid"));
         fs::remove_dir_all(root).unwrap();
@@ -1223,14 +1250,42 @@ mod tests {
     }
 
     #[test]
+    fn a_favorite_belongs_to_one_harness() {
+        let mut preferences = Preferences::default();
+        // A custom Pi endpoint named like a harness, with the same model ID.
+        let same = choice("codex", "gpt");
+        assert!(preferences.toggle_favorite(HarnessId::Pi, &same));
+        assert!(preferences.toggle_favorite(HarnessId::Codex, &same));
+        assert!(preferences.is_favorite(HarnessId::Pi, &same));
+        assert!(preferences.is_favorite(HarnessId::Codex, &same));
+        assert!(!preferences.is_favorite(HarnessId::Claude, &same));
+        assert!(!preferences.toggle_favorite(HarnessId::Codex, &same));
+        assert!(preferences.is_favorite(HarnessId::Pi, &same));
+        assert!(!preferences.is_favorite(HarnessId::Codex, &same));
+        // A Pi favorite saved before the harness field existed is still Pi's.
+        let saved: Preferences = serde_json::from_str(
+            r#"{"favorite_models": [{"provider": "codex", "model_id": "gpt"}]}"#,
+        )
+        .unwrap();
+        assert!(saved.is_favorite(HarnessId::Pi, &same));
+        assert!(!saved.is_favorite(HarnessId::Codex, &same));
+        // And Pi's stay in that shape on disk.
+        assert!(
+            !serde_json::to_string(&preferences.favorite_models[0])
+                .unwrap()
+                .contains("harness")
+        );
+    }
+
+    #[test]
     fn favorites_toggle_and_recents_move_to_the_front() {
         let mut preferences = Preferences::default();
         let (a, b) = (choice("p", "a"), choice("p", "b"));
-        assert!(preferences.toggle_favorite(&a));
-        assert!(preferences.toggle_favorite(&b));
-        assert!(preferences.is_favorite(&a));
-        assert!(!preferences.toggle_favorite(&a));
-        assert!(!preferences.is_favorite(&a));
+        assert!(preferences.toggle_favorite(HarnessId::Pi, &a));
+        assert!(preferences.toggle_favorite(HarnessId::Pi, &b));
+        assert!(preferences.is_favorite(HarnessId::Pi, &a));
+        assert!(!preferences.toggle_favorite(HarnessId::Pi, &a));
+        assert!(!preferences.is_favorite(HarnessId::Pi, &a));
         assert_eq!(preferences.favorite_models, vec![ModelKey::from(&b)]);
 
         preferences.record_recent(&a);
@@ -1249,7 +1304,7 @@ mod tests {
             format!("m{}", RECENT_LIMIT + 1)
         );
         // The same model under another provider is a different model.
-        assert!(!preferences.is_favorite(&choice("q", "b")));
+        assert!(!preferences.is_favorite(HarnessId::Pi, &choice("q", "b")));
     }
 
     #[test]
@@ -1258,13 +1313,13 @@ mod tests {
         let long = "m".repeat(MODEL_KEY_LIMIT - 4);
         for index in 0..FAVORITE_LIMIT + 5 {
             let model = choice("p", &format!("{long}{index:03}"));
-            assert!(preferences.toggle_favorite(&model));
+            assert!(preferences.toggle_favorite(HarnessId::Pi, &model));
             preferences.record_recent(&model);
         }
         assert_eq!(preferences.favorite_models.len(), FAVORITE_LIMIT);
         // An identifier too long to remember is skipped, not stored.
         let oversized = choice("p", &"x".repeat(MODEL_KEY_LIMIT));
-        assert!(!preferences.toggle_favorite(&oversized));
+        assert!(!preferences.toggle_favorite(HarnessId::Pi, &oversized));
         preferences.record_recent(&oversized);
         assert!(
             !preferences

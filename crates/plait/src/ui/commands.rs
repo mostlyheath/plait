@@ -503,8 +503,11 @@ impl Plait {
         let purpose = overlay.purpose;
         match event {
             PaletteEvent::Dismiss { restore } => self.close_overlay(*restore, window, cx),
-            PaletteEvent::Mark(Command::Model(choice) | Command::HarnessModel(_, choice)) => {
-                self.toggle_favorite_model(choice, cx)
+            PaletteEvent::Mark(Command::Model(choice)) => {
+                self.toggle_favorite_model(HarnessId::Pi, choice, cx)
+            }
+            PaletteEvent::Mark(Command::HarnessModel(harness, choice)) => {
+                self.toggle_favorite_model(*harness, choice, cx)
             }
             PaletteEvent::Mark(_) => {}
             // The picker stays open; its rows and footer report the save.

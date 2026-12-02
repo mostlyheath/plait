@@ -36,6 +36,7 @@ pub(super) enum ModelPurpose {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PickerStamp {
     connected: bool,
+    connecting: bool,
     models: u64,
     default: Option<ModelChoice>,
     choosing: Option<ModelChoice>,
@@ -64,34 +65,40 @@ fn find<'a>(models: &'a [Model], key: &ModelKey) -> Option<&'a Model> {
 }
 
 /// Signed-in models from `keys`, in the order they are kept.
-fn signed_in<'a>(
-    models: &'a [Model],
+fn signed_in<'a, 'b: 'a>(
+    models: &'b [Model],
     keys: &'a [ModelKey],
-) -> impl Iterator<Item = &'a Model> + 'a {
+) -> impl Iterator<Item = &'b Model> + 'a {
     keys.iter()
         .filter_map(|key| find(models, key))
         .filter(|model| model.authenticated)
 }
 
-/// Signed-in favorites, in the order they were starred. Every harness's picker
-/// starts with these; each lists only the ones in its own catalog.
-pub(super) fn favorites<'a>(
-    models: &'a [Model],
+/// Signed-in favorites of `harness`, in the order they were starred. Every
+/// harness's picker starts with these, from its own catalog.
+pub(super) fn favorites<'a, 'b: 'a>(
+    harness: HarnessId,
+    models: &'b [Model],
     preferences: &'a Preferences,
-) -> impl Iterator<Item = &'a Model> + 'a {
-    signed_in(models, &preferences.favorite_models)
+) -> impl Iterator<Item = &'b Model> + 'a {
+    preferences
+        .favorite_models
+        .iter()
+        .filter(move |key| key.harness.unwrap_or_default() == harness)
+        .filter_map(|key| find(models, key))
+        .filter(|model| model.authenticated)
 }
 
 /// Signed-in models in the order a person reaches for them: favorites, then
 /// recently used, then the rest of the catalog. Each appears once.
 pub(super) fn usable_models<'a>(models: &'a [Model], preferences: &Preferences) -> Vec<&'a Model> {
-    let remembered = preferences
-        .favorite_models
-        .iter()
-        .chain(&preferences.recent_models)
-        .filter_map(|key| find(models, key));
+    // Collected so the result borrows only the catalog, not the preferences.
+    let remembered: Vec<&Model> = favorites(HarnessId::Pi, models, preferences)
+        .chain(signed_in(models, &preferences.recent_models))
+        .collect();
     let mut seen = HashSet::new();
     remembered
+        .into_iter()
         .chain(models)
         .filter(|model| model.authenticated)
         .filter(|model| seen.insert((&model.provider, &model.model_id)))
@@ -115,7 +122,7 @@ pub(super) fn picker_items(
         )
         .detail(model_label(&choice))
         .section(section.to_owned())
-        .marked(preferences.is_favorite(&choice));
+        .marked(preferences.is_favorite(HarnessId::Pi, &choice));
         if default == Some(&choice) {
             item.badge("Default", colors().mint)
         } else {
@@ -123,7 +130,7 @@ pub(super) fn picker_items(
             item.aside("Set default")
         }
     };
-    let mut items = favorites(models, preferences)
+    let mut items = favorites(HarnessId::Pi, models, preferences)
         .map(|model| item(model, "Favorites"))
         .collect::<Vec<_>>();
     items.extend(signed_in(models, &preferences.recent_models).map(|model| item(model, "Recent")));
@@ -185,6 +192,7 @@ impl Plait {
         let status = self.host.connection.status.as_ref();
         PickerStamp {
             connected: self.host.connection.connected,
+            connecting: self.host.connection.connecting,
             models: self.host.connection.catalog_revision,
             default: status.and_then(|status| status.default_model.clone()),
             choosing: self.host.connection.settings_model.clone(),
@@ -216,9 +224,11 @@ impl Plait {
         let purpose = overlay.purpose;
         let items = self.picker_items(purpose);
         let note = self.picker_note(purpose);
+        // The empty message is part of the stamp's state: connecting, then no
+        // signed-in model, must not keep saying "Connecting…".
+        let empty = self.picker_empty(purpose).into();
         palette.update(cx, |palette, cx| {
-            palette.set_items(items, cx);
-            palette.set_note(note, cx);
+            palette.set_listing(items, empty, note, cx)
         });
     }
 
@@ -307,12 +317,12 @@ impl Plait {
     }
 
     /// Why the picker has nothing to list. Only real host state is described.
-    fn picker_empty(&self, purpose: ModelPurpose) -> &'static str {
+    fn picker_empty(&self, purpose: Option<ModelPurpose>) -> &'static str {
         if self.host.connection.connecting {
             "Connecting to the local host…"
         } else if !self.host.connection.connected {
             "Not connected to the local host, so there is no model catalog. Reconnect from Settings (⌘,)."
-        } else if self.picker_harness(Some(purpose)) == HarnessId::Pi {
+        } else if self.picker_harness(purpose) == HarnessId::Pi {
             // The picker lists signed-in models only, so an empty Pi list means none is.
             "No model is signed in. Open Settings (⌘,) → Providers to sign in."
         } else {
@@ -401,7 +411,7 @@ impl Plait {
         let options = Options {
             name: name.into(),
             placeholder: placeholder.into(),
-            empty: self.picker_empty(purpose).into(),
+            empty: self.picker_empty(Some(purpose)).into(),
             initial: default.map(Into::into),
             mark: Some("Favorite".into()),
             aside: Some("Set default".into()),
@@ -412,9 +422,14 @@ impl Plait {
         self.present(palette, Some(purpose), window, cx);
     }
 
-    pub(super) fn toggle_favorite_model(&mut self, choice: &ModelChoice, cx: &mut Context<Self>) {
+    pub(super) fn toggle_favorite_model(
+        &mut self,
+        harness: HarnessId,
+        choice: &ModelChoice,
+        cx: &mut Context<Self>,
+    ) {
         let mut value = self.preferences.value.clone();
-        value.toggle_favorite(choice);
+        value.toggle_favorite(harness, choice);
         // The open picker follows through `sync_picker`.
         self.set_preferences(value, PreferenceGroup::Models, cx);
     }
@@ -591,12 +606,15 @@ impl Plait {
 #[cfg(test)]
 mod tests {
     // Named imports: a glob would bring in GPUI's own `test` attribute.
-    use super::{Item, Model, ModelChoice, PickerStamp, Preferences, picker_items, usable_models};
+    use super::{
+        HarnessId, Item, Model, ModelChoice, PickerStamp, Preferences, picker_items, usable_models,
+    };
 
     #[test]
     fn picker_stamp_tracks_catalog_and_favorite_revisions() {
         let stamp = PickerStamp {
             connected: true,
+            connecting: false,
             models: 1,
             default: None,
             choosing: None,
@@ -695,12 +713,12 @@ mod tests {
     #[test]
     fn favorites_and_recents_lead_and_stay_listed_under_their_provider() {
         let mut preferences = Preferences::default();
-        preferences.toggle_favorite(&choice("router", "vendor/opus"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("router", "vendor/opus"));
         // Not signed in: kept, and shown again once its provider signs in.
-        preferences.toggle_favorite(&choice("google", "gemini"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("google", "gemini"));
         // No longer in the catalog: remembered, but not shown.
-        preferences.toggle_favorite(&choice("gone", "model"));
-        preferences.toggle_favorite(&choice("openai", "luna"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("gone", "model"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("openai", "luna"));
         preferences.record_recent(&choice("openai", "sol"));
         preferences.record_recent(&choice("google", "flash"));
         preferences.record_recent(&choice("gone", "model"));
@@ -756,8 +774,8 @@ mod tests {
         };
         assert_eq!(order(&preferences), vec!["luna", "sol", "vendor/opus"]);
         preferences.record_recent(&choice("openai", "sol"));
-        preferences.toggle_favorite(&choice("router", "vendor/opus"));
-        preferences.toggle_favorite(&choice("google", "gemini"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("router", "vendor/opus"));
+        preferences.toggle_favorite(HarnessId::Pi, &choice("google", "gemini"));
         preferences.record_recent(&choice("router", "vendor/opus"));
         assert_eq!(order(&preferences), vec!["vendor/opus", "sol", "luna"]);
     }

@@ -3343,11 +3343,14 @@ fn picker_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     harness.update(|plait, window, cx| {
         // In memory only: the scene does not write a preferences file.
         let preferences = &mut plait.preferences.value;
-        preferences.toggle_favorite(&other_choice());
-        preferences.toggle_favorite(&ModelChoice {
-            provider: "google".into(),
-            model_id: "gemini-3-pro".into(),
-        });
+        preferences.toggle_favorite(HarnessId::Pi, &other_choice());
+        preferences.toggle_favorite(
+            HarnessId::Pi,
+            &ModelChoice {
+                provider: "google".into(),
+                model_id: "gemini-3-pro".into(),
+            },
+        );
         preferences.record_recent(&ModelChoice {
             provider: "openai-codex".into(),
             model_id: "gpt-6-astra".into(),
@@ -3379,6 +3382,27 @@ fn picker_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.open_model_picker(ModelPurpose::DefaultModel, window, cx);
     });
     harness.capture(&format!("model-picker-disconnected-{suffix}"));
+    // A picker left open while the host connects follows it: once the host
+    // reports no signed-in model, the empty message points to Providers.
+    harness.update(|plait, window, cx| {
+        plait.close_overlay(true, window, cx);
+        plait.host.connection.connected = false;
+        plait.host.connection.connecting = true;
+        plait.open_model_picker(ModelPurpose::DefaultModel, window, cx);
+        let empty = |plait: &Plait, cx: &mut Context<Plait>| {
+            let palette = plait.overlay.as_ref().unwrap().palette.read(cx);
+            palette.listing_status().0.to_owned()
+        };
+        assert!(empty(plait, cx).starts_with("Connecting"));
+        plait.host.connection.connecting = false;
+        plait.host.connection.connected = true;
+        for model in &mut plait.host.connection.status.as_mut().unwrap().models {
+            model.authenticated = false;
+        }
+        plait.sync_picker(cx);
+        assert!(empty(plait, cx).contains("Providers"));
+        plait.close_overlay(true, window, cx);
+    });
     harness.update(|plait, window, cx| {
         plait.close_overlay(true, window, cx);
         plait.preferences.value = Default::default();

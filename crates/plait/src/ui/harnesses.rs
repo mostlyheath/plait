@@ -255,13 +255,13 @@ fn model_item(row: &HarnessRow, model: &Model, section: &str, preferences: &Pref
     )
     .detail(model_label(&choice))
     .section(section.to_owned())
-    .marked(preferences.is_favorite(&choice))
+    .marked(preferences.is_favorite(row.id, &choice))
 }
 
 /// Rows a harness thread's own model menu lists: that harness's signed-in
 /// models only, its favorites first.
 pub(super) fn thread_items(row: &HarnessRow, preferences: &Preferences) -> Vec<Item> {
-    favorites(&row.models, preferences)
+    favorites(row.id, &row.models, preferences)
         .map(|model| model_item(row, model, "Favorites", preferences))
         .chain(
             row.models
@@ -1460,10 +1460,13 @@ mod tests {
         );
         let mut preferences = Preferences::default();
         for model_id in ["a", "b"] {
-            preferences.toggle_favorite(&ModelChoice {
-                provider: "codex".into(),
-                model_id: model_id.into(),
-            });
+            preferences.toggle_favorite(
+                HarnessId::Codex,
+                &ModelChoice {
+                    provider: "codex".into(),
+                    model_id: model_id.into(),
+                },
+            );
         }
         assert_eq!(
             listed(&preferences),
@@ -1478,6 +1481,47 @@ mod tests {
             &items[0].command,
             Command::HarnessModel(HarnessId::Codex, choice) if choice.model_id == "a"
         ));
+    }
+
+    #[test]
+    fn the_same_model_in_two_harnesses_has_independent_stars() {
+        let model = r#"[{"provider":"shared","model_id":"m","name":"M","authenticated":true}]"#;
+        let harness = |id: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"{id}","state":"ready","note":null,"version":null,"supported":null,
+                "path":null,"capabilities":{{"steer":true,"approvals":true,"thinking":true,"usage":true}},
+                "protection":"","models":{model}}}"#
+            )
+        };
+        let view = HarnessesView::new(
+            serde_json::from_str(&format!(
+                r#"{{"harnesses":[{},{}]}}"#,
+                harness("codex"),
+                harness("claude")
+            ))
+            .unwrap(),
+        );
+        let (codex, claude) = (&view.rows[0], &view.rows[1]);
+        let shared = ModelChoice {
+            provider: "shared".into(),
+            model_id: "m".into(),
+        };
+        let stars = |row, preferences: &Preferences| {
+            thread_items(row, preferences)
+                .iter()
+                .map(|item| item.marked)
+                .collect::<Vec<_>>()
+        };
+        let mut preferences = Preferences::default();
+        preferences.toggle_favorite(HarnessId::Codex, &shared);
+        // Starred in Codex only: Claude Code's row stays unstarred and unlisted as a favorite.
+        assert_eq!(stars(codex, &preferences), vec![Some(true), Some(true)]);
+        assert_eq!(stars(claude, &preferences), vec![Some(false)]);
+        // Unstarring in Claude Code leaves Codex's star.
+        preferences.toggle_favorite(HarnessId::Claude, &shared);
+        preferences.toggle_favorite(HarnessId::Claude, &shared);
+        assert_eq!(stars(codex, &preferences), vec![Some(true), Some(true)]);
+        assert_eq!(stars(claude, &preferences), vec![Some(false)]);
     }
 
     /// Pi and Claude Code as the host lists them, Claude Code in `state`.
