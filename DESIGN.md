@@ -818,7 +818,7 @@ in the window.
   - **Older hosts.** A host with no workspace counts nothing unread, and
     one with no automations shows no automation count.
 
-### Every machine in one sidebar — Partly built (step 36)
+### Every machine in one sidebar — Built (step 36)
 
 The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next). A
 window still works on one machine at a time: its conversation, its tabs,
@@ -827,11 +827,8 @@ changes is the sidebar, which lists the projects and threads of every saved
 machine, so a person sees all their work without switching to find it.
 With one saved machine nothing here changes what is drawn.
 
-Built so far: the projects and threads of every machine are listed, with
-their badges, a thread on another machine opens from its card, and the
-filter chooses whose work is listed, and `Needs you` counts every listed
-machine. A draft that chooses its machine is not built; [step 36](#36-every-machine-in-one-sidebar) says which is
-which.
+All of it is built; [step 36](#36-every-machine-in-one-sidebar) lists the
+parts and what each left unmeasured.
 
 **Where it comes from.** The links of step 35. Each link keeps what it
 last read from its machine's host: the host's own identity and name, its
@@ -861,7 +858,8 @@ the saved machines.
   the machine glyph and the other machines' names. The window's machine is
   not named there; the control at the top of the sidebar names it.
 - A project that exists only on another machine is named the same way. Its
-  `New thread here` control reads `New thread on <machine>`.
+  `New thread here` control reads `New thread on <machine>`, and drafts on
+  the first machine, in saved order, that has the project.
 
 **Threads.** Every machine's threads are listed under their project, in
 the order threads take today. A thread on another machine carries a
@@ -897,10 +895,15 @@ badges, and opening one moves the window as above.
 
 **New thread.** `New thread` and a project's own control draft on the
 window's machine. In a draft, `Runs on <machine>` in the message box
-becomes a control that lists the saved machines. Choosing another moves the
-window to it, opens the same project there when that machine has a copy,
-and keeps the words already typed. It connects first and never falls back
-to another machine by itself.
+becomes a control that lists the saved machines, each with the folder the
+draft's project has there, or `This project is not known there.` Choosing
+another moves the window to it, opens the same project there when that
+machine has a copy and a draft with no project when it has none, and keeps
+the words already typed. It connects first and never falls back to another
+machine by itself: until the machine answers the window and the draft stay
+where they are, and a failed or cancelled switch moves nothing. The words
+are copied, not moved, so the draft left behind still holds them. With one
+saved machine `Runs on <machine>` stays a label.
 
 **Automations** stay the window's machine's own section.
 
@@ -1955,7 +1958,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 36. Every machine in one sidebar
 
-Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--partly-built-step-36),
+Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--built-step-36),
 and built in these steps, each its own pull request. None changes the
 host or the protocol.
 
@@ -1997,7 +2000,14 @@ host or the protocol.
   machine in one press. The overview's grid and its own counts stay the
   window's machine's, and so does `Next Thread Needing Me`.
   **Scene:** `overview-other-machines`.
-- **36e. A draft chooses its machine** in the message box.
+- **36e. A draft chooses its machine. Built.** In a draft, `Runs on
+  <machine>` opens a list of the saved machines; choosing one is the
+  machine menu's switch, with the draft's project and words kept to open
+  once that machine lists its threads (`DraftWish`). The project's folder
+  there comes from the copies `plait-client::elsewhere` already matched
+  (`copy_on`), so nothing new is read. A project only on another machine
+  has its `New thread on <machine>` control. **Scenes:**
+  `draft-machine-picker` and `draft-moved-machine`.
 - **Bench:** the sidebar's rows are built no slower than `main` with one
   machine, and thread switching on the window's machine is unchanged with
-  three.
+  three. Not yet measured.
