@@ -40,7 +40,8 @@ for evidence and limits.
   app's machine list on this Mac for suggestions, and keeps a link to each
   saved machine for its state. Step 28, the name in the header, the message
   box and the window title, is built. Step 29, the machine control at the
-  top of the sidebar, is built. Step 34's sheet, which checks a
+  top of the sidebar, is built. Step 30, a tint a person may give a
+  machine, is built. Step 34's sheet, which checks a
   machine before saving it, its suggestions, and renaming a saved machine
   or editing its connection, is built.
 - Make an automation's runs readable and its form plain: the card shows its

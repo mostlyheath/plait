@@ -1,5 +1,5 @@
 //! Saved desktop machine identities and validated connection settings.
-use crate::remote::ssh::SshDestination;
+use crate::{machine_tint::Tint, remote::ssh::SshDestination};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     path::PathBuf,
@@ -120,6 +120,14 @@ pub struct Machine {
     pub id: MachineId,
     pub name: String,
     pub transport: Transport,
+    /// The person's own mark for this machine. A file saved before tints,
+    /// or naming one this build does not know, reads as none.
+    #[serde(
+        default,
+        deserialize_with = "crate::machine_tint::lenient_tint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tint: Option<Tint>,
 }
 fn validate_name(name: &str) -> Result<(), String> {
     let n = name.chars().count();
@@ -141,6 +149,7 @@ impl Default for Machines {
             id: MachineId("local".into()),
             name: "This Mac".into(),
             transport: Transport::Local,
+            tint: None,
         }])
     }
 }
@@ -214,6 +223,7 @@ impl Machines {
             id: id.clone(),
             name,
             transport,
+            tint: None,
         });
         Ok(id)
     }
@@ -232,6 +242,16 @@ impl Machines {
             .find(|m| &m.id == id)
             .ok_or("Machine not found.")?
             .name = name;
+        Ok(())
+    }
+    /// Gives a machine a tint, or takes it away. Any machine may have one,
+    /// this Mac included.
+    pub fn set_tint(&mut self, id: &MachineId, tint: Option<Tint>) -> Result<(), String> {
+        self.0
+            .iter_mut()
+            .find(|m| &m.id == id)
+            .ok_or("Machine not found.")?
+            .tint = tint;
         Ok(())
     }
     /// Changes how a saved machine is reached. The entry and its name stay.
@@ -349,5 +369,41 @@ mod tests {
             serde_json::from_str::<Machines>(&serde_json::to_string(&list).unwrap()).unwrap(),
             list
         );
+    }
+    #[test]
+    fn a_tint_is_kept_with_its_machine_and_read_leniently() {
+        // Saved before tints existed: every entry loads, with none.
+        let before = r#"[{"id":"local","name":"This Mac","transport":{"type":"local"}},{"id":"x","name":"Studio","transport":{"type":"tailnet","host":"node","port":3}}]"#;
+        let mut list: Machines = serde_json::from_str(before).unwrap();
+        assert_eq!(list.list().len(), 2);
+        assert!(list.list().iter().all(|machine| machine.tint.is_none()));
+        // No tint is written, so an older build reads the file it always read.
+        assert!(!serde_json::to_string(&list).unwrap().contains("tint"));
+
+        let (local, remote) = (list.list()[0].id.clone(), list.list()[1].id.clone());
+        list.set_tint(&remote, Some(Tint::Teal)).unwrap();
+        list.set_tint(&local, Some(Tint::Stone)).unwrap();
+        assert!(
+            list.set_tint(&MachineId::new("gone").unwrap(), None)
+                .is_err()
+        );
+        let saved = serde_json::to_string(&list).unwrap();
+        assert!(saved.contains(r#""tint":"teal""#), "{saved}");
+        let again: Machines = serde_json::from_str(&saved).unwrap();
+        assert_eq!(again, list);
+        assert_eq!(again.get(&local).unwrap().tint, Some(Tint::Stone));
+
+        // A rename or a new connection keeps the tint; taking it away clears it.
+        list.rename(&remote, "Workshop").unwrap();
+        list.set_transport(&remote, self::tests::remote()).unwrap();
+        assert_eq!(list.get(&remote).unwrap().tint, Some(Tint::Teal));
+        list.set_tint(&remote, None).unwrap();
+        assert_eq!(list.get(&remote).unwrap().tint, None);
+
+        // A tint this build does not know costs the tint, not the machine.
+        let newer = r#"[{"id":"x","name":"Studio","transport":{"type":"tailnet","host":"node","port":3},"tint":"chartreuse"},{"id":"y","name":"Build","transport":{"type":"tailnet","host":"node","port":4},"tint":42}]"#;
+        let list: Machines = serde_json::from_str(newer).unwrap();
+        assert_eq!(list.list().len(), 3);
+        assert!(list.list().iter().all(|machine| machine.tint.is_none()));
     }
 }

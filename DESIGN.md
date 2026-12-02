@@ -632,7 +632,7 @@ opens the machine menu below it. The foot keeps `Update` and Settings.
   least 320 wide, and no taller than the room under it. A press on the
   control while the menu is open closes it.
 
-### Tint — Planned (step 30)
+### Tint — Built (step 30)
 
 A person may give a machine a tint in Settings → Machines: `None`, the
 default, or one of eight swatches. It is a device preference kept with the
@@ -644,6 +644,35 @@ This is the one exception to "colour is state": the tint is the person's
 own mark for a machine, off until they choose it. The swatches are not the
 state colours and keep 3:1 or more on Navigation, Background, and Raised in
 the dark and light defaults. A machine's name is always beside its tint.
+
+- **Swatches.** Orange, Clay, Olive, Lime, Teal, Slate, Purple, and Stone.
+  Each has a lighter colour for dark grounds and a deeper one for light
+  grounds. Half are muted, because the saturated hues left free by the five
+  state colours are too few for eight.
+
+  | Swatch | On dark | On light |
+  | --- | --- | --- |
+  | Orange | `#ed905a` | `#aa470e` |
+  | Clay | `#bf8f7d` | `#84513e` |
+  | Olive | `#bab86d` | `#6a671b` |
+  | Lime | `#95ce64` | `#44741b` |
+  | Teal | `#51b8aa` | `#107070` |
+  | Slate | `#95a3bb` | `#506a7c` |
+  | Purple | `#c594f0` | `#98389f` |
+  | Stone | `#b1aaa0` | `#70685c` |
+
+- **Other themes.** In a theme whose grounds a swatch does not reach 3:1
+  on, the swatch is moved toward that theme's emphasis text until it does.
+- **Chip.** The glyph and the fill take the tint. The name stays in the
+  chip's text colour, so it reads as well as it does untinted.
+- **Settings.** Under each machine, this Mac included: `Tint`, then `None`
+  and the eight swatches as one radio group, then the chosen swatch's name
+  in hint text. The chosen one is ringed. The choice is saved at once.
+- **Saved as** the swatch's name on the machine's entry, and left out when
+  there is none. A file saved before tints, or naming a swatch this build
+  does not know, loads with no tint for that machine.
+- **Whose tint.** The window's machine's. Another saved machine's tint
+  marks only its row in Settings until the window moves to it.
 
 ### Add a machine — Built (step 34)
 
@@ -1742,7 +1771,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 - A `tint` on a saved machine, optional and read leniently; a row of
   swatches per machine in Settings → Machines; the drawing in
-  [Tint](#tint--planned-step-30).
+  [Tint](#tint--built-step-30).
 - **Tests:** a preferences file saved before the key existed still loads;
   each swatch keeps 3:1 on the three grounds in both defaults.
 - **Scenes:** two tinted machines and one with none, in both defaults.

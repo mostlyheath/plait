@@ -102,7 +102,7 @@ fn connected(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 19] {
+fn scenes() -> [Scene; 20] {
     use plait_client::machine_add::Reached;
     [
         (
@@ -356,7 +356,38 @@ fn scenes() -> [Scene; 19] {
             },
             &["Remove workstation", "Cancel"],
         ),
+        (
+            "machines-tints",
+            tinted_machines,
+            &[
+                "Tint for This Mac",
+                "Tint for This Mac: None",
+                "Tint for workstation: Teal",
+                "Tint for build: Orange",
+                "Tint for build: Stone",
+            ],
+        ),
     ]
+}
+
+/// Two tinted machines and this Mac with none.
+fn tinted_machines(h: &mut Harness) {
+    use plait_client::machine_tint::Tint;
+    let workstation = workstation(h);
+    h.update(|p, _, _| {
+        let machines = &mut p.preferences.value.machines;
+        let build = machines
+            .add(
+                "build",
+                Transport::Tailnet {
+                    host: "build".into(),
+                    port: 7744,
+                },
+            )
+            .unwrap();
+        machines.set_tint(&workstation, Some(Tint::Teal)).unwrap();
+        machines.set_tint(&build, Some(Tint::Orange)).unwrap();
+    });
 }
 
 pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, height: f32) {
@@ -367,6 +398,82 @@ pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, he
         install(&mut h);
         h.capture(&format!("{name}-{suffix}"));
     }
+}
+
+/// A tint is chosen in Settings, saved with its machine, and drawn where
+/// the window names that machine. Scenes: Settings and the window, tinted,
+/// in both defaults.
+#[core::prelude::v1::test]
+fn a_tint_is_chosen_in_settings_and_marks_the_window() {
+    use plait_client::machine_tint::Tint;
+    if !isolated("machines::a_tint_is_chosen_in_settings_and_marks_the_window") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-machine-tint-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = Harness::new(&repo, output.as_deref(), width, height);
+        h.connect(&repo, false);
+        h.update(|p, _, _| {
+            // The first size's choice was saved; each size starts with none.
+            p.preferences.value.machines = Default::default();
+            assert_eq!(p.machine_tint(), None, "no tint until one is chosen");
+            p.state.projects[0].machines[0].name = "studio".into();
+        });
+        open(&mut h);
+        tinted_machines(&mut h);
+        capture_both(&mut h, &format!("machines-tints-{suffix}"));
+
+        // Choose a swatch for this Mac by pointer, then take it away.
+        let press = |h: &mut Harness, label: &str| {
+            let at = h
+                .draw_a11y()
+                .nodes
+                .into_iter()
+                .find(|n| n.role == Role::RadioButton && n.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label} is offered"))
+                .bounds
+                .center();
+            super::settings_modal::click(h, f32::from(at.x), f32::from(at.y));
+        };
+        let local = |p: &super::super::Plait| p.preferences.value.machines.list()[0].tint;
+        #[cfg(debug_assertions)]
+        {
+            press(&mut h, "Tint for This Mac: Purple");
+            h.update(|p, _, _| assert_eq!(local(p), Some(Tint::Purple)));
+            // The chosen swatch is named in words beside the row.
+            assert!(h.draw_a11y().nodes.iter().any(|n| {
+                n.path.contains("machine-tint-name") && n.value.as_deref() == Some("Purple")
+            }));
+            press(&mut h, "Tint for This Mac: None");
+            h.update(|p, _, _| {
+                assert_eq!(local(p), None);
+                assert_eq!(p.machine_tint(), None);
+            });
+            press(&mut h, "Tint for This Mac: Teal");
+        }
+        h.update(|p, window, cx| {
+            let id = p.machines.active.clone();
+            p.set_machine_tint(id, Some(Tint::Teal), cx);
+            assert_eq!(local(p), Some(Tint::Teal));
+            // Another machine's tint never marks this window.
+            assert_eq!(
+                p.machine_tint(),
+                Some(Tint::Teal.color(super::super::theme::colors()))
+            );
+            p.show_settings(false, window, cx);
+        });
+        capture_both(&mut h, &format!("machine-tint-teal-{suffix}"));
+        h.update(|p, _, cx| {
+            let id = p.machines.active.clone();
+            p.set_machine_tint(id, Some(Tint::Orange), cx);
+        });
+        capture_both(&mut h, &format!("machine-tint-orange-{suffix}"));
+        h.draw_a11y()
+            .assert_no_duplicates(&format!("machine-tint-{suffix}"));
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
 }
 
 /// Only the Machines scenes, for reviewing their layout quickly.

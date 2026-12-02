@@ -162,6 +162,8 @@ pub(super) use plait_client::thread_view::ThreadView as Workspace;
 
 /// Breakpoint for the wider workspace layouts.
 const EXPANDED_CHROME_WIDTH: f32 = 1150.;
+/// The line a tinted machine draws along the window's top edge.
+const MACHINE_TINT_LINE: f32 = 2.;
 
 pub struct Plait {
     document_sources: std::collections::HashSet<(plait_client::ownership::CheckoutKey, PathBuf)>,
@@ -1879,6 +1881,20 @@ impl Render for Plait {
                             }),
                     ),
             )
+            // A tinted machine marks the window's top edge, so two windows on
+            // two machines are told apart before a word is read.
+            .when_some(self.machine_tint(), |el, tint| {
+                el.child(
+                    div()
+                        .id("machine-tint-line")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(MACHINE_TINT_LINE))
+                        .bg(rgb(tint)),
+                )
+            })
             .when_some(self.tab_list(cx), |el, list| el.child(list))
             // Above the workspace, beneath images, Settings, and pickers.
             .when_some(self.toast_stack(cx), |el, toasts| el.child(toasts))

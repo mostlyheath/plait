@@ -71,6 +71,12 @@ impl Plait {
         let name = self.machine_name();
         let summary = self.machine_summary();
         let tip = format!("{summary}. Switch machine…");
+        // A tinted machine's chip sits on a faint fill of its tint. The name
+        // stays in text colour, so it reads as well as any other chip.
+        let tint = self.machine_tint();
+        let fill = tint.map_or(colors().hover, |tint| {
+            (tint << 8) | plait_client::machine_tint::TINT_FILL_ALPHA
+        });
         button("checkout-machine", "")
             .map(|el| self.covered_tab_control(el))
             .gap(px(4.))
@@ -78,12 +84,16 @@ impl Plait {
             .px(px(6.))
             .min_w_0()
             .rounded(px(6.))
-            .bg(rgba(colors().hover))
+            .bg(rgba(fill))
             .text_size(px(LABEL_SIZE))
             .text_color(rgb(colors().text))
             .aria_label(format!("Machine: {summary}"))
             .aria_keyshortcuts(self.shortcut_aria("machine.switch"))
-            .child(icon("machine").size(px(12.)))
+            .child(
+                icon("machine")
+                    .size(px(12.))
+                    .when_some(tint, |glyph, tint| glyph.text_color(rgb(tint))),
+            )
             .child(chip_label("machine-name", name))
             .tooltip(move |_, cx| cx.new(|_| thread_controls::TextTooltip(tip.clone())).into())
             .on_activate(cx, |this, window, cx| this.open_machine_picker(window, cx))

@@ -147,6 +147,14 @@ that the application's frame or latency goals are met.
   and `machine.switch` open the menu with focus on the control, and that focus
   stays there when the menu closes. Not checked in the native app: the menu's
   shadow over the thread list, and VoiceOver's reading of the control.
+- A machine's tint has tests for its colours (3:1 or more on Navigation,
+  Background and Raised in both defaults and in every shipped theme, and apart
+  from the five state colours), for a preferences file saved before tints or
+  naming an unknown one, and for choosing and clearing one in Settings by
+  pointer. Scenes `machines-tints` and `machine-tint-teal`/`-orange` were read
+  at both sizes in both defaults. Not checked: the swatches under simulated
+  colour-vision deficiency, a Base16 theme from the themes folder, and the
+  line along the top edge in the native window, where the title bar is.
 - The machine chip and `Runs on` label have headless `machine-chip-*` scenes
   for this Mac and a remote machine, with the sidebar shown and hidden, at
   both window sizes, under 760 wide, and one in the light default, and a
