@@ -67,7 +67,13 @@ impl Plait {
         ))
     }
 
-    fn check_host_update(&mut self, cx: &mut Context<Self>) {
+    /// Whether this window's machine can be asked for a host update: a
+    /// remote machine reached over SSH.
+    pub(super) fn can_check_host_update(&self) -> bool {
+        self.update_target().is_some()
+    }
+
+    pub(super) fn check_host_update(&mut self, cx: &mut Context<Self>) {
         if self
             .machines
             .update

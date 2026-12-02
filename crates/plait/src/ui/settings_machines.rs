@@ -30,6 +30,10 @@ pub(super) struct MachinesUi {
     /// What happened last, and whether it was a failure.
     pub note: Option<(String, bool)>,
     pub failed_switch: Option<MachineId>,
+    /// Why that switch failed, as the connection said.
+    pub(super) failed_reason: Option<String>,
+    /// The machine whose row is open to its details in the machine menu.
+    pub(super) details: Option<MachineId>,
     pub cursor: Option<super::machine_picker::Choice>,
     pub trigger_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub picker_scroll: gpui::ScrollHandle,
@@ -275,6 +279,7 @@ impl Plait {
         self.machines.connecting = None;
         self.machines.forget_after_switch = None;
         self.machines.failed_switch = None;
+        self.machines.failed_reason = None;
     }
 
     fn connect_machine(
@@ -336,6 +341,7 @@ impl Plait {
                                 Some(format!("Could not reach {name}. {error}"));
                         } else {
                             this.machines.failed_switch = Some(id.clone());
+                            this.machines.failed_reason = Some(error.to_string());
                             if !this.settings_open {
                                 this.open_machine_picker(window, cx);
                             }
