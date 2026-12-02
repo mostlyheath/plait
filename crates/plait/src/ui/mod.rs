@@ -33,6 +33,7 @@ mod jump;
 mod live_conversation;
 mod machine_add;
 mod machine_install;
+mod machine_links;
 mod machine_picker;
 mod machine_update;
 mod markdown;
@@ -320,6 +321,8 @@ impl Plait {
             self.host_workspace = self.host_workspace.for_another_machine();
             self.switch_machine_tabs(window, cx);
             self.rebuild_projects(cx);
+            // The machine left behind is watched now; this one needs no link.
+            self.sync_machine_links(cx);
         }
         self.update_window_title(window);
         // This client was just made: the reconnect below must not make another.
@@ -557,6 +560,7 @@ impl Plait {
         if !cfg!(test) {
             this.check_for_updates(true, cx);
         }
+        this.start_machine_links_after_launch(cx);
         this
     }
 

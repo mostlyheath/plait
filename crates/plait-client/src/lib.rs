@@ -31,6 +31,7 @@ pub mod linear_settings;
 pub mod local_socket;
 pub mod machine;
 pub mod machine_add;
+pub mod machine_links;
 pub mod machine_suggestions;
 pub mod machine_tint;
 pub mod machines;

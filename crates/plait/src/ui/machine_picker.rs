@@ -372,24 +372,63 @@ impl Plait {
         panel
     }
 
+    /// One saved machine: its state mark, its name, what its host reports,
+    /// and its Ctrl-number.
     fn machine_row(&self, id: &MachineId, cx: &Context<Self>) -> Control {
-        let machine = self
-            .preferences
-            .value
-            .machines
-            .get(id)
-            .expect("listed machine");
+        use plait_client::machine_links::{Report, row_line, row_words};
+        let saved = self.preferences.value.machines.list();
+        let slot = saved.iter().position(|machine| machine.id == *id);
+        let machine = slot.map(|slot| &saved[slot]).expect("listed machine");
         let id = machine.id.clone();
-        let state = self.picker_state(&id);
-        let hint = address(&machine.transport);
-        let spoken = match state {
-            Some(s) => format!("{}, current, {s:?}, {hint}", machine.name),
-            None => format!("{}, {hint}", machine.name),
+        let current = id == self.machines.active;
+        let report = self.machine_report(&id);
+        let words = row_words(&report, current);
+        let reach = address(&machine.transport);
+        let spoken = format!("{}, {}, {reach}", machine.name, row_line(&words));
+        let connecting =
+            self.machines.connecting.as_ref() == Some(&id) || matches!(report, Report::Checking);
+        let mark = if connecting {
+            running_mark(px(10.)).into_any_element()
+        } else if matches!(report, Report::Reachable(_)) {
+            dot(colors().mint).into_any_element()
+        } else {
+            // Hollow: a machine that does not answer has no state to colour.
+            div()
+                .size(px(7.))
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(colors().subtle))
+                .into_any_element()
         };
+        let key = slot
+            .map(|slot| self.shortcut_label(&format!("machine_jump.{}", slot + 1)))
+            .unwrap_or_default();
+        let mut said = row().min_w_0().gap(px(4.)).text_size(px(TYPE_META_SIZE));
+        for (index, word) in words.into_iter().enumerate() {
+            if index > 0 {
+                said = said.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(colors().faint))
+                        .child("·"),
+                );
+            }
+            said = said.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(if word.needs_you {
+                        colors().amber
+                    } else {
+                        colors().subtle
+                    }))
+                    .child(word.text),
+            );
+        }
         nav_row(
             SharedString::from(format!("machine-use-{}", id.as_str())),
             spoken,
-            state.is_some(),
+            current,
         )
         .flex_1()
         .h(px(42.))
@@ -398,30 +437,33 @@ impl Plait {
             |el| el.border_color(rgb(colors().focus_edge)),
         )
         .child(
-            div()
+            row()
                 .w(px(12.))
                 .flex_shrink_0()
-                .when(state.is_some(), |el| el.child(icon("check").size(px(12.)))),
+                .justify_center()
+                .child(mark),
         )
-        .child(div().w(px(8.)).flex_shrink_0().when_some(state, |el, s| {
-            el.child(dot(match s {
-                State::Connected => colors().mint,
-                State::Offline => colors().amber,
-                State::Connecting => colors().muted,
-            }))
-        }))
         .child(
             column()
+                .flex_1()
                 .min_w_0()
                 .child(div().truncate().child(machine.name.clone()))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(TYPE_META_SIZE))
-                        .text_color(rgb(colors().subtle))
-                        .child(hint),
-                ),
+                .child(said.overflow_hidden()),
         )
+        .when(!key.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .text_color(rgb(colors().subtle))
+                    .child(key),
+            )
+        })
+        // How the machine is reached, until the row opens to its details.
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::thread_controls::TextTooltip(reach.clone()))
+                .into()
+        })
         .on_activate(cx, move |this, window, cx| {
             this.pick_machine(id.clone(), window, cx)
         })

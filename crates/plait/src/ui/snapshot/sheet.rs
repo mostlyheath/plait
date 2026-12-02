@@ -268,6 +268,123 @@ fn picker_harness(test: &str) -> Option<(Harness, PathBuf)> {
     Some((h, scratch))
 }
 
+/// The menu says what each saved machine is doing: this window's from its
+/// own connection, the others from the links, and one that is off as such.
+#[core::prelude::v1::test]
+fn the_machine_menu_says_what_every_machine_is_doing() {
+    use plait_client::{
+        machine_links::{Counts, Reading},
+        machines::Transport,
+        remote::ssh::SshDestination,
+    };
+    if !isolated("sheet::the_machine_menu_says_what_every_machine_is_doing") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-menu-links-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = Harness::with_host(&repo, output.as_deref(), width, height, None);
+        h.connect(&repo, false);
+        h.update(|p, _, cx| {
+            // Keep the captures independent of the workstation.
+            p.state.projects[0].machines[0].name = "laptop".into();
+            let machines = &mut p.preferences.value.machines;
+            *machines = Default::default();
+            for (name, transport) in [
+                (
+                    "studio",
+                    Transport::Ssh {
+                        destination: SshDestination::new("dev@studio").unwrap(),
+                        port: None,
+                        store: None,
+                    },
+                ),
+                (
+                    "build",
+                    Transport::Tailnet {
+                        host: "build".into(),
+                        port: 7744,
+                    },
+                ),
+            ] {
+                machines.add(name, transport).unwrap();
+            }
+            // No link runs before launch is over, and none to this window's machine.
+            p.sync_machine_links(cx);
+            assert!(p.machines.links.is_empty());
+            p.machines.links_allowed = true;
+            p.machines.test_link = Some(std::sync::Arc::new(|transport| match transport {
+                Transport::Ssh { .. } => Ok(Reading {
+                    counts: Counts {
+                        working: 2,
+                        need_you: 1,
+                        automations: Some(3),
+                    },
+                    host_version: Some("0.1.0".into()),
+                }),
+                _ => Err("No answer.".into()),
+            }));
+            p.sync_machine_links(cx);
+            assert!(!p.machines.links.is_empty());
+        });
+        h.cx.run_until_parked();
+        h.update(|p, window, cx| p.open_machine_picker(window, cx));
+        capture_both(&mut h, &format!("machine-menu-states-{suffix}"));
+        #[cfg(debug_assertions)]
+        {
+            let frame = h.draw_a11y();
+            frame.assert_no_duplicates("machine-menu-states");
+            let row = |starts: &str| {
+                frame
+                    .nodes
+                    .iter()
+                    .filter(|n| n.path.contains("sidebar-machines-menu"))
+                    .filter_map(|n| n.label.clone())
+                    .find(|label| label.starts_with(starts))
+                    .unwrap_or_else(|| panic!("a row for {starts}"))
+            };
+            assert!(row("This Mac, ").starts_with("This Mac, This window · "));
+            assert_eq!(
+                row("studio, "),
+                "studio, 2 working · 1 needs you · 3 automations, SSH dev@studio"
+            );
+            assert_eq!(row("build, "), "build, Not reachable, Tailnet build:7744");
+        }
+        // Moving the window to `studio` drops its link and starts this Mac's.
+        h.update(|p, _, cx| {
+            let studio = p.preferences.value.machines.list()[1].id.clone();
+            let local = p.preferences.value.machines.list()[0].id.clone();
+            p.navigation.menu = None;
+            p.machines.active = studio.clone();
+            p.sync_machine_links(cx);
+            use plait_client::machine_links::Report;
+            assert_eq!(p.machines.links.report(&studio), &Report::Checking);
+            assert_eq!(p.machines.links.report(&local), &Report::Checking);
+            p.machines.active = local;
+            p.sync_machine_links(cx);
+        });
+        h.cx.run_until_parked();
+        // Removing a machine forgets what was known about it.
+        h.update(|p, _, cx| {
+            let build = p.preferences.value.machines.list()[2].id.clone();
+            let mut value = p.preferences.value.clone();
+            value.machines.remove(&build).unwrap();
+            p.set_preferences(value, crate::ui::jump::PreferenceGroup::Machines, cx);
+            use plait_client::machine_links::Report;
+            assert_eq!(p.machines.links.report(&build), &Report::Checking);
+            assert!(matches!(
+                p.machines
+                    .links
+                    .report(&p.preferences.value.machines.list()[1].id),
+                Report::Reachable(_)
+            ));
+            p.preferences.value.machines = Default::default();
+        });
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
 #[core::prelude::v1::test]
 fn machine_picker_focus_and_composer_keys() {
     let Some((mut h, scratch)) = picker_harness("sheet::machine_picker_focus_and_composer_keys")

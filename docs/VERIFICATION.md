@@ -140,6 +140,16 @@ that the application's frame or latency goals are met.
   the update-available state. Native checks cover the sheet corners, window
   dragging, and the foot controls by pointer and keyboard. Those checks and frame
   measurements are pending.
+- The machine menu's rows have a headless scene, `machine-menu-states`, with a
+  machine that answers, one that does not, and the window's own, at both sizes
+  in both defaults. Tests cover the link state (start, restart on an edited
+  connection, end on removal or a move, replies from an ended link dropped,
+  the back-off) and the host read against an in-process host, old and new.
+  No link has been run against a real machine: an SSH link kept open for
+  hours, a machine that sleeps and wakes, and a host that drops the
+  connection mid-read are unchecked. The step's bench (launch and thread
+  switching with three saved machines) has not been run; links start three
+  seconds after the window opens and redraw only the open menu.
 - The machine switcher at the top of the sidebar has headless scenes connected,
   connecting and offline, and with its menu open, at 288 and 236 wide in both
   defaults. Tests check that it is one row 30 high above `New thread` at the

@@ -332,6 +332,12 @@ impl Plait {
         self.navigation.row_cache.borrow().activity
     }
 
+    /// How many threads on this machine wait for the person.
+    pub(super) fn needs_me(&self) -> usize {
+        self.ensure_navigation_rows();
+        self.navigation.row_cache.borrow().needs_me
+    }
+
     fn ensure_navigation_rows(&self) {
         let key = RowCacheKey {
             threads_revision: self.host.connection.threads_revision(),
