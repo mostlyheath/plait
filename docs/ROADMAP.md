@@ -62,10 +62,12 @@ for evidence and limits.
 
 ### Next
 
-- Show several independent machines in one sidebar. Hosts report a
-  fingerprint per project and the client can group copies across machines;
-  no view uses it yet. See [#133](https://github.com/mostlyheath/plait/issues/133).
-  It follows the machine menu's links ([design](../DESIGN.md#every-machine-in-one-sidebar--specified-step-36), step 36). It is specified there and not yet built.
+- Finish several machines in one sidebar
+  ([design](../DESIGN.md#every-machine-in-one-sidebar--partly-built-step-36), step 36;
+  [#133](https://github.com/mostlyheath/plait/issues/133)). The sidebar lists
+  every saved machine's projects and threads, and a thread on another machine
+  opens from its card. Not yet built: a filter by machine, `Needs you` across
+  machines, and choosing a draft's machine in the message box.
 - Update Linux hosts in place, from the machine and from the Mac. Prebuilt
   Linux hosts are published with each release and install from the Mac.
 - Complete independent client and host releases and update flows.

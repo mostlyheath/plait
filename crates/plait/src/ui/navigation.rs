@@ -4,6 +4,7 @@ use super::{
 };
 use gpui::{prelude::*, *};
 use plait_client::{
+    elsewhere::Elsewhere,
     host::{Request, ThreadReply, ThreadSummary},
     navigation as nav,
 };
@@ -23,6 +24,8 @@ pub(super) struct Navigation {
     pub scroll: ListState,
     /// Folded projects. The same path on another machine is another project.
     pub collapsed: HashSet<(plait_client::machines::MachineId, PathBuf)>,
+    /// Folded projects that are only on other machines, by their key.
+    pub(super) elsewhere_collapsed: HashSet<String>,
     pub available: HashMap<PathBuf, bool>,
     pub archived: bool,
     pub rename: Option<(String, Entity<TextField>)>,
@@ -56,6 +59,7 @@ impl Navigation {
             layout: RefCell::new(TreeLayout::default()),
             scroll: ListState::new(0, ListAlignment::Top, px(120.)),
             collapsed: HashSet::new(),
+            elsewhere_collapsed: HashSet::new(),
             available: HashMap::new(),
             archived: false,
             rename: None,
@@ -87,9 +91,17 @@ struct RowCache {
     projects: Option<HashMap<PathBuf, usize>>,
     rows: Rc<Vec<Row>>,
     filtered: Vec<usize>,
+    /// What the other saved machines add, and what it was built from.
+    elsewhere: Rc<Elsewhere>,
+    elsewhere_key: Option<ElsewhereKey>,
     #[cfg(test)]
     recomputations: usize,
 }
+
+/// What `RowCache::elsewhere` was built from: the links' revision, the
+/// window's own workspace revision, and the window's machine. The projects
+/// the window lists are the fourth part; a change to them clears the key.
+type ElsewhereKey = (u64, u64, plait_client::machines::MachineId);
 
 #[derive(PartialEq, Eq)]
 struct RowCacheKey {
@@ -101,6 +113,8 @@ struct RowCacheKey {
     automations_revision: u64,
     automations_collapsed: bool,
     automations_loading: bool,
+    /// What the other machines list changed.
+    links: u64,
 }
 
 impl Navigation {
@@ -124,6 +138,7 @@ impl Navigation {
         let mut cache = self.row_cache.borrow_mut();
         cache.key = None;
         cache.projects = None;
+        cache.elsewhere_key = None;
     }
 
     pub(super) fn update_cached_list_flags(
@@ -167,6 +182,10 @@ impl Render for ThreadCard {
 enum RowId {
     Project(PathBuf),
     Thread(String),
+    /// A project only on other machines, by its key.
+    ElsewhereProject(String),
+    /// A thread on another machine.
+    Elsewhere(plait_client::machines::MachineId, String),
     Draft,
     AutomationsHeader,
     AutomationsNew,
@@ -198,6 +217,15 @@ pub(super) enum Row {
         folded: Option<usize>,
     },
     Thread(usize),
+    /// A project only on other machines: its index there, and the rest as
+    /// for a project.
+    ElsewhereProject {
+        index: usize,
+        after: bool,
+        folded: Option<usize>,
+    },
+    /// A thread on another machine, by its index in what they list.
+    Elsewhere(usize),
     /// The new-thread draft, at the top of its project's threads.
     Draft,
     AutomationsHeader {
@@ -210,7 +238,7 @@ pub(super) enum Row {
 }
 
 /// One-line title that gives way to the trailing state.
-fn title(text: impl Into<SharedString>) -> Div {
+pub(super) fn title(text: impl Into<SharedString>) -> Div {
     div().flex_1().min_w_0().truncate().child(text.into())
 }
 
@@ -225,7 +253,7 @@ pub(super) fn anchored_row_menu(panel: Div) -> AnyElement {
     .into_any_element()
 }
 
-fn card_detail_line() -> Div {
+pub(super) fn card_detail_line() -> Div {
     row()
         .pl(px(15.))
         .gap(px(5.))
@@ -348,11 +376,14 @@ impl Plait {
             automations_revision: self.automations.revision,
             automations_collapsed: self.automations.collapsed,
             automations_loading: self.automations.loading,
+            links: self.machines.links.revision(),
         };
         let mut cache = self.navigation.row_cache.borrow_mut();
         if cache.key.as_ref() == Some(&key) {
             return;
         }
+        self.ensure_elsewhere(&mut cache);
+        let elsewhere = cache.elsewhere.clone();
         cache.activity =
             nav::machine_activity(self.host.connection.threads(), &self.lists().unread);
         cache.needs_me = nav::needs_me_count(self.host.connection.threads(), &self.lists().unread);
@@ -373,26 +404,46 @@ impl Plait {
             let matching = grouped.get(project.checkout.as_path());
             let draft = drafted == Some(project.checkout.as_path());
             let open = !self.project_collapsed(&project.checkout);
+            let there = elsewhere
+                .shared
+                .get(&project.checkout)
+                .map_or(&[][..], |copies| &copies.threads);
             rows.push(Row::Project {
                 index: pi,
                 after: !rows.is_empty(),
                 folded: (!open)
-                    .then(|| matching.map_or(0, Vec::len))
+                    .then(|| matching.map_or(0, Vec::len) + there.len())
                     .filter(|count| *count > 0),
             });
             if draft {
                 rows.push(Row::Draft);
             }
-            if let Some(indices) = grouped.get_mut(project.checkout.as_path()) {
-                nav::sort_cards(
-                    indices,
-                    self.host.connection.threads(),
-                    &self.lists().unread,
-                );
-                filtered.extend_from_slice(indices);
-                if open {
-                    rows.extend(indices.iter().copied().map(Row::Thread));
+            let own = match grouped.get_mut(project.checkout.as_path()) {
+                Some(indices) => {
+                    nav::sort_cards(
+                        indices,
+                        self.host.connection.threads(),
+                        &self.lists().unread,
+                    );
+                    filtered.extend_from_slice(indices);
+                    indices.as_slice()
                 }
+                None => &[],
+            };
+            if open {
+                self.push_cards(own, there, &elsewhere, &mut rows);
+            }
+        }
+        for (index, project) in elsewhere.only.iter().enumerate() {
+            let open = !self.navigation.elsewhere_collapsed.contains(&project.key);
+            let there = &project.copies.threads;
+            rows.push(Row::ElsewhereProject {
+                index,
+                after: !rows.is_empty(),
+                folded: (!open && !there.is_empty()).then_some(there.len()),
+            });
+            if open {
+                rows.extend(there.iter().copied().map(Row::Elsewhere));
             }
         }
         if self.automations.supported {
@@ -420,6 +471,77 @@ impl Plait {
         }
     }
 
+    /// One project's cards in the order cards take: the window's own
+    /// threads, and other machines' threads of the same project among them.
+    fn push_cards(
+        &self,
+        own: &[usize],
+        there: &[usize],
+        elsewhere: &Elsewhere,
+        rows: &mut Vec<Row>,
+    ) {
+        let threads = self.host.connection.threads();
+        let unread = &self.lists().unread;
+        let mut there = there.iter().copied().peekable();
+        for &index in own {
+            let (priority, updated, _) = nav::card_order(&threads[index], unread);
+            while let Some((thread, machine)) =
+                there.peek().and_then(|&other| elsewhere.thread(other))
+            {
+                let other = nav::card_order(&thread.summary, &machine.lists.unread);
+                if (other.0, other.1) >= (priority, updated) {
+                    break;
+                }
+                rows.extend(there.next().map(Row::Elsewhere));
+            }
+            rows.push(Row::Thread(index));
+        }
+        rows.extend(there.map(Row::Elsewhere));
+    }
+
+    /// What the other saved machines add to the list, as the rows last
+    /// built from it.
+    pub(super) fn elsewhere(&self) -> Rc<Elsewhere> {
+        self.ensure_navigation_rows();
+        self.navigation.row_cache.borrow().elsewhere.clone()
+    }
+
+    /// Matches the other machines' rows to the window's projects again when
+    /// either changed. With no other machine listed it does nothing.
+    fn ensure_elsewhere(&self, cache: &mut RowCache) {
+        let key = (
+            self.machines.links.revision(),
+            self.host_workspace.revision,
+            self.machines.active.clone(),
+        );
+        if cache.elsewhere_key.as_ref() == Some(&key) {
+            return;
+        }
+        let saved = self.preferences.value.machines.list();
+        let others: Vec<_> = saved
+            .iter()
+            .filter(|machine| machine.id != self.machines.active)
+            .filter_map(|machine| self.machines.links.listed(&machine.id, &machine.name))
+            .collect();
+        if !others.is_empty() || !cache.elsewhere.is_empty() {
+            let shown: Vec<&std::path::Path> = self
+                .state
+                .projects
+                .iter()
+                .map(|project| project.checkout.as_path())
+                .collect();
+            let window = plait_client::elsewhere::Window {
+                machine: &self.machines.active,
+                name: "",
+                host: self.host_identity(),
+                shown: &shown,
+                projects: &self.host_workspace.projects,
+            };
+            cache.elsewhere = Rc::new(plait_client::elsewhere::elsewhere(window, others));
+        }
+        cache.elsewhere_key = Some(key);
+    }
+
     fn project_row(
         &self,
         pi: usize,
@@ -438,6 +560,11 @@ impl Plait {
         let group = SharedString::from(format!("project-row-{pi}"));
         let expanded = !self.project_collapsed(&checkout);
         let unavailable = self.navigation.available.get(&checkout) == Some(&false);
+        let found = self.elsewhere();
+        let also_on = found
+            .shared
+            .get(&checkout)
+            .map(|copies| found.machine_names(copies));
         column()
             .w_full()
             .when(after, |el| el.pt(px(12.)))
@@ -459,14 +586,18 @@ impl Plait {
                         nav_row(
                             ("project", pi),
                             format!(
-                                "{} project, {}{}",
+                                "{} project, {}{}{}",
                                 project.name,
                                 checkout.display(),
                                 if unavailable {
                                     ", folder unavailable"
                                 } else {
                                     ""
-                                }
+                                },
+                                also_on
+                                    .as_ref()
+                                    .map(|names| format!(", also on {names}"))
+                                    .unwrap_or_default(),
                             ),
                             false,
                         )
@@ -488,6 +619,9 @@ impl Plait {
                         )
                         .when(unavailable, |el| {
                             el.child(tag("project-missing", "Missing", colors().amber))
+                        })
+                        .when_some(also_on, |el, names| {
+                            el.child(super::elsewhere::machines_note(names))
                         })
                         .when_some(folded, |el, count| {
                             el.child(
@@ -839,6 +973,7 @@ impl Plait {
 
     fn tree_items(&self, rows: &Rc<Vec<Row>>, cx: &App) -> Rc<Vec<(RowId, FocusHandle)>> {
         let scroll = &self.navigation.scroll;
+        let elsewhere = self.elsewhere();
         let mut layout = self.navigation.layout.borrow_mut();
         if !Rc::ptr_eq(&layout.rows, rows) {
             let top = scroll.logical_scroll_top();
@@ -855,6 +990,15 @@ impl Plait {
                         Row::Thread(index) => {
                             RowId::Thread(self.host.connection.threads()[index].id.clone())
                         }
+                        Row::ElsewhereProject { index, .. } => {
+                            RowId::ElsewhereProject(elsewhere.only[index].key.clone())
+                        }
+                        Row::Elsewhere(index) => match elsewhere.thread(index) {
+                            Some((thread, machine)) => {
+                                RowId::Elsewhere(machine.id.clone(), thread.summary.id.clone())
+                            }
+                            None => RowId::Elsewhere(Default::default(), String::new()),
+                        },
                         Row::Draft => RowId::Draft,
                         Row::AutomationsHeader { .. } => RowId::AutomationsHeader,
                         Row::AutomationsNew => RowId::AutomationsNew,
@@ -983,6 +1127,12 @@ impl Plait {
                                     cx,
                                 ),
                                 Row::Thread(index) => this.thread_card_entity(index, focus, cx),
+                                Row::ElsewhereProject {
+                                    index,
+                                    after,
+                                    folded,
+                                } => this.elsewhere_project_row(index, after, folded, focus, cx),
+                                Row::Elsewhere(index) => this.elsewhere_card(index, focus, cx),
                                 Row::Draft => this.draft_row(focus, cx),
                                 Row::AutomationsHeader { after, folded } => this
                                     .automations_header_row(

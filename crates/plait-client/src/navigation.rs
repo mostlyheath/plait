@@ -538,20 +538,26 @@ impl<'a> Card<'a> {
     }
 }
 
+/// Where a card sorts in its project: what needs the person first, then
+/// what is working, then the rest, each newest first.
+pub fn card_order<'a>(
+    thread: &'a ThreadSummary,
+    unread: &BTreeSet<String>,
+) -> (u8, Reverse<Option<u64>>, &'a str) {
+    use ThreadRowState::*;
+    let priority = match card_state(thread, unread) {
+        Approval => 0,
+        Failed | Interrupted => 1,
+        FinishedUnread => 2,
+        Working => 3,
+        Queued(_) | Other => 4,
+    };
+    (priority, Reverse(thread.updated_at), thread.id.as_str())
+}
+
 /// Sort one project's cards, including the order used by sidebar shortcuts.
 pub fn sort_cards(indices: &mut [usize], threads: &[ThreadSummary], unread: &BTreeSet<String>) {
-    use ThreadRowState::*;
-    indices.sort_unstable_by_key(|&index| {
-        let thread = &threads[index];
-        let priority = match card_state(thread, unread) {
-            Approval => 0,
-            Failed | Interrupted => 1,
-            FinishedUnread => 2,
-            Working => 3,
-            Queued(_) | Other => 4,
-        };
-        (priority, Reverse(thread.updated_at), thread.id.as_str())
-    });
+    indices.sort_unstable_by_key(|&index| card_order(&threads[index], unread));
 }
 
 pub fn needs_me_count(threads: &[ThreadSummary], unread: &BTreeSet<String>) -> usize {

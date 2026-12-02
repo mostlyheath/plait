@@ -30,6 +30,9 @@ pub(super) struct HostWorkspace {
     pub(super) checkout_carried: bool,
     /// The host's lists, or, for an older remote host, only what this window opened.
     pub(super) lists: navigation::Preferences,
+    /// What the host says of its projects: where their fingerprints come
+    /// from when they are matched to another machine's.
+    pub(super) projects: Vec<workspace::Project>,
     pub(super) revision: u64,
     /// The host's change counters for the checkouts it watches.
     status: std::collections::BTreeMap<PathBuf, u64>,
@@ -388,6 +391,7 @@ impl Plait {
         workspace.lists = lists;
         workspace.revision = view.revision;
         workspace.status = view.status.clone();
+        workspace.projects = view.projects;
         workspace.source = Source::Host(view.host);
         workspace.failed = false;
         // New providers on the host, such as keys read from the login shell, change the catalog.

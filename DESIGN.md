@@ -818,7 +818,7 @@ in the window.
   - **Older hosts.** A host with no workspace counts nothing unread, and
     one with no automations shows no automation count.
 
-### Every machine in one sidebar — Specified (step 36)
+### Every machine in one sidebar — Partly built (step 36)
 
 The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next). A
 window still works on one machine at a time: its conversation, its tabs,
@@ -826,6 +826,12 @@ Changes, History, Files and the message box belong to that machine. What
 changes is the sidebar, which lists the projects and threads of every saved
 machine, so a person sees all their work without switching to find it.
 With one saved machine nothing here changes what is drawn.
+
+Built so far: the projects and threads of every machine are listed, with
+their badges, and a thread on another machine opens from its card. The
+filter, `Needs you` across machines and a draft that chooses its machine
+are not built; [step 36](#36-every-machine-in-one-sidebar) says which is
+which.
 
 **Where it comes from.** The links of step 35. Each link keeps what it
 last read from its machine's host: the host's own identity and name, its
@@ -1945,7 +1951,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 36. Every machine in one sidebar
 
-Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--specified-step-36),
+Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--partly-built-step-36),
 and built in these steps, each its own pull request. None changes the
 host or the protocol.
 
@@ -1956,13 +1962,21 @@ host or the protocol.
   **Tests:** two entries to one host are one machine; a machine that
   stops answering keeps its last rows; a link that ends takes its rows
   with it.
-- **36b. The grouped sidebar.** Projects and threads of every machine,
-  with the machine named after a project and badged on a card; activating
-  another machine's thread moves the window. **Scenes:** one project on
-  two machines, a project only on another machine, a machine that stopped
-  answering, at both sizes. **Done when** a thread on another machine is
-  opened from the sidebar in one press, and a single saved machine draws
-  the sidebar exactly as before.
+- **36b. The grouped sidebar. Built.** Projects and threads of every
+  machine, with the machine named after a project and badged on a card;
+  activating another machine's thread moves the window and opens the
+  thread once that machine lists it. `plait-client::elsewhere` matches
+  what the links list to the window's projects; the sidebar builds it
+  again only when a link's rows, the window's workspace or its projects
+  change, and not at all with one saved machine. **Scenes:**
+  `sidebar-every-machine` (one project on three machines and a project
+  only on another), `sidebar-machine-not-answering`,
+  `sidebar-machine-card-menu` and `sidebar-machine-opening`, at both
+  sizes in both defaults. **Left for later steps:** a project only on
+  another machine has no `New thread on <machine>` control until a draft
+  can choose its machine (36e); the sidebar's thread shortcuts step
+  through the window's own threads only; `Needs you` still counts the
+  window's machine (36d).
 - **36c. The filter.** `All` or one machine, kept per device.
 - **36d. Needs you.** The count and the overview across machines.
 - **36e. A draft chooses its machine** in the message box.

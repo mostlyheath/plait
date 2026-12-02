@@ -20,6 +20,7 @@ mod conversation_find;
 mod document;
 mod draft_tabs;
 mod draft_titles;
+mod elsewhere;
 mod file_view;
 mod graph_view;
 mod harnesses;
