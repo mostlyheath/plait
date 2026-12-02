@@ -132,7 +132,9 @@ is no tab row above the header, no workspace bar, and no status line.
   top) either has no fill of its own or takes the same radius on that corner.
 
 Keep project, checkout, and thread context visible at every width. The
-window uses one machine at a time; its name is in the sidebar's foot.
+window uses one machine at a time; its name is in the sidebar's foot. From
+[step 28](#28-name-the-machine) the header and the message box name it too,
+so it stays on screen while the sidebar is hidden.
 
 ## Built today, to be replaced
 
@@ -587,6 +589,170 @@ open.
 
 Answering an approval from a card, what an agent is doing now, change
 totals, and helper agents on a card [need agreement](#thread-summary-additions).
+
+## Machines — Planned (steps 28 to 30 and 34 to 36)
+
+Agreed on 2026-12-01 after a review of the machine menu, the add-machine
+form, and how a window names its machine. A machine is named by what its
+host reports. This Mac is named by its host name, with `This Mac` beside it
+in hint text where there is room. One machine has one name everywhere.
+
+### Naming the machine — Planned (step 28)
+
+- **Header.** A machine chip is the first chip, before the project: the
+  machine glyph and the machine's name, in main text on the hover fill, so
+  it reads before the project and branch. Hover text gives the name, `This
+  Mac` or how it is reached, and its state. It opens the machine menu. When
+  the window is under 760 wide the header drops the project and branch and
+  keeps the machine.
+- **Message box.** The settings row gains `Runs on <machine>` after the
+  approval mode: the machine glyph and the words, in secondary text. It is a
+  label, not a control. When the row is tight it shortens to the glyph and
+  the name before any control shortens.
+- **Window title.** `Plait — <machine>` on every machine, this Mac included.
+
+### Switcher at the top — Planned (step 29)
+
+The machine control moves from the foot to the top of the sidebar, under
+the top strip and above `New thread`: one row, 30 high, drawn as a standard
+button at the sidebar's width. Left to right: the state dot (mint when
+connected, sand when offline, the running mark while connecting), the
+machine glyph, the name in emphasis text, `This Mac` or the transport in
+hint text, and a chevron at the right. It opens the machine menu below it.
+The foot keeps `Update` and Settings.
+
+### Tint — Planned (step 30)
+
+A person may give a machine a tint in Settings → Machines: `None`, the
+default, or one of eight swatches. It is a device preference kept with the
+machine entry. A tinted machine draws its header chip, its switcher glyph,
+and its `Runs on` glyph in the tint, the chip on a 13% fill of it, and a
+2-point line in the tint along the top edge of the window.
+
+This is the one exception to "colour is state": the tint is the person's
+own mark for a machine, off until they choose it. The swatches are not the
+state colours and keep 3:1 or more on Navigation, Background, and Raised in
+the dark and light defaults. A machine's name is always beside its tint.
+
+### Add a machine — Planned (step 34)
+
+`Add machine…` opens a sheet over the window, from the machine menu and
+from Settings → Machines. It asks one thing: the machine, as a name,
+`user@host`, or an SSH alias. `Continue` then runs these in order and
+shows each as a line with its state:
+
+1. **Reach it over SSH.** A refusal says which: no answer, or the key was
+   refused, each with what to try.
+2. **Look for Plait's host.** When it is missing, the line offers `Install
+   Plait on <machine>`, with what the install does, as built.
+3. **Connect.** The host's protocol is checked as built.
+
+When all three pass, the sheet shows the name the host reports, which the
+person may change, and `Switch to <machine>` (the primary button) or `Add
+without switching`. Nothing is saved before the machine answers. A failed
+step keeps what was typed and offers `Retry`.
+
+- `Connection options`, closed at first, holds the SSH port, the store
+  path, and `Also connect directly over Tailscale`, with its port.
+- Below the field, suggestions: host aliases from `~/.ssh/config` and the
+  machines the Tailscale app on this Mac lists. Both are read on this Mac,
+  in the background, and are sent nowhere. With neither, there are none.
+- A saved machine gains `Rename…` and `Edit connection…`. Both keep the
+  entry, so its drafts and tabs stay with it.
+
+### Machine menu — Planned (step 35)
+
+The menu shows what is happening on every saved machine, not only the one
+in the window.
+
+- A search field, focused when the menu opens. Typing filters; arrows move;
+  Return chooses; Escape closes. Each row shows its Ctrl-number.
+- A row: the state mark (mint when reachable, hollow when not, the running
+  mark while connecting), the name, and under it what the machine's host
+  reports: `N working`, `N need you` in sand, `N automations`. A machine
+  that cannot be reached says `Not reachable`. The current machine carries
+  `This window`.
+- A failed switch stays in the menu, on its row, with the reason and
+  `Retry` and `Edit connection…`. The window stays where it was, as built.
+- A row opens to its details: how it is reached, its host's version, and
+  `Rename…`, `Edit connection…`, `Check for host update`, `Remove…`.
+- For the counts, Plait keeps a link to each saved machine and reads the
+  workspace snapshot it already reads for the current one. Links start
+  after launch, never delay it, and back off while a machine is off.
+
+### Every machine in one sidebar — Planned (step 36)
+
+The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next):
+projects group by their fingerprint, each thread card carries a machine
+badge, a filter above the groups chooses `All` or one machine, `Needs you`
+counts every machine, and a new thread chooses its machine in the message
+box. It follows step 35, which makes the links it needs, and is specified
+here before it is built.
+
+## Automations — Planned (steps 31 to 33)
+
+Agreed on 2026-12-01 after a review of creating an automation and reading
+its runs. [Automations](docs/AUTOMATIONS.md) holds the behaviour and the
+host contract; these steps change presentation only, except where step 32
+says otherwise.
+
+### Card — Planned (step 31)
+
+An automation's card uses the thread's marks, because its runs are turns of
+one thread.
+
+| Line | Left | Right |
+| --- | --- | --- |
+| 1 | The state mark of the automation's thread, by the table in [Thread cards](#thread-cards), then the name | The state word when the thread needs the person; the card menu on hover or focus |
+| 2 | A clock glyph and the schedule in words. `Paused` in sand comes first when it is paused, and its reason follows | The next run, as built |
+| 3 | The latest run: `Started 6m ago`, `Skipped: <reason>`, `Missed`, as the host recorded it | — |
+
+- While the host prepares an automation the mark is the running mark and
+  the word is `Preparing`. When set-up failed the mark is coral, the word is
+  `Failed`, and the reason is on line 2.
+- The receipt the host calls `queued` is shown as `Started`: it means the
+  host accepted the run.
+- The folder moves to hover text, which keeps everything it holds today.
+- The card menu, and right-click: `Run now`, `Pause` or `Resume`, `Edit…`,
+  `Delete…`, with the checks and words the thread's strip uses. A card whose
+  set-up failed offers `Delete…` and `Edit and try again…`.
+
+### Runs — Planned (step 32)
+
+The strip at the top of an automation's thread gains `Runs`: the receipts
+the host returns, newest first, one row each with when it was due and what
+happened (`Started`, `Skipped` and `Missed` with the host's reason). It is
+closed at first and says how many were skipped or missed.
+
+A row for a run that started also says how its turn ended, and opens that
+turn, only if the receipt can be tied to its turn with what the host sends
+today. If it cannot, that link is a change to the host contract and is
+agreed first; the list ships without it.
+
+### New automation — Planned (step 33)
+
+The form keeps its fields and what it sends. It changes how they are
+asked.
+
+- **Order.** Instructions, When, Where, Agent, then a sentence that reads
+  the automation back: `Every weekday at 9:00 AM, Pi will work in forecast
+  on studio, in its own worktree.` The name is suggested from the
+  instructions, sits in that sentence, and stays editable.
+- **Machine.** The form's header names the machine the automation will
+  live on.
+- **When.** The kind as today. A time is chosen from a list in the device's
+  time format, a date from a date field, weekdays from chips. The time zone
+  is a chip that opens a searchable list, and starts as the device's.
+- **Next runs.** Under When, the next three run times, computed by the
+  rules the host uses, time zone and daylight saving included. A `Once`
+  time in the past says so.
+- **Where.** Two choices: `Its own worktree`, with the project and
+  `starting from` a branch or worktree of it, and `In place`, for a plain
+  folder.
+- **Options**, closed at first: what happens to a missed run, as `Start if
+  under <default> late`, `Skip it`, or a custom window.
+- **Create and run once now** beside `Create`: it creates the automation,
+  asks for a run with the built Run now, and opens the thread.
 
 ## Other views — Built
 
@@ -1411,3 +1577,97 @@ Not started until step 25 is done and a number says it is affordable.
 - If it does not fit, the fix is smaller views, and cached views lose their
   accessibility nodes at the pinned revision. Stop and write up the choice
   instead of shipping motion that drops frames.
+
+### Steps 27 to 36: machines and automations
+
+Agreed on 2026-12-01. These follow the rules in [How the steps are
+worked](#how-the-steps-are-worked) and the done list above it. They do not
+wait for steps 25 and 26. Steps 28 to 31 and 33 are presentation only.
+
+| # | Decision | Agreed |
+| --- | --- | --- |
+| D8 | Naming this Mac | By its host name, with `This Mac` beside it where there is room |
+| D9 | A tint for a machine | The person's choice per machine in Settings → Machines, `None` by default |
+| D10 | Reading this Mac for suggestions | Host aliases in `~/.ssh/config` and the Tailscale app's machine list, read locally |
+| D11 | Links to machines not in the window | Kept, to show each machine's state and counts in the machine menu |
+
+### 27. Record the decisions
+
+Documentation only: the two sections above, these steps, and the roadmap.
+
+### 28. Name the machine
+
+- The header's machine chip, `Runs on <machine>` in the message box, and
+  the window title, as [Naming the machine](#naming-the-machine--planned-step-28)
+  says. The same name in all three and in the sidebar.
+- **Scenes:** `machine-chip-*` for this Mac and a remote machine, with the
+  sidebar shown and hidden, at both window sizes, one in the light default;
+  the message box with a long model name at the narrow size.
+- **Done when** a window with its sidebar hidden names its machine in the
+  header and the message box, and the title names this Mac.
+
+### 29. Switcher at the top
+
+- Move the machine control as [Switcher at the top](#switcher-at-the-top--planned-step-29)
+  says. The machine menu opens under it; its keys and focus return are
+  unchanged.
+- **Scenes:** the sidebar connected, connecting, and offline, at 288 and at
+  236, and the menu open from the new place.
+- **Done when** `machine.switch` opens the menu from the top, focus returns
+  to the control, and the foot holds only `Update` and Settings.
+
+### 30. Machine tint
+
+- A `tint` on a saved machine, optional and read leniently; a row of
+  swatches per machine in Settings → Machines; the drawing in
+  [Tint](#tint--planned-step-30).
+- **Tests:** a preferences file saved before the key existed still loads;
+  each swatch keeps 3:1 on the three grounds in both defaults.
+- **Scenes:** two tinted machines and one with none, in both defaults.
+
+### 31. Automation card
+
+- The card in [Card](#card--planned-step-31): the thread's mark and word,
+  the schedule in words on line 2, `Started` for an accepted run, and the
+  card menu.
+- State and words live in `plait-client/src/automations.rs` with tests; the
+  card reads the thread list the sidebar already has.
+- **Scenes:** a card for each thread state, paused with a reason, preparing,
+  failed, and the open menu.
+
+### 32. Automation runs
+
+- First, find out whether a receipt's request ID is its turn's, and write
+  the answer in [Automations](docs/AUTOMATIONS.md). Then the `Runs` list in
+  [Runs](#runs--planned-step-32), with or without the link.
+
+### 33. New automation form
+
+- The form in [New automation](#new-automation--planned-step-33). Next-run
+  times first: [Automations](docs/AUTOMATIONS.md) has promised them since
+  the form was built.
+- **Tests:** next-run times against the host's schedule tests, across a
+  daylight-saving change in both directions and for a zone that is not the
+  device's.
+
+### 34. Add a machine
+
+- The sheet in [Add a machine](#add-a-machine--planned-step-34), built from
+  the connection probe, the install probe, and the installer that exist.
+  `Rename…` and `Edit connection…` on a saved machine.
+- Reading `~/.ssh/config` and the Tailscale machine list is bounded, runs
+  on the background executor, follows no `Include` outside the person's
+  `.ssh` folder, and is tested as a parser.
+
+### 35. Machine menu
+
+- The menu in [Machine menu](#machine-menu--planned-step-35), and the links
+  it needs. State for each saved machine lives in `plait-client`, keyed by
+  the machine entry, with guards against a reply from an older link.
+- **Bench:** launch and thread switching, with three saved machines, are no
+  slower than `main`.
+
+### 36. Every machine in one sidebar
+
+- Specify it on this page first, from the roadmap's agreed grouping, then
+  build it in small steps of its own.
