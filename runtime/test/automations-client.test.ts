@@ -414,7 +414,7 @@ test('a click after a scheduled run was recorded gets its own run, and an edit t
 test('a run in a Git project is tied to its turn record by the receipt request ID', async t => {
   const { root, base } = await setup(t);
   await exec('/usr/bin/git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'Start']);
-  const store = join(base, 'store'); mkdirSync(store);
+  const store = join(base, 'store'); mkdirSync(store, { mode: 0o700 }); // A worktree's journal needs a private store.
   const models = createModels(), faux = fauxProvider({ tokensPerSecond: 1e8 });
   faux.setResponses([fauxAssistantMessage('Complete')]);
   models.setProvider(faux.provider);
