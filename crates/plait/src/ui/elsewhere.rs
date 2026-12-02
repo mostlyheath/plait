@@ -26,6 +26,17 @@ pub(super) fn machines_note(names: String) -> Div {
         .child(div().min_w_0().truncate().child(names))
 }
 
+/// A draft to open on another machine once the window is on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DraftWish {
+    pub(super) machine: MachineId,
+    /// The project's folder on that machine, when it has a copy. Without
+    /// one the draft opens in whatever project that machine shows.
+    pub(super) checkout: Option<std::path::PathBuf>,
+    /// The words already typed, which go with the draft.
+    pub(super) text: String,
+}
+
 /// The menu of a card for a thread on another machine.
 fn card_menu_id(machine: &MachineId, thread: &str) -> String {
     format!("elsewhere:{}:{thread}", machine.as_str())
@@ -361,6 +372,168 @@ impl Plait {
         )
     }
 
+    /// `Runs on <machine>` in a draft's message box. With more than one
+    /// machine saved it is a control that lists them; with one it is the
+    /// label it is everywhere else.
+    pub(super) fn draft_machine_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.preferences.value.machines.list().len() < 2 {
+            return self.runs_on_label();
+        }
+        let name = self.machine_name();
+        let label = plait_client::machine::runs_on(&name, self.compact_thread_controls());
+        let summary = self.machine_summary();
+        let lead = icon("machine")
+            .size(px(12.))
+            .flex_shrink_0()
+            .text_color(rgb(self.machine_tint().unwrap_or(colors().subtle)));
+        super::permissions::menu_chip(
+            "draft-machine",
+            None,
+            Some(lead),
+            label.into(),
+            format!("Runs on {summary}. Choose another machine for this thread.").into(),
+            self.draft_locked(),
+        )
+        .aria_label(format!("Runs on {summary}"))
+        .flex_shrink(8.)
+        .relative()
+        .child(self.anchor_probe("draft-machine"))
+        .on_activate(cx, |this, window, cx| {
+            this.anchor_next("draft-machine");
+            this.open_draft_machines(window, cx)
+        })
+        .into_any_element()
+    }
+
+    /// The saved machines, to choose where the draft's thread runs.
+    fn open_draft_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use super::palette::{Item, Options, Palette};
+        if self.draft_locked().is_some() {
+            return;
+        }
+        let found = self.elsewhere();
+        let project = self.project_of(&self.host.creation.checkout).to_owned();
+        let copies = found.shared.get(&project);
+        let active = self.machines.active.clone();
+        let items: Vec<Item> = self
+            .preferences
+            .value
+            .machines
+            .list()
+            .iter()
+            .map(|machine| {
+                let key = format!("draft-machine-{}", machine.id.as_str());
+                let command = super::commands::Command::DraftMachine(machine.id.clone());
+                let item = Item::new(key, machine.name.clone(), command)
+                    .section("Machines for the new thread");
+                if machine.id == active {
+                    return item.badge("Current", colors().blue);
+                }
+                match copies.and_then(|copies| found.copy_on(copies, &machine.id)) {
+                    Some(path) => item.detail(format!("In {}", home_relative(path))),
+                    None => item.detail("This project is not known there.".to_owned()),
+                }
+            })
+            .collect();
+        let options = Options {
+            name: "Runs on".into(),
+            placeholder: "Choose the machine the new thread runs on…".into(),
+            empty: "No machines.".into(),
+            initial: Some(format!("draft-machine-{}", active.as_str()).into()),
+            mark: None,
+            aside: None,
+            note: Some(
+                "Choosing another machine moves this window to it and takes what you typed along."
+                    .into(),
+            ),
+        };
+        let palette = cx.new(|cx| Palette::new(options, items, window, cx).picker());
+        self.present(palette, None, window, cx);
+    }
+
+    /// Moves the draft to `machine`: the window goes there, and once that
+    /// machine has listed its work a draft opens in its copy of the project
+    /// with the words already typed. The switch is the machine menu's, so
+    /// the window stays here if the machine does not answer, and the draft
+    /// here keeps its words either way.
+    pub(super) fn draft_on_machine(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if machine == self.machines.active {
+            return;
+        }
+        let found = self.elsewhere();
+        let project = self.project_of(&self.host.creation.checkout).to_owned();
+        let checkout = found
+            .shared
+            .get(&project)
+            .and_then(|copies| found.copy_on(copies, &machine))
+            .map(std::path::Path::to_owned);
+        let text = self
+            .draft
+            .composer
+            .as_ref()
+            .filter(|_| self.draft.open)
+            .map(|composer| composer.read(cx).saved_draft().0.to_owned())
+            .unwrap_or_default();
+        self.start_draft_on(
+            DraftWish {
+                machine,
+                checkout,
+                text,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start_draft_on(&mut self, wish: DraftWish, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overview(window, cx);
+        self.use_machine(wish.machine.clone(), window, cx);
+        // Set after the switch starts, which clears what an earlier one left.
+        if self.machines.connecting.as_ref() == Some(&wish.machine) {
+            self.machines.draft_after_switch = Some(wish);
+        }
+        cx.notify();
+    }
+
+    /// Opens the draft a switch was made for, once the window is on its
+    /// machine and that machine's threads and projects are listed.
+    pub(super) fn open_pending_machine_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .machines
+            .draft_after_switch
+            .as_ref()
+            .is_none_or(|wish| wish.machine != self.machines.active)
+        {
+            return;
+        }
+        let Some(wish) = self.machines.draft_after_switch.take() else {
+            return;
+        };
+        match wish.checkout {
+            Some(checkout) => self.open_draft_in(checkout, window, cx),
+            None => self.open_draft(window, cx),
+        }
+        if wish.text.is_empty() {
+            return;
+        }
+        // Only into an empty box: words already there are never replaced.
+        if let Some(composer) = self.draft.composer.clone().filter(|_| self.draft.open) {
+            composer.update(cx, |composer, cx| {
+                let revision = composer.saved_draft().1;
+                composer.restore_cancelled(&wish.text, revision, cx);
+            });
+        }
+    }
+
     /// The tint the person gave a saved machine, as this theme draws it.
     fn tint_of(&self, machine: &MachineId) -> Option<u32> {
         let machine = self.preferences.value.machines.get(machine)?;
@@ -431,42 +604,86 @@ impl Plait {
         let names = found.machine_names(&project.copies);
         let key = project.key.clone();
         let expanded = !self.navigation.elsewhere_collapsed.contains(&key);
+        // A new thread goes to the first machine that has the project.
+        let start = project.copies.machines.first().and_then(|&index| {
+            let machine = found.machines.get(index)?;
+            Some(DraftWish {
+                machine: machine.id.clone(),
+                checkout: project.copies.paths.first().cloned(),
+                text: String::new(),
+            })
+            .map(|wish| (wish, machine.name.clone()))
+        });
+        let group = SharedString::from(format!("elsewhere-project-row-{index}"));
         column()
             .w_full()
             .when(after, |el| el.pt(px(12.)))
             .child(
-                nav_row(
-                    ("elsewhere-project", index),
-                    format!("{} project, on {names}", project.name),
-                    false,
-                )
-                .h(px(26.))
-                .px(px(9.))
-                .track_focus(focus)
-                .role(Role::TreeItem)
-                .aria_level(1)
-                .aria_expanded(expanded)
-                .child(icon(if expanded { "down" } else { "right" }).size(px(9.)))
-                .child(
-                    title(project.name.clone())
-                        .text_size(px(11.))
-                        .text_color(rgb(colors().subtle))
-                        .font_weight(FontWeight::MEDIUM),
-                )
-                .child(machines_note(names))
-                .when_some(folded, |el, count| {
-                    el.child(
-                        tag("elsewhere-folded-count", count.to_string(), colors().subtle)
-                            .flex_shrink_0(),
+                row()
+                    .group(group.clone())
+                    .h(px(26.))
+                    .gap_0()
+                    .child(
+                        nav_row(
+                            ("elsewhere-project", index),
+                            format!("{} project, on {names}", project.name),
+                            false,
+                        )
+                        .w_auto()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .px(px(9.))
+                        .track_focus(focus)
+                        .role(Role::TreeItem)
+                        .aria_level(1)
+                        .aria_expanded(expanded)
+                        .child(icon(if expanded { "down" } else { "right" }).size(px(9.)))
+                        .child(
+                            title(project.name.clone())
+                                .text_size(px(11.))
+                                .text_color(rgb(colors().subtle))
+                                .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(machines_note(names))
+                        .when_some(folded, |el, count| {
+                            el.child(
+                                tag("elsewhere-folded-count", count.to_string(), colors().subtle)
+                                    .flex_shrink_0(),
+                            )
+                        })
+                        .on_activate(cx, move |this, _, cx| {
+                            if !this.navigation.elsewhere_collapsed.remove(&key) {
+                                this.navigation.elsewhere_collapsed.insert(key.clone());
+                            }
+                            this.navigation.invalidate_rows();
+                            cx.notify();
+                        }),
                     )
-                })
-                .on_activate(cx, move |this, _, cx| {
-                    if !this.navigation.elsewhere_collapsed.remove(&key) {
-                        this.navigation.elsewhere_collapsed.insert(key.clone());
-                    }
-                    this.navigation.invalidate_rows();
-                    cx.notify();
-                }),
+                    // Out of the way until the row is hovered or the button has focus.
+                    .when_some(start, |el, (wish, machine)| {
+                        el.child(
+                            icon_button(
+                                ("elsewhere-project-new", index),
+                                "plus",
+                                format!("New thread in {} on {machine}", project.name),
+                            )
+                            .size(px(22.))
+                            .opacity(0.)
+                            .group_hover(group.clone(), |s| s.opacity(1.))
+                            .focus_visible(|s| s.border_color(rgb(colors().blue)).opacity(1.))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| TextTooltip(format!("New thread on {machine}")))
+                                    .into()
+                            })
+                            .on_activate(
+                                cx,
+                                move |this, window, cx| {
+                                    this.start_draft_on(wish.clone(), window, cx)
+                                },
+                            ),
+                        )
+                    }),
             )
             .into_any_element()
     }

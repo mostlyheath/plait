@@ -189,7 +189,7 @@ impl Plait {
         if let Some(chip) = self.draft_permissions(cx) {
             left.push(chip.into_any_element());
         }
-        left.push(self.runs_on_label());
+        left.push(self.draft_machine_control(cx));
         let mut notices = Vec::new();
         // A harness that lists no modes has no Permissions chip to carry
         // what protects the checkout, so it is said inside the box.

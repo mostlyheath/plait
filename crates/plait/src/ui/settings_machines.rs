@@ -42,6 +42,8 @@ pub(super) struct MachinesUi {
     /// The thread to open on a machine once the window has moved to it:
     /// a card for another machine's thread was activated.
     pub(super) open_after_switch: Option<(MachineId, String)>,
+    /// The draft to open on a machine once the window has moved to it.
+    pub(super) draft_after_switch: Option<super::elsewhere::DraftWish>,
     generation: u64,
     /// The saved choice was applied once at launch.
     restored: bool,
@@ -284,6 +286,7 @@ impl Plait {
         self.machines.failed_switch = None;
         self.machines.failed_reason = None;
         self.machines.open_after_switch = None;
+        self.machines.draft_after_switch = None;
     }
 
     fn connect_machine(
@@ -339,6 +342,7 @@ impl Plait {
                     }
                     Err(error) => {
                         this.machines.open_after_switch = None;
+                        this.machines.draft_after_switch = None;
                         this.machines.note =
                             Some((format!("Could not reach {name}. {error}"), true));
                         if restoring {

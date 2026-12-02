@@ -46,6 +46,15 @@ for evidence and limits.
   are built. Step 34's sheet, which checks a
   machine before saving it, its suggestions, and renaming a saved machine
   or editing its connection, is built.
+- List several machines in one sidebar
+  ([design](../DESIGN.md#every-machine-in-one-sidebar--built-step-36), step 36;
+  [#133](https://github.com/mostlyheath/plait/issues/133)). Built: the
+  sidebar lists every saved machine's projects and threads, and a thread on
+  another machine opens from its card; a filter lists one machine or all;
+  `Needs you` counts every listed machine; and a draft chooses its machine
+  in the message box. A window still works on one machine at a time. The
+  time to build the sidebar's rows with several machines is not yet
+  measured.
 - Make an automation's runs readable and its form plain: the card shows its
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the
@@ -62,13 +71,6 @@ for evidence and limits.
 
 ### Next
 
-- Finish several machines in one sidebar
-  ([design](../DESIGN.md#every-machine-in-one-sidebar--partly-built-step-36), step 36;
-  [#133](https://github.com/mostlyheath/plait/issues/133)). The sidebar lists
-  every saved machine's projects and threads, and a thread on another machine
-  opens from its card; a filter lists one machine or all; and `Needs you`
-  counts every listed machine. Not yet built: choosing a draft's machine in
-  the message box.
 - Update Linux hosts in place, from the machine and from the Mac. Prebuilt
   Linux hosts are published with each release and install from the Mac.
 - Complete independent client and host releases and update flows.

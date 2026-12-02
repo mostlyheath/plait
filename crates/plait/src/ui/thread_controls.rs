@@ -458,7 +458,7 @@ impl Plait {
         }
     }
 
-    fn compact_thread_controls(&self) -> bool {
+    pub(super) fn compact_thread_controls(&self) -> bool {
         use super::panels::Panel;
         // A wide window can still have a narrow conversation alongside the panel.
         let review = if self.panel_is_open() {

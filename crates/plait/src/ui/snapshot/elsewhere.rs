@@ -628,3 +628,141 @@ fn needs_you_counts_and_lists_every_machine() {
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }
+
+/// In a draft, `Runs on` lists the saved machines; choosing another moves
+/// the window to it and opens a draft in its copy of the project with the
+/// words already typed. A project only on another machine starts a thread
+/// there from its own row.
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn a_draft_chooses_its_machine() {
+    use crate::ui::{commands::Command, elsewhere::DraftWish};
+    if !isolated("elsewhere::a_draft_chooses_its_machine") {
+        return;
+    }
+    let scratch =
+        std::env::temp_dir().join(format!("plait-elsewhere-draft-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = three_machines(&repo, output.as_deref(), width, height, Arc::default());
+        let (mut window, mut studio) = (None, None);
+        h.update(|p, _, _| {
+            window = Some(p.machines.active.clone());
+            studio = Some(p.preferences.value.machines.list()[1].id.clone());
+        });
+        let (origin, studio) = (window.unwrap(), studio.unwrap());
+
+        // A project only on `studio` starts its thread there, in its folder.
+        h.update(|p, _, _| {
+            let scroll = &p.navigation.scroll;
+            scroll.scroll_to_reveal_item(scroll.item_count() - 1);
+        });
+        press(&mut h, "New thread in site on studio");
+        h.update(|p, _, _| {
+            assert_eq!(p.machines.connecting.as_ref(), Some(&studio));
+            assert_eq!(
+                p.machines.draft_after_switch,
+                Some(DraftWish {
+                    machine: studio.clone(),
+                    checkout: Some("/srv/site".into()),
+                    text: String::new(),
+                })
+            );
+            p.cancel_machine_switch();
+            assert_eq!(p.machines.draft_after_switch, None);
+            p.navigation.scroll.scroll_to(ListOffset::default());
+        });
+
+        // A draft with words in it, on the window's machine.
+        h.update(|p, window, cx| {
+            p.open_draft(window, cx);
+            let composer = p.draft.composer.clone().unwrap();
+            composer.update(cx, |composer, cx| {
+                composer.type_text("Port the importer", window, cx)
+            });
+        });
+        let frame = h.draw_a11y();
+        let control = frame
+            .nodes
+            .iter()
+            .find(|node| {
+                node.path.contains("draft-machine")
+                    && node
+                        .label
+                        .as_deref()
+                        .is_some_and(|l| l.starts_with("Runs on "))
+            })
+            .expect("Runs on is a control in a draft");
+        let center = control.bounds.center();
+        super::settings_modal::click(&mut h, center.x.into(), center.y.into());
+        h.update(|p, _, _| assert!(p.overlay.is_some(), "the machines are listed"));
+        capture_both(&mut h, &format!("draft-machine-picker-{suffix}"));
+        let frame = h.draw_a11y();
+        let listed = |text: &str| {
+            frame.nodes.iter().any(|node| {
+                [&node.label, &node.value]
+                    .into_iter()
+                    .flatten()
+                    .any(|found| found.contains(text))
+            })
+        };
+        assert!(listed("studio"));
+        assert!(listed("In /srv/app"));
+        assert!(listed("In /work/app"));
+
+        // Choosing `studio` starts the switch and keeps the draft to open.
+        h.update(|p, window, cx| {
+            p.close_overlay(false, window, cx);
+            p.run_command(
+                &origin,
+                Command::DraftMachine(studio.clone()),
+                None,
+                window,
+                cx,
+            );
+            assert_eq!(p.machines.connecting.as_ref(), Some(&studio));
+            assert_eq!(
+                p.machines.draft_after_switch,
+                Some(DraftWish {
+                    machine: studio.clone(),
+                    checkout: Some("/srv/app".into()),
+                    text: "Port the importer".into(),
+                })
+            );
+            // Nothing opens while the window is still on its own machine.
+            p.open_pending_machine_draft(window, cx);
+            assert!(p.machines.draft_after_switch.is_some());
+            assert_eq!(p.machines.active, origin);
+        });
+
+        // The machine answered: the draft opens there with the words.
+        h.update(|p, window, cx| {
+            p.use_machine_client(p.host_client(), studio.clone(), false, window, cx);
+            p.host.connection.set_threads(studio_rows().threads);
+            p.open_pending_machine_draft(window, cx);
+            assert_eq!(p.machines.draft_after_switch, None);
+            assert!(p.draft.open);
+            assert_eq!(p.host.creation.checkout, Path::new("/srv/app"));
+            let composer = p.draft.composer.clone().unwrap();
+            assert_eq!(composer.read(cx).text(), "Port the importer");
+        });
+        capture_both(&mut h, &format!("draft-moved-machine-{suffix}"));
+
+        // With one saved machine, `Runs on` is the label it always was.
+        h.update(|p, _, cx| {
+            p.preferences.value.machines = Default::default();
+            p.machines.active = p.preferences.value.machines.list()[0].id.clone();
+            p.sync_machine_links(cx);
+        });
+        let frame = h.draw_a11y();
+        assert!(!frame.nodes.iter().any(|n| n.path.contains("draft-machine")));
+        assert!(
+            frame
+                .nodes
+                .iter()
+                .any(|n| n.path.contains("message-box-machine"))
+        );
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}

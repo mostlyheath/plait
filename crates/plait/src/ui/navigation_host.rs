@@ -131,6 +131,7 @@ impl Plait {
                     this.restore_thread_selection(window, cx);
                     this.open_pending_automation_thread(window, cx);
                     this.open_pending_machine_thread(window, cx);
+                    this.open_pending_machine_draft(window, cx);
                     true
                 })
                 .unwrap_or(false);

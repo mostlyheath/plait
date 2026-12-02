@@ -160,7 +160,12 @@ that the application's frame or latency goals are met.
   (scenes `sidebar-filter-all`, `sidebar-filter-machine`,
   `sidebar-filter-menu`). A third checks that `Needs you` counts the listed
   machines, follows the filter, and that the overview's `On other machines`
-  card starts the switch (scene `overview-other-machines`). The switch itself is simulated: nothing here was
+  card starts the switch (scene `overview-other-machines`). A fourth checks
+  that a draft's `Runs on` control lists the machines with the project's
+  folder on each, that choosing one starts the switch and opens the draft
+  there with its words only once the machine answers, that a cancelled
+  switch drops it, and that one saved machine leaves a label (scenes
+  `draft-machine-picker`, `draft-moved-machine`). The switch itself is simulated: nothing here was
   run against two real machines, and the time to build the sidebar's rows with
   several machines has not been measured.
   A test checks that a failed switch's reason and its two buttons sit under

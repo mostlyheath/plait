@@ -61,6 +61,8 @@ pub(super) enum Command {
     DraftProject(std::path::PathBuf),
     DraftHarness(HarnessId),
     DraftApproval(Option<plait_client::host::ApprovalMode>),
+    /// The machine the new-thread draft moves to, from `Runs on`.
+    DraftMachine(plait_client::machines::MachineId),
     /// The thinking level the draft's thread starts at.
     DraftThinking(plait_client::host::ThinkingLevel),
     /// The thinking level new threads start at.
@@ -135,6 +137,7 @@ impl Clone for Command {
             Self::DraftProject(path) => Self::DraftProject(path.clone()),
             Self::DraftHarness(id) => Self::DraftHarness(*id),
             Self::DraftApproval(mode) => Self::DraftApproval(*mode),
+            Self::DraftMachine(id) => Self::DraftMachine(id.clone()),
             Self::DraftThinking(level) => Self::DraftThinking(*level),
             Self::DefaultThinking(level) => Self::DefaultThinking(*level),
             Self::NewAutomation => Self::NewAutomation,
@@ -622,6 +625,7 @@ impl Plait {
             Command::IssueState(id) => self.change_issue_state(&id, cx),
             Command::DraftHarness(id) => self.choose_draft_harness(id, cx),
             Command::DraftApproval(mode) => self.choose_draft_approval(mode, cx),
+            Command::DraftMachine(id) => self.draft_on_machine(id, window, cx),
             Command::DraftThinking(level) => self.choose_draft_thinking(level, cx),
             Command::NewAutomation => self.open_automation_form(window, cx),
             Command::MakeAutomationFromThread(id) => {

@@ -45,6 +45,9 @@ pub struct Thread {
 pub struct Copies {
     /// Indices into [`Elsewhere::machines`], in the saved machines' order.
     pub machines: Vec<usize>,
+    /// The project's folder on each of those machines, in the same order.
+    /// A machine with two copies gives the first by path.
+    pub paths: Vec<PathBuf>,
     /// Indices into [`Elsewhere::threads`], in the order cards take.
     pub threads: Vec<usize>,
 }
@@ -88,6 +91,15 @@ impl Elsewhere {
         self.threads.iter().position(|listed| {
             listed.summary.id == thread && self.machines[listed.machine].id == *machine
         })
+    }
+
+    /// The folder of a project's copy on `machine`, when it has one.
+    pub fn copy_on<'a>(&self, copies: &'a Copies, machine: &MachineId) -> Option<&'a Path> {
+        let at = copies
+            .machines
+            .iter()
+            .position(|&index| self.machines.get(index).is_some_and(|m| m.id == *machine))?;
+        copies.paths.get(at).map(PathBuf::as_path)
     }
 
     /// The other machines' names, as a project names them: `studio`,
@@ -379,13 +391,15 @@ fn copies_of(
     index_of: &BTreeMap<&HostId, usize>,
     result: &mut Elsewhere,
 ) -> Copies {
-    let mut machines: Vec<usize> = found
+    let mut folders: Vec<(usize, &PathBuf)> = found
         .copies
         .iter()
-        .filter_map(|copy| index_of.get(&copy.host).copied())
+        .filter_map(|copy| Some((*index_of.get(&copy.host)?, &copy.path)))
         .collect();
-    machines.sort_unstable();
-    machines.dedup();
+    folders.sort_unstable();
+    folders.dedup_by_key(|(machine, _)| *machine);
+    let machines = folders.iter().map(|(machine, _)| *machine).collect();
+    let paths = folders.iter().map(|(_, path)| (*path).clone()).collect();
     let mut threads: Vec<Thread> = found
         .threads
         .iter()
@@ -408,6 +422,7 @@ fn copies_of(
     result.threads.extend(threads);
     Copies {
         machines,
+        paths,
         threads: (first..result.threads.len()).collect(),
     }
 }
@@ -577,6 +592,14 @@ mod tests {
         );
         // A project with no copy elsewhere is as it was.
         assert!(!found.shared.contains_key(Path::new("/home/dev/notes")));
+        // Where each copy is, for a draft that moves to its machine.
+        assert_eq!(found.copy_on(app, &studio), Some(Path::new("/srv/app")));
+        assert_eq!(found.copy_on(app, &build), Some(Path::new("/work/app")));
+        assert_eq!(found.copy_on(&found.only[0].copies, &build), None);
+        assert_eq!(
+            found.copy_on(&found.only[1].copies, &build),
+            Some(Path::new("/work/tools"))
+        );
 
         // Projects only elsewhere follow in the saved machines' order.
         assert_eq!(
