@@ -682,11 +682,29 @@ Recorded while building:
   reply carries none. Over Tailscale directly it is the first label of what
   was typed.
 
+Below the field, until the checks start, the sheet suggests up to six
+machines as small buttons, each a name in main text and where it came from
+in hint text: `build  SSH config`, `studio  Tailscale · macOS · online`.
+Choosing one types it. They follow what is typed: names that start with it
+first, then names that hold it; a user typed before `@` is kept. A saved
+machine, and a name typed in full, are not suggested. With nothing to
+suggest the row is not drawn.
+
+- **SSH aliases** are the `Host` names in `~/.ssh/config` that are plain
+  names, not patterns. `Include` is followed only to files inside `~/.ssh`,
+  checked after links are resolved, with `*` and `?` honoured in the file
+  name. At most 16 files of 256 KiB, four levels deep, and 128 names are
+  read.
+- **Tailscale machines** come from `tailscale status --json`, run from the
+  Tailscale app or the command line on this Mac and stopped after three
+  seconds. Only Linux and macOS machines are listed, online first, each by
+  the first label of its tailnet name, which SSH resolves on the tailnet. A
+  direct Tailscale connection is offered these and no SSH alias.
+- Both are read on this Mac, on the background executor when the sheet
+  opens, and are sent nowhere.
+
 Still planned in this step:
 
-- Below the field, suggestions: host aliases from `~/.ssh/config` and the
-  machines the Tailscale app on this Mac lists. Both are read on this Mac,
-  in the background, and are sent nowhere. With neither, there are none.
 - A saved machine gains `Rename…` and `Edit connection…`. Both keep the
   entry, so its drafts and tabs stay with it.
 
@@ -1714,8 +1732,9 @@ Documentation only: the two sections above, these steps, and the roadmap.
   the connection probe, the install probe, and the installer that exist.
   The sheet is built; its checks and words live in
   `plait-client/src/machine_add.rs` with tests.
-- Still to build: `Rename…` and `Edit connection…` on a saved machine, and
-  the suggestions.
+- The suggestions are built; reading and matching live in
+  `plait-client/src/machine_suggestions.rs`, tested as parsers.
+- Still to build: `Rename…` and `Edit connection…` on a saved machine.
 - Reading `~/.ssh/config` and the Tailscale machine list is bounded, runs
   on the background executor, follows no `Include` outside the person's
   `.ssh` folder, and is tested as a parser.

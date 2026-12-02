@@ -45,6 +45,29 @@ fn add_sheet(h: &mut Harness, machine: &'static str) {
     h.update(|p, window, cx| p.check_add_machine(window, cx));
 }
 
+/// Gives the open sheet SSH aliases and Tailscale machines to suggest.
+fn known_machines(h: &mut Harness) {
+    use plait_client::machine_suggestions::{Known, Peer};
+    h.update(|p, _, cx| {
+        p.machines.add.as_mut().unwrap().known = Known {
+            ssh_hosts: vec!["build".into(), "web-build".into()],
+            peers: vec![
+                Peer {
+                    name: "studio".into(),
+                    system: "macOS".into(),
+                    online: true,
+                },
+                Peer {
+                    name: "nas".into(),
+                    system: "Linux".into(),
+                    online: false,
+                },
+            ],
+        };
+        cx.notify();
+    });
+}
+
 fn linux_probe(installed: bool) -> plait_client::remote::install::Probe {
     plait_client::remote::install::Probe {
         platform: Some("linux-x86_64".into()),
@@ -79,7 +102,7 @@ fn connected(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 16] {
+fn scenes() -> [Scene; 17] {
     use plait_client::machine_add::Reached;
     [
         (
@@ -91,6 +114,20 @@ fn scenes() -> [Scene; 16] {
                 "Continue",
                 "Cancel",
                 "Close",
+            ],
+        ),
+        (
+            "machine-add-suggestions",
+            |h| {
+                add_sheet(h, "");
+                known_machines(h);
+            },
+            &[
+                "Suggestions",
+                "build, SSH config",
+                "web-build, SSH config",
+                "studio, Tailscale · macOS · online",
+                "nas, Tailscale · Linux · offline",
             ],
         ),
         (
@@ -510,6 +547,61 @@ fn machines_are_labelled_and_validate_input() {
         assert_eq!(machines.len(), 3);
         assert_eq!(p.machines.connecting.as_ref(), Some(&machines[2].id));
     });
+    // A suggestion types itself, keeps a user typed first, and goes once the
+    // checks start; a direct Tailscale connection is offered no SSH alias.
+    h.update(|p, window, cx| {
+        p.cancel_machine_switch();
+        p.open_add_machine(window, cx);
+    });
+    known_machines(&mut h);
+    h.update(|p, _, cx| {
+        let field = p.machines.add.as_ref().unwrap().machine.clone();
+        field.update(cx, |field, cx| field.set_text("you@st", cx));
+    });
+    let frame = h.draw_a11y();
+    let labels = |frame: &super::super::a11y::A11yFrame| -> Vec<String> {
+        frame
+            .nodes
+            .iter()
+            .filter_map(|node| node.label.clone())
+            .filter(|label| label.contains("Tailscale ·") || label.contains("SSH config"))
+            .collect()
+    };
+    assert_eq!(labels(&frame), ["you@studio, Tailscale · macOS · online"]);
+    let chip = frame
+        .nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some("you@studio, Tailscale · macOS · online"))
+        .unwrap()
+        .bounds;
+    super::settings_modal::click(
+        &mut h,
+        f32::from(chip.center().x),
+        f32::from(chip.center().y),
+    );
+    h.update(|p, _, cx| {
+        let sheet = p.machines.add.as_mut().unwrap();
+        assert_eq!(sheet.machine.read(cx).text(), "you@studio");
+        let field = sheet.machine.clone();
+        field.update(cx, |field, cx| field.set_text("", cx));
+        sheet.via = plait_client::machine_add::Via::Tailnet;
+        cx.notify();
+    });
+    assert_eq!(
+        labels(&h.draw_a11y()),
+        [
+            "studio, Tailscale · macOS · online",
+            "nas, Tailscale · Linux · offline"
+        ]
+    );
+    h.update(|p, _, cx| {
+        let field = p.machines.add.as_ref().unwrap().machine.clone();
+        field.update(cx, |field, cx| field.set_text("studio", cx));
+    });
+    h.update(|p, window, cx| p.check_add_machine(window, cx));
+    assert!(labels(&h.draw_a11y()).is_empty());
+    h.update(|p, window, cx| p.close_add_machine(window, cx));
+
     // Escape closes the sheet and saves nothing.
     h.update(|p, window, cx| {
         p.cancel_machine_switch();

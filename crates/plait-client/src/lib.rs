@@ -30,6 +30,7 @@ pub mod linear_settings;
 pub mod local_socket;
 pub mod machine;
 pub mod machine_add;
+pub mod machine_suggestions;
 pub mod machines;
 pub mod markdown;
 pub mod model;
