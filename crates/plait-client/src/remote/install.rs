@@ -10,6 +10,8 @@ pub struct Probe {
     /// A host already answers `plait-host version` there.
     pub installed: bool,
     pub downloader: bool,
+    /// What the machine calls itself (`uname -n`), to suggest a name for it.
+    pub name: String,
 }
 
 #[cfg(feature = "ssh")]

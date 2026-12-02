@@ -635,26 +635,55 @@ own mark for a machine, off until they choose it. The swatches are not the
 state colours and keep 3:1 or more on Navigation, Background, and Raised in
 the dark and light defaults. A machine's name is always beside its tint.
 
-### Add a machine — Planned (step 34)
+### Add a machine — Partly built (step 34)
 
-`Add machine…` opens a sheet over the window, from the machine menu and
-from Settings → Machines. It asks one thing: the machine, as a name,
-`user@host`, or an SSH alias. `Continue` then runs these in order and
-shows each as a line with its state:
+`Add machine…` opens a sheet over the window, from the machine menu, the
+command palette and Settings → Machines. It asks one thing: the machine, as
+a name, `user@host`, or an SSH alias. `Continue` then runs these in order
+and shows each as a line with its state:
 
-1. **Reach it over SSH.** A refusal says which: no answer, or the key was
-   refused, each with what to try.
+1. **Reach it over SSH.** A refusal says which: no machine by that name, no
+   answer, the key was refused, or its host key is not accepted yet, each
+   with what to try. A machine that does not answer is given up on after 15
+   seconds.
 2. **Look for Plait's host.** When it is missing, the line offers `Install
-   Plait on <machine>`, with what the install does, as built.
+   Plait on <machine>`, with what the install does, as built. A machine no
+   host is published for says so and offers nothing.
 3. **Connect.** The host's protocol is checked as built.
 
-When all three pass, the sheet shows the name the host reports, which the
-person may change, and `Switch to <machine>` (the primary button) or `Add
-without switching`. Nothing is saved before the machine answers. A failed
-step keeps what was typed and offers `Retry`.
+A line's mark is the running mark while it runs, a mint check when it
+passed, a sand dot when it needs the person, a coral dot when it failed,
+and a hollow dot before its turn. A failed line turns coral and says what
+to try in secondary text below.
 
-- `Connection options`, closed at first, holds the SSH port, the store
-  path, and `Also connect directly over Tailscale`, with its port.
+When all three pass, the sheet shows the name the machine gives itself
+(`uname -n`, without its domain), which the person may change, and `Switch
+to <machine>` (the primary button) or `Add without switching`. Switching
+uses the link the third check opened. Nothing is saved before the machine
+answers. A failed step keeps what was typed and offers `Retry`; editing
+what was typed forgets the checks made for it. Return in a field presses
+the primary button; Escape closes the sheet and saves nothing.
+
+- `Connection options`, closed at first, holds `Connect over`: `SSH`, with
+  the SSH port and the store path, or `Tailscale directly`, with its port.
+  A machine reached directly over Tailscale has two checks, reach and
+  connect, because Plait cannot look for or install a host that way.
+- Opened from Settings, the sheet takes Settings' place and Settings
+  returns when it closes.
+
+Recorded while building:
+
+- A saved machine has one transport, as before. The agreed text had `Also
+  connect directly over Tailscale` as an addition to SSH; an entry that
+  holds both would change how every link is made, and SSH already works
+  over Tailscale by the machine's Tailscale name. The sheet says so under
+  `Connect over`.
+- The name comes from the machine itself over SSH, since the host's status
+  reply carries none. Over Tailscale directly it is the first label of what
+  was typed.
+
+Still planned in this step:
+
 - Below the field, suggestions: host aliases from `~/.ssh/config` and the
   machines the Tailscale app on this Mac lists. Both are read on this Mac,
   in the background, and are sent nowhere. With neither, there are none.
@@ -1660,9 +1689,12 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 34. Add a machine
 
-- The sheet in [Add a machine](#add-a-machine--planned-step-34), built from
+- The sheet in [Add a machine](#add-a-machine--partly-built-step-34), built from
   the connection probe, the install probe, and the installer that exist.
-  `Rename…` and `Edit connection…` on a saved machine.
+  The sheet is built; its checks and words live in
+  `plait-client/src/machine_add.rs` with tests.
+- Still to build: `Rename…` and `Edit connection…` on a saved machine, and
+  the suggestions.
 - Reading `~/.ssh/config` and the Tailscale machine list is bounded, runs
   on the background executor, follows no `Include` outside the person's
   `.ssh` folder, and is tested as a parser.

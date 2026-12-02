@@ -94,7 +94,10 @@ work on Linux; worktree build-output cloning is macOS-only.
 
 ## Connect over SSH
 
-In **Settings → Machines**, add a name and an SSH destination. Open a remote
+Choose **Add machine…** in the machine menu or **Settings → Machines** and type the
+machine's name, `user@host`, or an SSH alias. Plait reaches it, looks for its
+host, offers to install one if there is none, and connects before anything is
+saved. Open a remote
 project by browsing that machine's folders. To switch machines, open the machine menu from the
 header's machine chip or the foot of the sidebar. The header, the message box and the window title
 name the machine the window works on.
@@ -117,8 +120,9 @@ plait-host install-service --tailnet
 The owner host service must also run. Alternatively start the listener with
 `plait-host serve --tailnet [--port 7419] [--store PATH]`. Use
 `plait-host tailnet allow <login>` for another login; tagged nodes also require
-`plait-host tailnet allow-node <name>`. Configure the machine in Settings with
-its tailnet `host:port`.
+`plait-host tailnet allow-node <name>`. In **Add machine…**, open **Connection
+options**, choose **Tailscale directly**, and give the machine's tailnet name and
+port. SSH to the machine's Tailscale name works without this listener.
 
 The listener binds only its Tailscale addresses, never a wildcard address. It
 asks the local Tailscale service to identify each peer before reading protocol

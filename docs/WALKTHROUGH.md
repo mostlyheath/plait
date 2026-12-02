@@ -446,6 +446,10 @@ old thread list and project view, and reconnects. `switch_machine_tabs`
 saves the outgoing tabs and starts with an empty set until the incoming
 machine's tabs are read. A new link to the same machine can retain the
 settled view. Late connection results are checked against the current attempt.
+Adding a machine runs its checks before anything is saved: the sheet reports
+each result to `machine_add::Flow`, which drops a reply to an older attempt,
+and switching uses the link the last check opened.
+[Add a machine](../crates/plait/src/ui/machine_add.rs) · [Its checks](../crates/plait-client/src/machine_add.rs) ·
 [Machine selection](../crates/plait/src/ui/settings_machines.rs) · [Client switch](../crates/plait/src/ui/mod.rs) ·
 [Tab switch](../crates/plait/src/ui/tab_persistence.rs)
 

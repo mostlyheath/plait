@@ -29,6 +29,7 @@ pub mod linear_settings;
 #[cfg(feature = "local-host")]
 pub mod local_socket;
 pub mod machine;
+pub mod machine_add;
 pub mod machines;
 pub mod markdown;
 pub mod model;

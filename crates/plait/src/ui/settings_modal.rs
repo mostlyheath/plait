@@ -79,6 +79,8 @@ impl Plait {
     pub(super) fn cover_workspace(&self, window: &Window, cx: &mut Context<Self>) {
         let modal = if self.settings_open {
             Some(self.settings_focus.clone())
+        } else if let Some(sheet) = &self.machines.add {
+            Some(sheet.focus.clone())
         } else {
             self.automation_form.as_ref().map(|form| form.focus.clone())
         };

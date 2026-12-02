@@ -31,6 +31,7 @@ mod issue_text;
 mod issues_view;
 mod jump;
 mod live_conversation;
+mod machine_add;
 mod machine_install;
 mod machine_picker;
 mod machine_update;
@@ -335,6 +336,7 @@ impl Plait {
         self.remote_browser_for_automation = false;
         self.remote_listing = None;
         self.automation_form = None;
+        self.machines.add = None;
         self.folder_prompt = None;
         self.pending_anchor = None;
         if self.settings_open
@@ -890,6 +892,7 @@ impl Plait {
         self.cancel_harness_path();
         if page.is_some() {
             self.automation_form = None;
+            self.machines.add = None;
             self.remote_browser_for_automation = false;
         }
         if page.is_some() && !self.settings_open {
@@ -1445,6 +1448,7 @@ impl Render for Plait {
             .track_focus(&self.focus)
             .map(|root| self.settings_shortcuts(root, cx))
             .map(|root| self.automation_form_shortcuts(root, cx))
+            .map(|root| self.add_machine_shortcuts(root, cx))
             .on_action(cx.listener(Self::open_repository))
             .on_action(cx.listener(Self::refresh))
             .on_action(
@@ -1885,6 +1889,9 @@ impl Render for Plait {
             })
             .when(self.automation_form.is_some(), |el| {
                 el.child(self.automation_form_modal(window, cx))
+            })
+            .when(self.machines.add.is_some(), |el| {
+                el.child(self.add_machine_sheet(window, cx))
             })
             // Pickers remain above Settings and the automation form.
             .when_some(self.overlay.as_ref(), |el, overlay| {
