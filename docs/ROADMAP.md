@@ -40,8 +40,8 @@ for evidence and limits.
   app's machine list on this Mac for suggestions, and keeps a link to each
   saved machine for its state. Step 28, the name in the header, the message
   box and the window title, is built. Step 34's sheet, which checks a
-  machine before saving it, is built; its suggestions, and renaming or
-  editing a saved machine, are not yet.
+  machine before saving it, and its suggestions are built; renaming or
+  editing a saved machine is not yet.
 - Make an automation's runs readable and its form plain: the card shows its
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the

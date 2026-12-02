@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 use plait_client::{
     host::Client,
     machine_add::{Check, CheckState, Flow, Line, Next, Reached, Typed, Via},
+    machine_suggestions::{self, Known, Source},
     machines::Transport,
     remote::{install, ssh::SshOptions, tailnet},
     update,
@@ -57,6 +58,8 @@ pub(super) struct AddMachine {
     pub(super) error: Option<String>,
     /// The link the last check opened, so switching does not open another.
     client: Option<Held<Client>>,
+    /// SSH aliases and Tailscale machines read on this Mac, to suggest.
+    pub(super) known: Known,
     /// Opened from Settings → Machines, which returns when the sheet closes.
     from_settings: bool,
     restore: Option<FocusHandle>,
@@ -242,13 +245,97 @@ impl Plait {
             flow: Flow::default(),
             error: None,
             client: None,
+            known: Known::default(),
             from_settings,
             restore,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         });
         self.cover_workspace(window, cx);
+        self.read_machine_suggestions(cx);
         cx.notify();
+    }
+
+    /// Reads the SSH configuration and Tailscale's list in the background.
+    /// Scenes set what is known themselves.
+    fn read_machine_suggestions(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let task = cx
+            .background_executor()
+            .spawn(async { machine_suggestions::read() });
+        cx.spawn(async move |this, cx| {
+            let known = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // What is read does not depend on which sheet asked.
+                if let Some(sheet) = this.machines.add.as_mut() {
+                    sheet.known = known;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Machines to offer under the field, until the checks start.
+    fn add_machine_suggestions(
+        &self,
+        sheet: &AddMachine,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if sheet.flow.started() {
+            return None;
+        }
+        let typed = sheet.machine.read(cx).text().to_owned();
+        let mut offered =
+            machine_suggestions::suggest(&sheet.known, &self.preferences.value.machines, &typed);
+        // An SSH alias means nothing to a direct Tailscale connection.
+        if sheet.via == Via::Tailnet {
+            offered.retain(|suggestion| suggestion.source == Source::Tailscale);
+        }
+        if offered.is_empty() {
+            return None;
+        }
+        let chips = offered.into_iter().enumerate().map(|(index, suggestion)| {
+            let machine = suggestion.machine.clone();
+            button(("add-machine-suggestion", index), "")
+                .aria_label(format!("{}, {}", suggestion.machine, suggestion.detail))
+                .h(px(24.))
+                .px(px(8.))
+                .gap(px(6.))
+                .border_color(rgb(colors().border))
+                .text_size(px(TYPE_META_SIZE))
+                .child(
+                    div()
+                        .text_color(rgb(colors().text))
+                        .child(suggestion.machine),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(colors().subtle))
+                        .child(suggestion.detail),
+                )
+                .on_activate(cx, move |this, window, cx| {
+                    let Some(sheet) = this.machines.add.as_ref() else {
+                        return;
+                    };
+                    let field = sheet.machine.clone();
+                    field.update(cx, |field, cx| field.set_text(&machine, cx));
+                    window.focus(&field.focus_handle(cx), cx);
+                })
+        });
+        Some(
+            row()
+                .id("add-machine-suggestions")
+                .role(Role::Group)
+                .aria_label("Suggestions")
+                .audited()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(chips)
+                .into_any_element(),
+        )
     }
 
     /// Closes the sheet and saves nothing. A check still running is dropped
@@ -767,7 +854,8 @@ impl Plait {
                             Via::Ssh => "A host name, user@host, or an alias from your SSH config. Plait uses your own SSH keys and never asks for a password.",
                             Via::Tailnet => "The machine's Tailscale name or address.",
                         },
-                    )),
+                    ))
+                    .children(self.add_machine_suggestions(sheet, cx)),
             )
             .child(self.add_machine_options(sheet, cx));
         if !lines.is_empty() {

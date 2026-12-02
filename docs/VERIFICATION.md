@@ -156,6 +156,14 @@ that the application's frame or latency goals are met.
   over SSH, the 15-second limit, installing from the sheet, and switching
   on the link the sheet opened are unverified, as are the native sheet,
   its focus, and VoiceOver.
+- The sheet's suggestions have a headless `machine-add-suggestions-*` scene
+  and tests of the SSH configuration parser (patterns, quoting, `Include`
+  inside and outside `~/.ssh`, links, the size, depth and count limits), the
+  Tailscale list parser, a command that does not answer, and matching what
+  is typed. Clicking a suggestion is checked to type it. The Tailscale list
+  was read once by hand on Linux with the `tailscale` command; reading it
+  from the Tailscale app on a Mac, and a real `~/.ssh/config`, are
+  unverified.
 - Sidebar card scenes cover the state words, the worktree branch, missing
   metadata, selection and hover, inline rename, both menus, archived threads,
   folded and missing projects, and scrolling 300 threads across six projects.
