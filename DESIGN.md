@@ -697,7 +697,7 @@ its runs. [Automations](docs/AUTOMATIONS.md) holds the behaviour and the
 host contract; these steps change presentation only, except where step 32
 says otherwise.
 
-### Card — Planned (step 31)
+### Card — Built (step 31)
 
 An automation's card uses the thread's marks, because its runs are turns of
 one thread.
@@ -714,9 +714,16 @@ one thread.
 - The receipt the host calls `queued` is shown as `Started`: it means the
   host accepted the run.
 - The folder moves to hover text, which keeps everything it holds today.
+- A paused automation's reason, when the host gave one, is the line under
+  line 2, in sand. A thread the thread list has not read yet is drawn as
+  one with nothing new.
 - The card menu, and right-click: `Run now`, `Pause` or `Resume`, `Edit…`,
   `Delete…`, with the checks and words the thread's strip uses. A card whose
-  set-up failed offers `Delete…` and `Edit and try again…`.
+  set-up failed offers `Delete…` and `Edit and try again…`, and opens that
+  menu when chosen, having no thread to open. `Edit and try again…` opens a
+  new form with the failed set-up's settings, nothing fixed; creating it
+  deletes the failed one. `Delete…` asks under the card unless the
+  automation's thread is open, where the strip asks.
 
 ### Runs — Planned (step 32)
 
@@ -1628,7 +1635,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 31. Automation card
 
-- The card in [Card](#card--planned-step-31): the thread's mark and word,
+- The card in [Card](#card--built-step-31): the thread's mark and word,
   the schedule in words on line 2, `Started` for an accepted run, and the
   card menu.
 - State and words live in `plait-client/src/automations.rs` with tests; the

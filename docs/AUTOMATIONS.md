@@ -15,8 +15,25 @@ For timer requests, see [Background requests (built)](HOST.md#background-request
 ## What a person sees
 
 The sidebar has a second section, **Automations**, below **Projects**. Each
-automation is one thread with a card that shows its name, where it works, its
-next run, and how its last run ended.
+automation is one thread, and its card is drawn like a thread's:
+
+- The mark and the word on the first line are the thread's: working, `Approve`,
+  `Failed`, `Interrupted`, or `Done` for a finished run you have not read. A
+  thread with nothing new has a hollow mark and no word. While the host sets
+  an automation up the word is `Preparing`; if set-up failed it is `Failed`,
+  with the reason under the name.
+- The second line is the schedule in words and the next run. A paused
+  automation says `Paused` there, and why on the line below.
+- The third line is the latest run as the host recorded it: `Started 6m ago`,
+  `Skipped:` and the reason, or `Missed`. `Started` means the host accepted
+  the run; how its turn ended is in the thread.
+- Hover text adds the folder it works in and the time zone.
+
+The **⋯** button on a card, or a right-click, opens **Run now**, **Pause** or
+**Resume**, **Edit…** and **Delete…** without opening the thread. A card
+whose set-up failed offers **Edit and try again…**, which opens a new form
+with the same settings and removes the failed one once the new one is
+created, and **Delete…**.
 
 An automation has:
 
@@ -32,7 +49,8 @@ An automation has:
   and weekly schedules, and 12 hours for a one-time run.
 
 Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
-**Delete**. A new automation starts paused until you press **Create**.
+**Delete**, on the card's menu and at the top of its thread. A new automation
+starts paused until you press **Create**.
 
 ### Each run is a turn
 
@@ -103,8 +121,8 @@ approval card appears in the automation's thread, and the thread shows in
 **Needs you** with an alert. Nothing is lost.
 
 While a run waits, or is still working, a scheduled run that falls due is
-skipped. The skip is recorded on the card ("skipped: previous run still
-waiting"). Runs never overlap.
+skipped. The card's third line records the skip and the host's reason. Runs
+never overlap.
 
 Finished runs mark the thread unread and raise the usual thread alert. Failed
 and interrupted runs show in **Needs you**.

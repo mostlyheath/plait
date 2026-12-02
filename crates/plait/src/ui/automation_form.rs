@@ -114,6 +114,9 @@ pub(super) struct AutomationForm {
     pub(super) submit_error: Option<(String, bool)>,
     /// The automation this form edits; `None` when it creates one.
     pub(super) editing: Option<String>,
+    /// The automation whose set-up failed and that this form tries again.
+    /// Creating the new one deletes it.
+    pub(super) replaces: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -334,6 +337,28 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_saved_automation(id, false, window, cx);
+    }
+
+    /// Opens a new form filled from an automation whose set-up failed.
+    /// Nothing is fixed, because set-up never bound a thread; creating the
+    /// new automation deletes the failed one.
+    pub(super) fn open_automation_retry(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_saved_automation(id, true, window, cx);
+    }
+
+    fn open_saved_automation(
+        &mut self,
+        id: String,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.automations.supported {
             return;
         }
@@ -377,7 +402,11 @@ impl Plait {
         let Some(form) = &mut self.automation_form else {
             return;
         };
-        form.editing = Some(id);
+        if retry {
+            form.replaces = Some(id);
+        } else {
+            form.editing = Some(id);
+        }
         form.mode_edited = true;
         form.approval_edited = true;
         form.thinking_edited = true;
@@ -701,6 +730,7 @@ impl Plait {
             submit_generation: 0,
             submit_error: None,
             editing: None,
+            replaces: None,
             _subscriptions: subscriptions,
         });
 
@@ -1960,12 +1990,21 @@ impl Plait {
                     this.automations.apply_summary(epoch, summary);
                     this.automations.collapsed = false;
                     this.navigation.invalidate_rows();
-                    if this
+                    let form = this
                         .automation_form
                         .as_ref()
-                        .is_some_and(|form| form.submit_generation == generation)
-                    {
+                        .filter(|form| form.submit_generation == generation);
+                    let replaced = form.and_then(|form| form.replaces.clone());
+                    if form.is_some() {
                         this.close_automation_form(true, window, cx);
+                    }
+                    // Only a set-up that is still failed is cleared away.
+                    if let Some(old) = replaced.filter(|old| {
+                        this.automations.by_id(old).is_some_and(|item| {
+                            item.summary.state == plait_client::host::automations::State::Failed
+                        })
+                    }) {
+                        this.delete_automation(old, cx);
                     }
                     this.refresh_automations(cx);
                 } else {

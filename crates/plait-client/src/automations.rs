@@ -1,13 +1,19 @@
 //! GPUI-free automations view models, formatting, and state transitions.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
 
 use crate::{
-    host::automations::{
-        Definition, DetailReply, LastResult, Occurrence, OccurrenceOutcome, Schedule, State,
-        Summary,
+    host::{
+        ThreadSummary,
+        automations::{
+            Definition, DetailReply, LastResult, Occurrence, OccurrenceOutcome, Schedule, State,
+            Summary,
+        },
     },
-    navigation,
+    navigation::{self, ThreadRowState},
 };
 
 /// Combined sidebar and header view model for one host automation.
@@ -433,6 +439,137 @@ impl AutomationsState {
     }
 }
 
+/// The mark at the left of an automation's card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardMark {
+    /// Its thread's state, drawn as a thread card draws it: an automation's
+    /// runs are turns of one thread.
+    Thread(ThreadRowState),
+    Preparing,
+    SetupFailed,
+    Unsupported,
+}
+
+/// The first line of an automation's card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardFace {
+    pub mark: CardMark,
+    /// Drawn at the right, only when there is something to act on or wait for.
+    pub word: Option<&'static str>,
+    /// The state in words for the accessible name.
+    pub spoken: &'static str,
+    /// Whether the name is drawn in emphasis text.
+    pub emphasis: bool,
+}
+
+/// `thread` is the automation's thread when the thread list holds it. A
+/// thread the list has not read yet is drawn as one with nothing new.
+pub fn card_face(
+    item: &AutomationItem,
+    thread: Option<&ThreadSummary>,
+    unread: &BTreeSet<String>,
+) -> CardFace {
+    let fixed = |mark, word: &'static str, emphasis| CardFace {
+        mark,
+        word: Some(word),
+        spoken: word,
+        emphasis,
+    };
+    if !item.supported() {
+        return fixed(CardMark::Unsupported, "Unsupported", false);
+    }
+    match item.summary.state {
+        State::Unsupported => fixed(CardMark::Unsupported, "Unsupported", false),
+        State::Preparing => fixed(CardMark::Preparing, "Preparing", true),
+        State::Failed => fixed(CardMark::SetupFailed, "Failed", true),
+        State::Active | State::Paused => {
+            let state = thread.map_or(ThreadRowState::Other, |thread| {
+                navigation::card_state(thread, unread)
+            });
+            CardFace {
+                mark: CardMark::Thread(state),
+                word: state.card_word(),
+                spoken: thread.map_or("No runs yet", |thread| state.spoken(thread)),
+                emphasis: !matches!(state, ThreadRowState::Queued(_) | ThreadRowState::Other),
+            }
+        }
+    }
+}
+
+/// Which of an automation's actions can run now, and the hover text that
+/// says what each does or why it cannot. The card menu and the strip at the
+/// top of the automation's thread share these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionChecks {
+    pub paused: bool,
+    /// Run now, Pause and Resume.
+    pub can_schedule: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    /// Set-up failed and the saved settings can fill a new form.
+    pub can_retry: bool,
+    pub run_tip: &'static str,
+    pub pause_tip: &'static str,
+    pub edit_tip: &'static str,
+    pub delete_tip: &'static str,
+}
+
+pub fn action_checks(item: &AutomationItem, connected: bool, busy: bool) -> ActionChecks {
+    let state = item.summary.state;
+    let paused = state == State::Paused;
+    let ready = item.supported() && connected && !busy;
+    let can_schedule = ready && matches!(state, State::Active | State::Paused);
+    let blocked = if !item.supported() {
+        Some("This automation requires a newer client.")
+    } else if !connected {
+        Some("Reconnect to the host to manage this automation.")
+    } else if busy {
+        Some("Waiting for the previous automation action to finish.")
+    } else if state == State::Preparing {
+        Some("Automation is still preparing.")
+    } else if state == State::Failed {
+        Some("Automation placement failed.")
+    } else {
+        None
+    };
+    let editable = item
+        .definition
+        .as_ref()
+        .is_some_and(|definition| crate::automation_form::edit_fields(definition).is_some());
+    let not_editable = (!editable).then_some(if item.definition.is_some() {
+        "This automation's schedule needs a newer Plait to edit."
+    } else {
+        "Loading this automation's saved settings."
+    });
+    ActionChecks {
+        paused,
+        can_schedule,
+        can_edit: can_schedule && editable,
+        can_delete: ready && state != State::Preparing,
+        can_retry: ready && state == State::Failed && editable,
+        run_tip: blocked.unwrap_or("Start a run now using this automation's saved instructions."),
+        pause_tip: blocked.unwrap_or(if paused {
+            "Resume scheduled runs for this automation."
+        } else {
+            "Pause future scheduled runs. Any turn already running keeps going."
+        }),
+        edit_tip: blocked
+            .or(not_editable)
+            .unwrap_or("Change the name, instructions, schedule, model or permissions."),
+        delete_tip: if !item.supported() {
+            "This automation requires a newer client."
+        } else if !connected {
+            "Reconnect to the host to delete this automation."
+        } else if busy {
+            "Waiting for the previous automation action to finish."
+        } else if state == State::Preparing {
+            "Wait for preparation to finish before deleting."
+        } else {
+            "Delete this automation. The thread and its history stay as an ordinary thread."
+        },
+    }
+}
+
 pub fn state_label(state: State) -> &'static str {
     match state {
         State::Active => "Active",
@@ -446,7 +583,8 @@ pub fn state_label(state: State) -> &'static str {
 pub fn outcome_label(outcome: OccurrenceOutcome) -> &'static str {
     match outcome {
         OccurrenceOutcome::Pending => "Pending",
-        OccurrenceOutcome::Queued => "Queued",
+        // The host's `queued` means it accepted the run.
+        OccurrenceOutcome::Queued => "Started",
         OccurrenceOutcome::Skipped => "Skipped",
         OccurrenceOutcome::Paused => "Paused",
         OccurrenceOutcome::Failed => "Failed",
@@ -550,7 +688,7 @@ pub fn format_next_run(next_run: Option<u64>, now_ms: u64) -> Option<String> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastResultText {
-    /// Short card summary, e.g. `Queued · 6m` or `Skipped · 2h`.
+    /// The card's line, e.g. `Started 6m ago` or `Skipped: Checkout is busy. · 2h ago`.
     pub compact: String,
     /// Full description including host detail when present.
     pub full: String,
@@ -567,10 +705,18 @@ pub fn format_last_result(last: Option<&LastResult>, now_ms: u64) -> Option<Last
         .as_deref()
         .map(str::trim)
         .filter(|text| !text.is_empty());
-    let compact = if age.is_empty() {
-        label.to_owned()
-    } else {
-        format!("{label} · {age}")
+    let when = match age.as_str() {
+        "" => None,
+        "now" => Some("just now".to_owned()),
+        age => Some(format!("{age} ago")),
+    };
+    let compact = match (last.outcome, detail, when) {
+        // Not decided yet, so it has no time of its own to give.
+        (OccurrenceOutcome::Pending, ..) => "Starting…".to_owned(),
+        (_, Some(detail), Some(when)) => format!("{label}: {detail} · {when}"),
+        (_, Some(detail), None) => format!("{label}: {detail}"),
+        (_, None, Some(when)) => format!("{label} {when}"),
+        (_, None, None) => label.to_owned(),
     };
     let full = match (detail, age.is_empty()) {
         (Some(detail), false) => format!("{label}: {detail} ({age})"),
@@ -699,8 +845,157 @@ mod tests {
             detail: Some("Checkout is busy.".into()),
         };
         let formatted = format_last_result(Some(&skipped), now).unwrap();
-        assert_eq!(formatted.compact, "Skipped · 10m");
+        assert_eq!(formatted.compact, "Skipped: Checkout is busy. · 10m ago");
         assert_eq!(formatted.full, "Skipped: Checkout is busy. (10m)");
+
+        // The host's `queued` receipt means the run was accepted.
+        let line = |outcome, age_ms| {
+            let last = LastResult {
+                due: now - age_ms,
+                outcome,
+                detail: None,
+            };
+            format_last_result(Some(&last), now).unwrap().compact
+        };
+        assert_eq!(
+            line(OccurrenceOutcome::Queued, 6 * 60_000),
+            "Started 6m ago"
+        );
+        assert_eq!(line(OccurrenceOutcome::Queued, 5_000), "Started just now");
+        assert_eq!(
+            line(OccurrenceOutcome::Missed, 2 * 3_600_000),
+            "Missed 2h ago"
+        );
+        assert_eq!(line(OccurrenceOutcome::Pending, 5_000), "Starting…");
+    }
+
+    fn thread(status: crate::host::ThreadStatus) -> ThreadSummary {
+        ThreadSummary {
+            id: "thr-1".into(),
+            checkout: "/code/forecast".into(),
+            status,
+            created_at: Some(1),
+            updated_at: Some(2),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_card_takes_its_mark_and_word_from_its_thread() {
+        use crate::host::ThreadStatus;
+        let unread = BTreeSet::from(["thr-1".to_owned()]);
+        let none = BTreeSet::new();
+        let active = AutomationItem::from_summary(sample_summary("a", State::Active));
+        let face = |status, unread: &BTreeSet<String>| {
+            let face = card_face(&active, Some(&thread(status)), unread);
+            (face.mark, face.word, face.spoken, face.emphasis)
+        };
+        use ThreadRowState::*;
+        assert_eq!(
+            face(ThreadStatus::Running, &none),
+            (CardMark::Thread(Working), None, "Working", true)
+        );
+        assert_eq!(
+            face(ThreadStatus::AwaitingApproval, &none),
+            (
+                CardMark::Thread(Approval),
+                Some("Approve"),
+                "Needs approval",
+                true
+            )
+        );
+        assert_eq!(
+            face(ThreadStatus::Error, &none),
+            (CardMark::Thread(Failed), Some("Failed"), "Failed", true)
+        );
+        assert_eq!(
+            face(ThreadStatus::Idle, &unread),
+            (CardMark::Thread(FinishedUnread), Some("Done"), "Done", true)
+        );
+        assert_eq!(
+            face(ThreadStatus::Idle, &none),
+            (CardMark::Thread(Other), None, "Done", false)
+        );
+
+        // A paused automation keeps its thread's mark; the card says Paused on its second line.
+        let paused = AutomationItem::from_summary(sample_summary("a", State::Paused));
+        assert_eq!(
+            card_face(&paused, Some(&thread(ThreadStatus::Running)), &none).mark,
+            CardMark::Thread(Working)
+        );
+        // A thread the list has not read yet is not given a state it may not have.
+        let unknown = card_face(&active, None, &none);
+        assert_eq!(unknown.mark, CardMark::Thread(Other));
+        assert_eq!((unknown.word, unknown.spoken), (None, "No runs yet"));
+
+        for (state, mark, word) in [
+            (State::Preparing, CardMark::Preparing, "Preparing"),
+            (State::Failed, CardMark::SetupFailed, "Failed"),
+            (State::Unsupported, CardMark::Unsupported, "Unsupported"),
+        ] {
+            let item = AutomationItem::from_summary(sample_summary("a", state));
+            // The thread's state never hides that set-up is unfinished.
+            let face = card_face(&item, Some(&thread(ThreadStatus::Running)), &none);
+            assert_eq!((face.mark, face.word), (mark, Some(word)));
+        }
+    }
+
+    #[test]
+    fn actions_follow_the_automation_and_the_connection() {
+        let mut item = AutomationItem::from_summary(sample_summary("a1", State::Active));
+        // Edit waits for the saved settings.
+        let loading = action_checks(&item, true, false);
+        assert!(loading.can_schedule && loading.can_delete && !loading.can_edit);
+        assert_eq!(
+            loading.edit_tip,
+            "Loading this automation's saved settings."
+        );
+
+        item.apply_detail(sample_detail(State::Active));
+        let ready = action_checks(&item, true, false);
+        assert!(ready.can_schedule && ready.can_edit && ready.can_delete && !ready.can_retry);
+        assert!(!ready.paused);
+        assert!(ready.pause_tip.starts_with("Pause future scheduled runs"));
+
+        for (connected, busy, reason) in [
+            (
+                false,
+                false,
+                "Reconnect to the host to manage this automation.",
+            ),
+            (
+                true,
+                true,
+                "Waiting for the previous automation action to finish.",
+            ),
+        ] {
+            let checks = action_checks(&item, connected, busy);
+            assert!(!checks.can_schedule && !checks.can_edit && !checks.can_delete);
+            assert_eq!(checks.run_tip, reason);
+        }
+
+        item.apply_detail(sample_detail(State::Paused));
+        let paused = action_checks(&item, true, false);
+        assert!(paused.paused && paused.can_schedule);
+        assert_eq!(
+            paused.pause_tip,
+            "Resume scheduled runs for this automation."
+        );
+
+        // A failed set-up can be deleted or tried again, never run.
+        item.apply_detail(sample_detail(State::Failed));
+        let failed = action_checks(&item, true, false);
+        assert!(!failed.can_schedule && !failed.can_edit);
+        assert!(failed.can_delete && failed.can_retry);
+        assert!(!action_checks(&item, false, false).can_retry);
+
+        item.apply_detail(sample_detail(State::Preparing));
+        let preparing = action_checks(&item, true, false);
+        assert!(!preparing.can_schedule && !preparing.can_delete && !preparing.can_retry);
+        assert_eq!(
+            preparing.delete_tip,
+            "Wait for preparation to finish before deleting."
+        );
     }
 
     #[test]

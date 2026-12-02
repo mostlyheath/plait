@@ -2,12 +2,17 @@
 //!
 //! All socket I/O runs on the background executor; render reads only cached state.
 
-use super::{Plait, navigation::now_ms, theme::*, thread_controls::TextTooltip};
+use super::{
+    Plait,
+    navigation::{anchored_row_menu, card_mark, now_ms},
+    theme::*,
+    thread_controls::TextTooltip,
+};
 use gpui::{prelude::*, *};
 use plait_client::{
     automations::{
-        AutomationItem, format_last_result, format_next_run, outcome_label, schedule_with_zone,
-        schedule_words, state_label,
+        AutomationItem, CardMark, action_checks, card_face, format_last_result, format_next_run,
+        outcome_label, schedule_with_zone, schedule_words, state_label,
     },
     host::{
         self,
@@ -48,6 +53,30 @@ fn state_mark(state: State, color: u32, connected: bool) -> AnyElement {
     }
 }
 
+fn face_color(mark: CardMark, selected: bool) -> u32 {
+    match mark {
+        CardMark::Thread(state) => thread_row_colors(state, selected).0,
+        CardMark::Preparing => colors().blue,
+        CardMark::SetupFailed => colors().red,
+        CardMark::Unsupported => colors().subtle,
+    }
+}
+
+fn face_mark(mark: CardMark, color: u32, connected: bool) -> AnyElement {
+    match mark {
+        CardMark::Thread(state) => card_mark(state, color, px(7.), connected),
+        CardMark::Preparing if connected => running_mark(px(13.)).into_any_element(),
+        CardMark::Preparing | CardMark::SetupFailed | CardMark::Unsupported => {
+            dot(color).size(px(7.)).into_any_element()
+        }
+    }
+}
+
+/// The menu a card's `automation-actions` button and right-click open.
+fn card_menu_id(id: &str) -> String {
+    format!("automation:{id}")
+}
+
 fn detail_line() -> Div {
     row()
         .pl(px(15.))
@@ -57,11 +86,21 @@ fn detail_line() -> Div {
         .text_color(rgb(colors().subtle))
 }
 
+fn reason_line(index: usize, reason: String, tint: u32) -> Div {
+    detail_line().text_color(rgb(tint)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(a11y_text(("automation-reason", index), reason)),
+    )
+}
+
 fn occurrence_note(outcome: OccurrenceOutcome, detail: Option<&str>) -> (String, bool) {
     let detail = detail.map(str::trim).filter(|text| !text.is_empty());
     match outcome {
         OccurrenceOutcome::Pending => ("Run requested…".into(), false),
-        OccurrenceOutcome::Queued => ("Run queued.".into(), false),
+        OccurrenceOutcome::Queued => ("Run started.".into(), false),
         OccurrenceOutcome::Skipped => (
             detail.map_or_else(|| "Run skipped.".into(), |d| format!("Skipped: {d}")),
             false,
@@ -225,13 +264,8 @@ impl Plait {
             State::Preparing => {
                 self.refresh_automations(cx);
             }
-            State::Failed => {
-                let next =
-                    (self.automations.confirm_delete.as_deref() != Some(id.as_str())).then_some(id);
-                self.automations.set_confirm_delete(next);
-                self.navigation.invalidate_rows();
-                cx.notify();
-            }
+            // Set-up never made a thread to open; offer what can be done instead.
+            State::Failed => self.open_row_menu(card_menu_id(&id), window, cx),
             State::Active | State::Paused => {
                 if let Some(thread_id) = item.effective_thread_id().map(str::to_owned) {
                     self.refresh_automation_detail(id, cx);
@@ -528,7 +562,7 @@ impl Plait {
         .detach();
     }
 
-    fn delete_automation(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn delete_automation(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.host.connection.connected {
             return;
         }
@@ -711,41 +745,50 @@ impl Plait {
         let now = now_ms();
         let id = item.summary.id.clone();
         let state = item.summary.state;
-        let state_word = state_label(state);
-        let state_color = state_tint(state);
+        let connected = self.host.connection.connected;
+        let thread = item
+            .effective_thread_id()
+            .and_then(|thread| self.thread_index(thread))
+            .map(|index| &self.host.connection.threads()[index]);
+        let face = card_face(item, thread, &self.lists().unread);
+        let selected = item
+            .effective_thread_id()
+            .is_some_and(|tid| self.host.thread.selected.as_deref() == Some(tid));
+        let mark_color = face_color(face.mark, selected);
+        let paused = state == State::Paused;
         let pause_reason = item.effective_pause_reason().map(str::to_owned);
         let error = item.effective_error().map(str::to_owned);
-        let reason_line = error
-            .as_deref()
-            .map(|text| (text.to_owned(), palette.red))
-            .or_else(|| {
-                pause_reason
-                    .as_deref()
-                    .map(|text| (text.to_owned(), palette.amber))
-            });
         let schedule_short = schedule_words(&item.summary.schedule);
         let schedule_full = schedule_with_zone(&item.summary.schedule);
         let target = item.summary.target_path.display().to_string();
         let next_run = format_next_run(item.summary.next_run, now);
         let last_result = format_last_result(item.summary.last_result.as_ref(), now);
-        let selected = item
-            .effective_thread_id()
-            .is_some_and(|tid| self.host.thread.selected.as_deref() == Some(tid));
-        let emphasis = state != State::Paused || pause_reason.is_some();
-        let confirming_failed = state == State::Failed
-            && self.automations.confirm_delete.as_deref() == Some(id.as_str());
-        let busy = self.automations.busy.is_some();
-        let can_delete = item.supported() && self.host.connection.connected && !busy;
+        let has_menu = item.supported();
+        let menu_id = card_menu_id(&id);
+        let menu_open = self.navigation.menu.as_ref() == Some(&menu_id);
+        // The strip at the top of an open automation's thread asks instead.
+        let confirming =
+            !selected && self.automations.confirm_delete.as_deref() == Some(id.as_str());
+        let can_delete = action_checks(item, connected, self.automations.busy.is_some()).can_delete;
+        let alert = self
+            .automations
+            .note
+            .as_ref()
+            .filter(|(owner, _, is_error)| !selected && *is_error && owner == &id)
+            .map(|(_, message, _)| message.clone());
 
-        let mut tooltip_parts = vec![format!("{} · {}", item.summary.name, state_word)];
-        if let Some(reason) = &pause_reason {
-            tooltip_parts.push(format!("Paused: {reason}"));
+        let mut tooltip_parts = vec![format!("{} · {}", item.summary.name, face.spoken)];
+        if paused {
+            tooltip_parts.push(match &pause_reason {
+                Some(reason) => format!("Paused: {reason}"),
+                None => "Paused".into(),
+            });
         }
         if let Some(err) = &error {
             tooltip_parts.push(format!("Error: {err}"));
         }
         tooltip_parts.push(format!("Schedule: {schedule_full}"));
-        tooltip_parts.push(format!("Target: {target}"));
+        tooltip_parts.push(format!("Folder: {target}"));
         if let Some(next) = &next_run {
             tooltip_parts.push(next.clone());
         }
@@ -754,17 +797,17 @@ impl Plait {
         }
         let tooltip = tooltip_parts.join("\n");
 
-        let mut accessible = format!(
-            "Automation {} · {}. {}",
-            item.summary.name, state_word, schedule_short
-        );
-        if let Some(reason) = &pause_reason {
-            accessible.push_str(&format!(". {reason}"));
+        let mut accessible = format!("Automation {} · {}", item.summary.name, face.spoken);
+        if paused {
+            accessible.push_str(". Paused");
+            if let Some(reason) = &pause_reason {
+                accessible.push_str(&format!(": {reason}"));
+            }
         }
         if let Some(err) = &error {
             accessible.push_str(&format!(". {err}"));
         }
-        accessible.push_str(&format!(". Target {target}"));
+        accessible.push_str(&format!(". {schedule_short}. Folder {target}"));
         if let Some(next) = &next_run {
             accessible.push_str(&format!(". {next}"));
         }
@@ -774,11 +817,26 @@ impl Plait {
 
         let open_id = id.clone();
         let delete_id = id.clone();
+        let context_id = menu_id.clone();
+        let actions_id = menu_id.clone();
+        let group = SharedString::from(format!("automation-card-{index}"));
 
         column()
             .id(("automation-item", index))
             .w_full()
             .pb(px(2.))
+            .relative()
+            .group(group.clone())
+            .when(has_menu, |el| {
+                el.capture_any_mouse_down(cx.listener(
+                    move |this, event: &MouseDownEvent, window, cx| {
+                        if event.button == MouseButton::Right {
+                            this.open_row_menu(context_id.clone(), window, cx);
+                            window.prevent_default();
+                        }
+                    },
+                ))
+            })
             .child(
                 nav_row(("automation-card", index), accessible, selected)
                     .role(Role::TreeItem)
@@ -803,42 +861,49 @@ impl Plait {
                         row()
                             .line_height(px(16.))
                             .gap(px(2.))
-                            .child(row().w(px(13.)).justify_center().flex_shrink_0().child(
-                                state_mark(state, state_color, self.host.connection.connected),
-                            ))
+                            // Room for the actions button, as on a thread card.
+                            .when(has_menu, |el| el.pr(px(19.)))
+                            .child(
+                                row()
+                                    .w(px(13.))
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(face_mark(face.mark, mark_color, connected)),
+                            )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(12.))
-                                    .when(emphasis, |el| {
+                                    .when(face.emphasis, |el| {
                                         el.text_color(rgb(palette.strong))
                                             .font_weight(FontWeight::MEDIUM)
                                     })
-                                    .when(!emphasis, |el| el.text_color(rgb(palette.muted)))
+                                    .when(!face.emphasis, |el| el.text_color(rgb(palette.muted)))
                                     .child(item.summary.name.clone()),
                             )
-                            .child(
-                                tag(("automation-state", index), state_word, state_color)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .flex_shrink_0(),
-                            ),
+                            .when_some(face.word, |el, word| {
+                                el.child(
+                                    tag(("automation-state", index), word, mark_color)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .flex_shrink_0(),
+                                )
+                            }),
                     )
-                    .when_some(reason_line, |el, (reason, tint)| {
-                        el.child(
-                            detail_line().text_color(rgb(tint)).child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(a11y_text(("automation-reason", index), reason)),
-                            ),
-                        )
+                    // Why set-up failed comes before the schedule it never reached.
+                    .when_some(error, |el, reason| {
+                        el.child(reason_line(index, reason, palette.red))
                     })
                     .child(
                         detail_line()
                             .child(icon("clock").size(px(11.)).text_color(rgb(palette.subtle)))
+                            .when(paused, |el| {
+                                el.child(
+                                    tag(("automation-paused", index), "Paused", palette.amber)
+                                        .flex_shrink_0(),
+                                )
+                            })
                             .child(div().flex_1().min_w_0().truncate().child(schedule_short))
                             .when_some(next_run, |el, next| {
                                 el.child(
@@ -850,42 +915,66 @@ impl Plait {
                                 )
                             }),
                     )
-                    .child(
-                        detail_line()
-                            .child(icon("folder").size(px(11.)).text_color(rgb(palette.subtle)))
-                            .child(div().flex_1().min_w_0().truncate().child(target))
-                            .when_some(last_result, |el, last| {
-                                el.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_color(rgb(outcome_tint(last.outcome)))
-                                        .child(last.compact),
-                                )
-                            }),
-                    )
+                    .when_some(pause_reason, |el, reason| {
+                        el.child(reason_line(index, reason, palette.amber))
+                    })
+                    .when_some(last_result, |el, last| {
+                        el.child(
+                            detail_line()
+                                .text_color(rgb(outcome_tint(last.outcome)))
+                                .child(
+                                    div().flex_1().min_w_0().truncate().child(a11y_text(
+                                        ("automation-latest", index),
+                                        last.compact,
+                                    )),
+                                ),
+                        )
+                    })
                     .on_activate(cx, move |this, window, cx| {
                         this.open_automation(open_id.clone(), window, cx)
                     }),
             )
-            .when_some(
-                self.automations
-                    .note
-                    .as_ref()
-                    .filter(|(owner, _, error)| confirming_failed && *error && owner == &id),
-                |el, (_, message, _)| {
-                    el.child(
-                        tag(
-                            ("automation-delete-error", index),
-                            message.clone(),
-                            palette.red,
-                        )
-                        .id(("automation-delete-alert", index))
-                        .role(Role::Alert)
-                        .audited(),
+            .when(has_menu, |el| {
+                el.child(
+                    icon_button(
+                        ("automation-actions", index),
+                        "more",
+                        format!("Actions for {}", item.summary.name),
                     )
-                },
-            )
-            .when(confirming_failed, |el| {
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(4.))
+                    .size(px(20.))
+                    .opacity(if menu_open { 1. } else { 0. })
+                    .group_hover(group, |s| s.opacity(1.))
+                    .focus_visible(|s| focused_control(s).opacity(1.))
+                    .on_activate(cx, move |this, window, cx| {
+                        this.open_row_menu(actions_id.clone(), window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
+            // A zero-width anchor at the button's edge, as the thread menu uses.
+            .when(menu_open, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(27.))
+                        .right(px(4.))
+                        .child(self.automation_menu(&id, cx)),
+                )
+            })
+            .when_some(alert, |el, message| {
+                el.child(
+                    tag(("automation-card-error", index), message, palette.red)
+                        .id(("automation-card-alert", index))
+                        .role(Role::Alert)
+                        .pl(px(23.))
+                        .pr(px(8.))
+                        .audited(),
+                )
+            })
+            .when(confirming, |el| {
                 el.child(
                     row()
                         .pl(px(23.))
@@ -894,7 +983,7 @@ impl Plait {
                         .gap_1()
                         .child(
                             toned_button(
-                                ("automation-failed-delete-confirm", index),
+                                ("automation-card-delete-confirm", index),
                                 "Delete",
                                 Tone::Filled,
                             )
@@ -908,7 +997,7 @@ impl Plait {
                             }),
                         )
                         .child(
-                            button(("automation-failed-delete-cancel", index), "Cancel")
+                            button(("automation-card-delete-cancel", index), "Cancel")
                                 .h(px(22.))
                                 .on_activate(cx, |this, _, cx| {
                                     this.automations.set_confirm_delete(None);
@@ -919,6 +1008,120 @@ impl Plait {
                 )
             })
             .into_any_element()
+    }
+
+    /// A card's actions, with the checks and hover text of the strip at the
+    /// top of the automation's thread.
+    fn automation_menu(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.automations.by_id(id) else {
+            return div().into_any_element();
+        };
+        let checks = action_checks(
+            item,
+            self.host.connection.connected,
+            self.automations.busy.is_some(),
+        );
+        let failed = item.summary.state == State::Failed;
+        let paused = checks.paused;
+        let entry =
+            |key: &'static str,
+             label: &'static str,
+             enabled: bool,
+             tip: &'static str,
+             first: bool,
+             action: fn(&mut Self, String, &mut Window, &mut Context<Self>)| {
+                let id = id.to_owned();
+                button(key, label)
+                    .when(first, |el| {
+                        el.when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
+                            el.track_focus(focus)
+                        })
+                    })
+                    .disabled(!enabled)
+                    .aria_description(tip)
+                    .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
+                    .when(enabled, |el| {
+                        el.on_activate(cx, move |this, window, cx| {
+                            this.dismiss_row_menu(window, cx);
+                            action(this, id.clone(), window, cx);
+                        })
+                    })
+            };
+        let ask_delete = |this: &mut Self, id: String, _: &mut Window, cx: &mut Context<Self>| {
+            this.automations.set_confirm_delete(Some(id));
+            this.navigation.invalidate_rows();
+            cx.notify();
+        };
+        let panel = self.row_menu_panel(card_menu_id(id), false, cx).child(
+            tag(
+                "automation-menu-title",
+                item.summary.name.clone(),
+                colors().strong,
+            )
+            .truncate(),
+        );
+        let panel = if failed {
+            panel
+                .child(entry(
+                    "automation-menu-retry",
+                    "Edit and try again…",
+                    checks.can_retry,
+                    if checks.can_retry {
+                        "Open a new form with these settings. Creating it removes this one."
+                    } else {
+                        checks.edit_tip
+                    },
+                    true,
+                    |this, id, window, cx| this.open_automation_retry(id, window, cx),
+                ))
+                .child(entry(
+                    "automation-menu-delete",
+                    "Delete…",
+                    checks.can_delete,
+                    checks.delete_tip,
+                    false,
+                    ask_delete,
+                ))
+        } else {
+            panel
+                .child(entry(
+                    "automation-menu-run",
+                    "Run now",
+                    checks.can_schedule,
+                    checks.run_tip,
+                    true,
+                    |this, id, _, cx| this.run_automation_now(id, cx),
+                ))
+                .child(entry(
+                    "automation-menu-pause",
+                    if paused { "Resume" } else { "Pause" },
+                    checks.can_schedule,
+                    checks.pause_tip,
+                    false,
+                    if paused {
+                        |this, id, _, cx| this.toggle_automation_pause(id, false, cx)
+                    } else {
+                        |this, id, _, cx| this.toggle_automation_pause(id, true, cx)
+                    },
+                ))
+                .child(entry(
+                    "automation-menu-edit",
+                    "Edit…",
+                    checks.can_edit,
+                    checks.edit_tip,
+                    false,
+                    |this, id, window, cx| this.open_automation_edit(id, window, cx),
+                ))
+                .child(entry(
+                    "automation-menu-delete",
+                    "Delete…",
+                    checks.can_delete,
+                    checks.delete_tip,
+                    false,
+                    ask_delete,
+                ))
+        };
+        anchored_row_menu(panel)
     }
 
     /// Compact header shown at the top of an automation's thread with schedule and controls.
@@ -942,65 +1145,18 @@ impl Plait {
             .filter(|(note_id, _, _)| note_id == &id)
             .map(|(_, message, is_error)| (message.clone(), *is_error));
 
-        let paused = state == State::Paused;
         let confirming = self.automations.confirm_delete.as_deref() == Some(id.as_str());
-        let busy = self.automations.busy.is_some();
         let connected = self.host.connection.connected;
-        let can_schedule_action = item.supported()
-            && connected
-            && !busy
-            && matches!(state, State::Active | State::Paused);
-        let can_delete = item.supported() && connected && !busy && state != State::Preparing;
-
-        let disabled_reason = if !item.supported() {
-            Some("This automation requires a newer client.")
-        } else if !connected {
-            Some("Reconnect to the host to manage this automation.")
-        } else if busy {
-            Some("Waiting for the previous automation action to finish.")
-        } else if state == State::Preparing {
-            Some("Automation is still preparing.")
-        } else if state == State::Failed {
-            Some("Automation placement failed.")
-        } else {
-            None
-        };
-
-        let run_tip = disabled_reason
-            .unwrap_or("Start a run now using this automation's saved instructions.")
-            .to_owned();
-        let pause_tip = disabled_reason
-            .unwrap_or(if paused {
-                "Resume scheduled runs for this automation."
-            } else {
-                "Pause future scheduled runs. Any turn already running keeps going."
-            })
-            .to_owned();
-        let editable = item.definition.as_ref().is_some_and(|definition| {
-            plait_client::automation_form::edit_fields(definition).is_some()
-        });
-        let can_edit = can_schedule_action && editable;
-        let edit_tip = disabled_reason
-            .or((!editable).then_some(if item.definition.is_some() {
-                "This automation's schedule needs a newer Plait to edit."
-            } else {
-                "Loading this automation's saved settings."
-            }))
-            .unwrap_or("Change the name, instructions, schedule, model or permissions.")
-            .to_owned();
+        let checks = action_checks(item, connected, self.automations.busy.is_some());
+        let paused = checks.paused;
+        let can_schedule_action = checks.can_schedule;
+        let can_edit = checks.can_edit;
+        let can_delete = checks.can_delete;
+        let run_tip = checks.run_tip;
+        let pause_tip = checks.pause_tip;
+        let edit_tip = checks.edit_tip;
+        let delete_tip = checks.delete_tip;
         let edit_id = id.clone();
-        let delete_tip = if !item.supported() {
-            "This automation requires a newer client."
-        } else if !connected {
-            "Reconnect to the host to delete this automation."
-        } else if busy {
-            "Waiting for the previous automation action to finish."
-        } else if state == State::Preparing {
-            "Wait for preparation to finish before deleting."
-        } else {
-            "Delete this automation. The thread and its history stay as an ordinary thread."
-        }
-        .to_owned();
 
         let run_id = id.clone();
         let toggle_id = id.clone();
@@ -1105,9 +1261,9 @@ impl Plait {
                                                 )
                                                 .h(px(24.))
                                                 .disabled(!can_schedule_action)
-                                                .aria_description(run_tip.clone())
+                                                .aria_description(run_tip)
                                                 .tooltip(move |_, cx| {
-                                                    cx.new(|_| TextTooltip(run_tip.clone())).into()
+                                                    cx.new(|_| TextTooltip(run_tip.into())).into()
                                                 })
                                                 .when(can_schedule_action, |el| {
                                                     el.on_activate(cx, move |this, _, cx| {
@@ -1122,9 +1278,9 @@ impl Plait {
                                                 )
                                                 .h(px(24.))
                                                 .disabled(!can_schedule_action)
-                                                .aria_description(pause_tip.clone())
+                                                .aria_description(pause_tip)
                                                 .tooltip(move |_, cx| {
-                                                    cx.new(|_| TextTooltip(pause_tip.clone()))
+                                                    cx.new(|_| TextTooltip(pause_tip.into()))
                                                         .into()
                                                 })
                                                 .when(can_schedule_action, |el| {
@@ -1141,9 +1297,9 @@ impl Plait {
                                                 button("automation-edit", "Edit")
                                                     .h(px(24.))
                                                     .disabled(!can_edit)
-                                                    .aria_description(edit_tip.clone())
+                                                    .aria_description(edit_tip)
                                                     .tooltip(move |_, cx| {
-                                                        cx.new(|_| TextTooltip(edit_tip.clone()))
+                                                        cx.new(|_| TextTooltip(edit_tip.into()))
                                                             .into()
                                                     })
                                                     .when(can_edit, |el| {
@@ -1161,9 +1317,9 @@ impl Plait {
                                                     .h(px(24.))
                                                     .text_color(rgb(palette.red))
                                                     .disabled(!can_delete)
-                                                    .aria_description(delete_tip.clone())
+                                                    .aria_description(delete_tip)
                                                     .tooltip(move |_, cx| {
-                                                        cx.new(|_| TextTooltip(delete_tip.clone()))
+                                                        cx.new(|_| TextTooltip(delete_tip.into()))
                                                             .into()
                                                     })
                                                     .when(can_delete, |el| {
