@@ -899,6 +899,7 @@ impl Plait {
             self.settings_restore = window.focused(cx);
         }
         self.navigation.menu = None;
+        self.machines.rename = None;
         self.settings_open = page.is_some();
         self.dismiss_tab_controls();
         self.cover_workspace(window, cx);

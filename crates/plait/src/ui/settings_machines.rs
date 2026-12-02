@@ -12,11 +12,19 @@ use plait_client::{
     },
 };
 
+/// A saved machine being renamed in its row.
+pub(super) struct MachineRename {
+    pub(super) id: MachineId,
+    pub(super) field: Entity<TextField>,
+    pub(super) error: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct MachinesUi {
     /// The Add machine sheet, while it is open.
     pub(super) add: Option<super::machine_add::AddMachine>,
     pub confirm_remove: Option<MachineId>,
+    pub(super) rename: Option<MachineRename>,
     /// The machine being connected to, while its SSH link starts.
     pub connecting: Option<MachineId>,
     /// What happened last, and whether it was a failure.
@@ -333,6 +341,60 @@ impl Plait {
         true
     }
 
+    /// Puts a name field in the machine's row. The entry is kept, so its
+    /// drafts and tabs stay with it.
+    pub(super) fn start_machine_rename(
+        &mut self,
+        id: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self
+            .preferences
+            .value
+            .machines
+            .get(&id)
+            .filter(|machine| machine.transport != Transport::Local)
+            .map(|machine| machine.name.clone())
+        else {
+            return;
+        };
+        let input = field("Machine name", "Name", cx);
+        input.update(cx, |input, cx| input.set_text(&name, cx));
+        window.focus(&input.focus_handle(cx), cx);
+        self.machines.confirm_remove = None;
+        self.machines.rename = Some(MachineRename {
+            id,
+            field: input,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn save_machine_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.machines.rename.as_mut() else {
+            return;
+        };
+        let name = rename.field.read(cx).text().trim().to_owned();
+        let mut value = self.preferences.value.clone();
+        if let Err(error) = value.machines.rename(&rename.id, name) {
+            rename.error = Some(error);
+            cx.notify();
+            return;
+        }
+        self.machines.rename = None;
+        self.set_preferences(value, PreferenceGroup::Machines, cx);
+        window.focus(&self.settings_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_machine_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.machines.rename.take().is_some() {
+            window.focus(&self.settings_focus, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn finish_machine_switch(
         &mut self,
         client: Client,
@@ -381,6 +443,7 @@ impl Plait {
         if value.machines.remove(id).is_ok() {
             self.machines.parked_creations.remove(id);
             self.machines.confirm_remove = None;
+            self.machines.rename = None;
             self.set_preferences(value, PreferenceGroup::Machines, cx);
             // Tabs kept on this Mac for a machine that is gone have nowhere to return.
             if let Some(journal) = self.session.journal.clone() {
@@ -649,11 +712,32 @@ impl Plait {
             let in_use = machine.id == *active;
             let connecting = self.machines.connecting.as_ref() == Some(&machine.id);
             let confirming = self.machines.confirm_remove.as_ref() == Some(&machine.id);
+            let renaming = self
+                .machines
+                .rename
+                .as_ref()
+                .filter(|rename| rename.id == machine.id);
+            let (rename_id, edit_id) = (machine.id.clone(), machine.id.clone());
             let use_id = machine.id.clone();
             let remove_id = machine.id.clone();
             let confirm_id = machine.id.clone();
             let mut controls = row().gap_1();
-            if confirming {
+            if renaming.is_some() {
+                controls = controls
+                    .child(
+                        toned_button(("machine-rename-save", index), "Save", Tone::Primary)
+                            .aria_label(format!("Save the name of {}", machine.name))
+                            .on_activate(cx, |this, window, cx| {
+                                this.save_machine_rename(window, cx)
+                            }),
+                    )
+                    .child(
+                        button(("machine-rename-cancel", index), "Cancel")
+                            .on_activate(cx, |this, window, cx| {
+                                this.cancel_machine_rename(window, cx)
+                            }),
+                    );
+            } else if confirming {
                 controls = controls
                     .child(
                         toned_button(("machine-remove-confirm", index), "Remove", Tone::Primary)
@@ -687,6 +771,27 @@ impl Plait {
                     }),
                 );
                 if !local {
+                    controls = controls
+                        .child(
+                            button(("machine-rename", index), "Rename…")
+                                .aria_label(format!("Rename {}…", machine.name))
+                                .disabled(busy)
+                                .when(!busy, |el| {
+                                    el.on_activate(cx, move |this, window, cx| {
+                                        this.start_machine_rename(rename_id.clone(), window, cx)
+                                    })
+                                }),
+                        )
+                        .child(
+                            button(("machine-edit", index), "Edit connection…")
+                                .aria_label(format!("Edit the connection to {}…", machine.name))
+                                .disabled(busy)
+                                .when(!busy, |el| {
+                                    el.on_activate(cx, move |this, window, cx| {
+                                        this.open_edit_connection(edit_id.clone(), window, cx)
+                                    })
+                                }),
+                        );
                     controls = controls.child(
                         button(("machine-remove", index), "Remove…")
                             .aria_label(format!("Remove {}…", machine.name))
@@ -710,7 +815,24 @@ impl Plait {
                         column()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(13.)).child(machine.name.clone()))
+                            .child(match renaming {
+                                Some(rename) => div()
+                                    .max_w(px(260.))
+                                    .pb(px(4.))
+                                    // Return saves the name, as the Save button does.
+                                    .on_key_down(cx.listener(
+                                        |this, event: &KeyDownEvent, window, cx| {
+                                            if event.keystroke.key == "enter"
+                                                && !event.keystroke.modifiers.modified()
+                                            {
+                                                this.save_machine_rename(window, cx);
+                                                cx.stop_propagation();
+                                            }
+                                        },
+                                    ))
+                                    .child(rename.field.clone()),
+                                None => div().text_size(px(13.)).child(machine.name.clone()),
+                            })
                             .child(tag(
                                 ("machine-address", index),
                                 if in_use {
@@ -727,6 +849,19 @@ impl Plait {
                     )
                     .child(controls),
             );
+            if let Some(error) = renaming.and_then(|rename| rename.error.clone()) {
+                list = list.child(
+                    tag(
+                        ("machine-rename-error-text", index),
+                        error.clone(),
+                        colors().red,
+                    )
+                    .id(("machine-rename-error", index))
+                    .role(Role::Alert)
+                    .aria_label(error)
+                    .audited(),
+                );
+            }
             if confirming {
                 list = list.child(
                     tag(

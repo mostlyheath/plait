@@ -102,7 +102,7 @@ fn connected(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 17] {
+fn scenes() -> [Scene; 19] {
     use plait_client::machine_add::Reached;
     [
         (
@@ -221,7 +221,37 @@ fn scenes() -> [Scene; 17] {
             |h| {
                 workstation(h);
             },
-            &["Use workstation", "Remove workstation…", "Add machine…"],
+            &[
+                "Use workstation",
+                "Rename workstation…",
+                "Edit the connection to workstation…",
+                "Remove workstation…",
+                "Add machine…",
+            ],
+        ),
+        (
+            "machines-rename",
+            |h| {
+                let id = workstation(h);
+                h.update(|p, window, cx| p.start_machine_rename(id, window, cx));
+            },
+            &["Machine name", "Save the name of workstation", "Cancel"],
+        ),
+        (
+            "machine-edit-connection",
+            |h| {
+                let id = workstation(h);
+                h.update(|p, window, cx| p.open_edit_connection(id, window, cx));
+                h.update(|p, window, cx| p.check_add_machine(window, cx));
+                reached(h, Ok(Reached::Ssh(linux_probe(true))));
+                connected(h);
+            },
+            &[
+                "Edit the connection to workstation",
+                "Passed: Connected to Plait's host",
+                "Save",
+                "Cancel",
+            ],
         ),
         (
             "machines-connecting",
@@ -601,6 +631,110 @@ fn machines_are_labelled_and_validate_input() {
     h.update(|p, window, cx| p.check_add_machine(window, cx));
     assert!(labels(&h.draw_a11y()).is_empty());
     h.update(|p, window, cx| p.close_add_machine(window, cx));
+
+    // Renaming keeps the entry. An empty or taken name is refused in the row.
+    open(&mut h);
+    let (mut first, mut local_name) = (None, String::new());
+    h.update(|p, window, cx| {
+        let machines = p.preferences.value.machines.list();
+        local_name = machines[0].name.clone();
+        first = Some(machines[1].id.clone());
+        p.start_machine_rename(machines[0].id.clone(), window, cx);
+        assert!(p.machines.rename.is_none(), "this Mac keeps its own name");
+        p.start_machine_rename(first.clone().unwrap(), window, cx);
+        let field = p.machines.rename.as_ref().unwrap().field.clone();
+        assert_eq!(field.read(cx).text(), "workstation");
+        field.update(cx, |field, cx| field.set_text("  ", cx));
+        p.save_machine_rename(window, cx);
+        assert!(p.machines.rename.as_ref().unwrap().error.is_some());
+        field.update(cx, |field, cx| field.set_text(&local_name, cx));
+        p.save_machine_rename(window, cx);
+        assert!(p.machines.rename.as_ref().unwrap().error.is_some());
+        field.update(cx, |field, cx| field.set_text(" build box ", cx));
+        p.save_machine_rename(window, cx);
+        assert!(p.machines.rename.is_none());
+        let machine = &p.preferences.value.machines.list()[1];
+        assert_eq!(
+            (&machine.id, machine.name.as_str()),
+            (first.as_ref().unwrap(), "build box")
+        );
+    });
+    // Escape leaves a rename without closing Settings.
+    h.update(|p, window, cx| p.start_machine_rename(first.clone().unwrap(), window, cx));
+    h.draw();
+    h.keystroke("escape");
+    h.update(|p, _, _| assert!(p.machines.rename.is_none() && p.settings_open));
+
+    // Editing a connection keeps the entry and its name, and saves only
+    // after the machine answers at the new address.
+    h.update(|p, window, cx| {
+        let local = p.preferences.value.machines.list()[0].id.clone();
+        p.open_edit_connection(local, window, cx);
+        assert!(
+            p.machines.add.is_none(),
+            "this Mac has no connection to edit"
+        );
+        p.open_edit_connection(first.clone().unwrap(), window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert_eq!(sheet.machine.read(cx).text(), "you@workstation");
+        assert!(!sheet.options_open);
+        // Checking the connection as it is saved is allowed.
+        p.check_add_machine(window, cx);
+        assert!(p.machines.add.as_ref().unwrap().flow.busy());
+        // Another saved machine's address is not.
+        let field = p.machines.add.as_ref().unwrap().machine.clone();
+        field.update(cx, |field, cx| field.set_text("you@laptop", cx));
+    });
+    h.update(|p, window, cx| {
+        p.check_add_machine(window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert_eq!(sheet.error.as_deref(), Some("build is already saved."));
+        let (field, port) = (sheet.machine.clone(), sheet.ssh_port.clone());
+        field.update(cx, |field, cx| field.set_text("you@elsewhere", cx));
+        port.update(cx, |field, cx| field.set_text("2222", cx));
+    });
+    h.update(|p, window, cx| {
+        p.check_add_machine(window, cx);
+        p.finish_add_machine(false, window, cx);
+        assert!(
+            p.machines.add.is_some(),
+            "nothing is saved before it answers"
+        );
+    });
+    reached(
+        &mut h,
+        Ok(plait_client::machine_add::Reached::Ssh(linux_probe(true))),
+    );
+    connected(&mut h);
+    h.update(|p, window, cx| {
+        p.finish_add_machine(false, window, cx);
+        assert!(p.machines.add.is_none() && p.settings_open);
+        let machines = p.preferences.value.machines.list();
+        assert_eq!(machines.len(), 3);
+        let machine = &machines[1];
+        assert_eq!(
+            (&machine.id, machine.name.as_str()),
+            (first.as_ref().unwrap(), "build box")
+        );
+        assert_eq!(
+            machine.transport,
+            Transport::Ssh {
+                destination: SshDestination::new("you@elsewhere").unwrap(),
+                port: Some(2222),
+                store: None,
+            }
+        );
+        assert_eq!(
+            p.machines.note,
+            Some(("Saved the connection to build box.".into(), false))
+        );
+        // Its options open by themselves now that it has one.
+        p.open_edit_connection(first.clone().unwrap(), window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert!(sheet.options_open);
+        assert_eq!(sheet.ssh_port.read(cx).text(), "2222");
+        p.close_add_machine(window, cx);
+    });
 
     // Escape closes the sheet and saves nothing.
     h.update(|p, window, cx| {

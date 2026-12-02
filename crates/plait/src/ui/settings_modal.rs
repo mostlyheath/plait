@@ -61,6 +61,11 @@ impl Plait {
                     cx.notify();
                 } else if this.settings_page == SettingsPage::Application
                     && this.settings_tab == super::settings::SettingsTab::Machines
+                    && this.machines.rename.is_some()
+                {
+                    this.cancel_machine_rename(window, cx);
+                } else if this.settings_page == SettingsPage::Application
+                    && this.settings_tab == super::settings::SettingsTab::Machines
                     && this.machines.build_cache.confirm_clear
                 {
                     this.machines.build_cache.confirm_clear = false;

@@ -164,6 +164,14 @@ that the application's frame or latency goals are met.
   was read once by hand on Linux with the `tailscale` command; reading it
   from the Tailscale app on a Mac, and a real `~/.ssh/config`, are
   unverified.
+- Renaming a saved machine and editing its connection have headless
+  `machines-rename-*` and `machine-edit-connection-*` scenes. Tests check
+  that an empty or taken name is refused, that Escape leaves a rename
+  without closing Settings, that the entry and its name are kept when its
+  connection changes, that nothing is saved before the machine answers at
+  the new address, and that another saved machine's address is refused.
+  Editing the connection of the machine in use, which moves the window to
+  the new link, has not been run against a real machine.
 - Sidebar card scenes cover the state words, the worktree branch, missing
   metadata, selection and hover, inline rename, both menus, archived threads,
   folded and missing projects, and scrolling 300 threads across six projects.

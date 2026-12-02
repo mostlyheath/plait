@@ -234,6 +234,20 @@ impl Machines {
             .name = name;
         Ok(())
     }
+    /// Changes how a saved machine is reached. The entry and its name stay.
+    pub fn set_transport(&mut self, id: &MachineId, transport: Transport) -> Result<(), String> {
+        transport.validate()?;
+        let machine = self
+            .0
+            .iter_mut()
+            .find(|m| &m.id == id)
+            .ok_or("Machine not found.")?;
+        if machine.transport == Transport::Local || transport == Transport::Local {
+            return Err("The local machine's connection cannot be changed.".into());
+        }
+        machine.transport = transport;
+        Ok(())
+    }
     pub fn remove(&mut self, id: &MachineId) -> Result<(), String> {
         let index = self
             .0
@@ -292,6 +306,30 @@ mod tests {
         assert!(list.rename(&id, "THIS MAC").is_err());
         list.rename(&id, "New").unwrap();
         assert_eq!(list.get(&id).unwrap().name, "New");
+        // A changed connection stays on its entry; this Mac has none to change.
+        let elsewhere = Transport::Tailnet {
+            host: "elsewhere".into(),
+            port: 7419,
+        };
+        list.set_transport(&id, elsewhere.clone()).unwrap();
+        let machine = list.get(&id).unwrap();
+        assert_eq!(
+            (machine.name.as_str(), &machine.transport),
+            ("New", &elsewhere)
+        );
+        assert!(list.set_transport(&id, Transport::Local).is_err());
+        assert!(list.set_transport(&local, remote()).is_err());
+        assert!(
+            list.set_transport(
+                &id,
+                Transport::Tailnet {
+                    host: "bad host".into(),
+                    port: 7419
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(list.get(&id).unwrap().transport, elsewhere);
         list.remove(&id).unwrap();
         assert!(list.remove(&id).is_err());
         for i in 1..MACHINE_LIMIT {
