@@ -482,7 +482,7 @@ impl Plait {
         let sent = definition.clone();
         let task = cx.background_executor().spawn(async move {
             let summary = host::automations::update(&client, &target, &definition)?;
-            let detail = host::automations::get(&client, &target).ok();
+            let detail = plait_client::automations::read_detail(&client, &target).ok();
             Ok::<_, host::Error>((summary, detail))
         });
         cx.spawn_in(window, async move |this, cx| {

@@ -11,8 +11,9 @@ use super::{
 use gpui::{prelude::*, *};
 use plait_client::{
     automations::{
-        AutomationItem, CardMark, action_checks, card_face, format_last_result, format_next_run,
-        outcome_label, schedule_with_zone, schedule_words, state_label,
+        AutomationItem, CardMark, Detail, RunRow, action_checks, card_face, ended_word,
+        format_last_result, format_next_run, outcome_label, read_detail, run_message_id, runs,
+        schedule_with_zone, schedule_words, state_label,
     },
     host::{
         self,
@@ -42,6 +43,15 @@ fn outcome_tint(outcome: OccurrenceOutcome) -> u32 {
         OccurrenceOutcome::Pending | OccurrenceOutcome::Queued | OccurrenceOutcome::Other => {
             palette.subtle
         }
+    }
+}
+
+fn ended_tint(outcome: host::TurnOutcome) -> u32 {
+    let palette = colors();
+    match outcome {
+        host::TurnOutcome::Finished => palette.subtle,
+        host::TurnOutcome::Failed => palette.red,
+        host::TurnOutcome::Stopped | host::TurnOutcome::Interrupted => palette.amber,
     }
 }
 
@@ -143,7 +153,7 @@ impl Plait {
                     items.push(item);
                     continue;
                 }
-                match host::automations::get(&client, &id) {
+                match read_detail(&client, &id) {
                     Ok(detail) => item.apply_detail(detail),
                     Err(host::Error::Rejected(reason)) if reason.code == "not_found" => continue,
                     Err(host::Error::Protocol(_)) => item.summary.state = State::Unsupported,
@@ -178,7 +188,7 @@ impl Plait {
     fn apply_automation_detail(
         &mut self,
         epoch: u64,
-        detail: host::automations::DetailReply,
+        detail: Detail,
         cx: &mut Context<Self>,
     ) -> bool {
         let applied = self.automations.apply_detail(epoch, detail);
@@ -218,7 +228,7 @@ impl Plait {
         let request_id = id.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { host::automations::get(&client, &request_id) });
+            .spawn(async move { read_detail(&client, &request_id) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -281,7 +291,7 @@ impl Plait {
                 let fetch_id = id.clone();
                 let task = cx
                     .background_executor()
-                    .spawn(async move { host::automations::get(&client, &fetch_id) });
+                    .spawn(async move { read_detail(&client, &fetch_id) });
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     let _ = this.update_in(cx, |this, window, cx| {
@@ -291,7 +301,7 @@ impl Plait {
                             return;
                         }
                         if let Ok(detail) = result {
-                            let thread_id = detail.automation.thread_id.clone();
+                            let thread_id = detail.reply.automation.thread_id.clone();
                             this.apply_automation_detail(epoch, detail, cx);
                             this.navigation.invalidate_rows();
                             if let Some(thread_id) = thread_id {
@@ -366,7 +376,7 @@ impl Plait {
             } else {
                 host::automations::resume(&client, &target_id)?
             };
-            let detail = host::automations::get(&client, &target_id).ok();
+            let detail = read_detail(&client, &target_id).ok();
             Ok::<_, host::Error>((summary, detail))
         });
         cx.spawn(async move |this, cx| {
@@ -518,7 +528,7 @@ impl Plait {
                 .await;
             let detail = cx
                 .background_executor()
-                .spawn(async move { host::automations::get(&client, &target_id) })
+                .spawn(async move { read_detail(&client, &target_id) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.host.connection.epoch != epoch
@@ -528,6 +538,7 @@ impl Plait {
                 }
                 if let Ok(detail) = detail {
                     let receipt = detail
+                        .reply
                         .occurrences
                         .iter()
                         .find(|occ| occ.request_id == occurrence_request_id)
@@ -1124,6 +1135,192 @@ impl Plait {
         anchored_row_menu(panel)
     }
 
+    /// Scrolls the open conversation to the message a run sent, opening its
+    /// turn first when that turn is folded away.
+    pub(super) fn open_run_turn(&mut self, request_id: &str, cx: &mut Context<Self>) {
+        let message = run_message_id(request_id);
+        let layout = &self.workspace.live_layout;
+        if !layout.row_of_message.contains_key(&message)
+            && let Some(turn) = layout.turn_of_message.get(&message).cloned()
+        {
+            self.open_folded_turn(&turn, cx);
+        }
+        if let Some(&item_ix) = self.workspace.live_layout.row_of_message.get(&message) {
+            self.workspace.live_scroll.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        }
+    }
+
+    /// The receipts the host keeps for the open automation, closed at first.
+    /// `None` when there are none: a line with no data is not drawn.
+    fn automation_runs(&self, item: &AutomationItem, cx: &mut Context<Self>) -> Option<Div> {
+        let palette = colors();
+        let runs = runs(item, &self.workspace.turn_records.data, now_ms());
+        if runs.total == 0 {
+            return None;
+        }
+        let id = item.summary.id.clone();
+        let open = self.automations.runs_open.as_deref() == Some(id.as_str());
+        let note = runs.note();
+        let name = match &note {
+            Some(note) => format!("Runs, {}. {}", runs.total, note.replace(" · ", ", ")),
+            None => format!("Runs, {}", runs.total),
+        };
+        let toggle = button("automation-runs-toggle", "")
+            .aria_label(name)
+            .aria_expanded(open)
+            .h(px(22.))
+            .px(px(4.))
+            .gap(px(6.))
+            .child(icon(if open { "down" } else { "right" }).size(px(9.)))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(palette.muted))
+                    .child("Runs"),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_family(mono())
+                    .font_features(tabular_nums())
+                    .text_color(rgb(palette.subtle))
+                    .child(runs.total.to_string()),
+            )
+            .when_some(note, |el, note| {
+                el.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(palette.amber))
+                        .child(note),
+                )
+            })
+            .on_activate(cx, move |this, _, cx| {
+                this.automations.toggle_runs(&id);
+                cx.notify();
+            });
+        let layout = &self.workspace.live_layout;
+        Some(
+            column()
+                .w_full()
+                .items_start()
+                .child(toggle)
+                .when(open, |el| {
+                    el.child(
+                        column()
+                            .id("automation-runs")
+                            .role(Role::List)
+                            .aria_label("Runs, newest first")
+                            .audited()
+                            .w_full()
+                            .max_h(px(172.))
+                            .overflow_y_scroll()
+                            .pl(px(15.))
+                            .children(runs.rows.iter().enumerate().map(|(index, run)| {
+                                // Only a run whose message is loaded has a turn to open.
+                                let loaded = layout
+                                    .turn_of_message
+                                    .contains_key(&run_message_id(&run.request_id));
+                                self.run_row(index, run, loaded, cx)
+                            }))
+                            .when(runs.earlier > 0, |el| {
+                                el.child(
+                                    tag(
+                                        "automation-runs-earlier",
+                                        format!("and {} earlier", runs.earlier),
+                                        palette.subtle,
+                                    )
+                                    .h(px(22.))
+                                    .flex()
+                                    .items_center(),
+                                )
+                            }),
+                    )
+                }),
+        )
+    }
+
+    fn run_row(
+        &self,
+        index: usize,
+        run: &RunRow,
+        opens_turn: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = colors();
+        let ended = run.ended.map(ended_word);
+        let mut name = format!("{}. {}", run.when, run.what);
+        if let Some(ended) = ended {
+            name.push_str(&format!(". Turn {}", ended.to_lowercase()));
+        }
+        let what_tint = match run.outcome {
+            OccurrenceOutcome::Queued => palette.text,
+            outcome => outcome_tint(outcome),
+        };
+        let content = |el: Control| {
+            el.h(px(22.))
+                .w_full()
+                .px(px(4.))
+                .gap(px(10.))
+                .text_size(px(11.))
+                .child(
+                    div()
+                        // Room for the longest form, `Wed, Sep 30 at 23:59`, on one line.
+                        .w(px(150.))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .font_family(mono())
+                        .font_features(tabular_nums())
+                        .text_color(rgb(palette.subtle))
+                        .child(run.when.clone()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(what_tint))
+                        .child(run.what.clone()),
+                )
+                .when_some(run.ended, |el, outcome| {
+                    el.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(ended_tint(outcome)))
+                            .child(ended_word(outcome)),
+                    )
+                })
+        };
+        if !opens_turn {
+            return content(
+                row()
+                    .id(("automation-run", index))
+                    .role(Role::ListItem)
+                    .aria_label(name)
+                    // A control's outline, so every row's text starts in one column.
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .audited(),
+            )
+            .into_any_element();
+        }
+        let request = run.request_id.clone();
+        content(
+            button(("automation-run", index), "")
+                .aria_label(format!("{name}. Open this run"))
+                .justify_start()
+                .font_weight(FontWeight::NORMAL),
+        )
+        .tooltip(|_, cx| {
+            cx.new(|_| TextTooltip("Open this run in the thread".into()))
+                .into()
+        })
+        .on_activate(cx, move |this, _, cx| this.open_run_turn(&request, cx))
+        .into_any_element()
+    }
+
     /// Compact header shown at the top of an automation's thread with schedule and controls.
     pub(super) fn automation_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let selected_thread = self.host.thread.selected.as_deref()?;
@@ -1341,6 +1538,7 @@ impl Plait {
                                 palette.amber,
                             ))
                         })
+                        .children(self.automation_runs(item, cx))
                         .when(confirming, |el| {
                             el.child(
                                 row()

@@ -739,30 +739,76 @@ pub fn today_date_in_time_zone(time_zone: &str) -> Option<String> {
     date_in_time_zone(secs, time_zone)
 }
 
-fn utc_offset_in_time_zone(unix_secs: i64, time_zone: &str) -> Option<i32> {
-    let zone = validate_time_zone(time_zone).ok()?;
-    if zone.split('/').any(|part| part == "." || part == "..") {
-        return None;
+/// A time zone's rules, read once so several instants can be placed on its
+/// wall clock.
+pub struct ZoneRules {
+    /// `None` for UTC and its aliases, which need no file.
+    tzif: Option<Vec<u8>>,
+}
+
+/// One minute on a zone's wall clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WallClock {
+    pub year: i64,
+    pub month: u32,
+    pub day: u32,
+    /// 0 is Sunday.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl ZoneRules {
+    /// Reads the system TZif file under `/usr/share/zoneinfo` or
+    /// `/var/db/timezone/zoneinfo`; call on a background executor, never in render.
+    pub fn read(time_zone: &str) -> Option<Self> {
+        let zone = validate_time_zone(time_zone).ok()?;
+        if zone.split('/').any(|part| part == "." || part == "..") {
+            return None;
+        }
+        if matches!(
+            zone.as_str(),
+            "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT" | "Etc/GMT+0" | "Etc/GMT-0" | "Etc/GMT0"
+        ) {
+            return Some(Self { tzif: None });
+        }
+        ZONEINFO_ROOTS.into_iter().find_map(|root| {
+            let file = File::open(Path::new(root).join(&zone)).ok()?;
+            let mut bytes = Vec::new();
+            file.take(MAX_TZIF_BYTES).read_to_end(&mut bytes).ok()?;
+            // A file that cannot place the epoch is not one to trust for any instant.
+            tzif_offset_at(&bytes, 0)?;
+            Some(Self { tzif: Some(bytes) })
+        })
     }
-    if matches!(
-        zone.as_str(),
-        "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT" | "Etc/GMT+0" | "Etc/GMT-0" | "Etc/GMT0"
-    ) {
-        return Some(0);
-    }
-    for root in ZONEINFO_ROOTS {
-        let path = Path::new(root).join(&zone);
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        let mut bytes = Vec::new();
-        if file.take(MAX_TZIF_BYTES).read_to_end(&mut bytes).is_ok()
-            && let Some(offset) = tzif_offset_at(&bytes, unix_secs)
-        {
-            return Some(offset);
+
+    /// Seconds east of UTC in effect at `unix_secs`.
+    pub fn offset_at(&self, unix_secs: i64) -> Option<i32> {
+        match &self.tzif {
+            Some(bytes) => tzif_offset_at(bytes, unix_secs),
+            None => Some(0),
         }
     }
-    None
+
+    pub fn wall_clock(&self, unix_secs: i64) -> Option<WallClock> {
+        let local = unix_secs.checked_add(i64::from(self.offset_at(unix_secs)?))?;
+        let days = local.div_euclid(86_400);
+        let minute_of_day = local.rem_euclid(86_400) / 60;
+        let (year, month, day) = civil_from_unix_days(days);
+        Some(WallClock {
+            year,
+            month,
+            day,
+            // 1970-01-01 was a Thursday.
+            weekday: (days + 4).rem_euclid(7) as u8,
+            hour: (minute_of_day / 60) as u8,
+            minute: (minute_of_day % 60) as u8,
+        })
+    }
+}
+
+fn utc_offset_in_time_zone(unix_secs: i64, time_zone: &str) -> Option<i32> {
+    ZoneRules::read(time_zone)?.offset_at(unix_secs)
 }
 
 struct TzifHeader {
@@ -1223,6 +1269,30 @@ pub fn parse_draft(arguments: &str) -> Option<AutomationDraft> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_places_instants_on_its_wall_clock_across_daylight_saving() {
+        let clock = |zone: &str, secs| {
+            let at = ZoneRules::read(zone).unwrap().wall_clock(secs).unwrap();
+            (at.month, at.day, at.weekday, at.hour, at.minute)
+        };
+        // Clocks go forward: 01:59 EST is followed by 03:00 EDT.
+        assert_eq!(clock("America/New_York", 1_772_953_140), (3, 8, 0, 1, 59));
+        assert_eq!(clock("America/New_York", 1_772_953_200), (3, 8, 0, 3, 0));
+        // Clocks go back: 01:59 EDT is followed by 01:00 EST.
+        assert_eq!(clock("America/New_York", 1_793_512_740), (11, 1, 0, 1, 59));
+        assert_eq!(clock("America/New_York", 1_793_512_800), (11, 1, 0, 1, 0));
+        // The same instant is the next day in a zone ahead of UTC.
+        assert_eq!(clock("UTC", 1_796_220_000), (12, 2, 3, 14, 0));
+        assert_eq!(clock("Asia/Tokyo", 1_796_220_000), (12, 2, 3, 23, 0));
+        assert_eq!(clock("Pacific/Kiritimati", 1_796_220_000), (12, 3, 4, 4, 0));
+        assert_eq!(
+            ZoneRules::read("UTC").unwrap().wall_clock(0).unwrap().year,
+            1970
+        );
+        assert!(ZoneRules::read("../etc/passwd").is_none());
+        assert!(ZoneRules::read("Mars/Olympus_Mons").is_none());
+    }
 
     fn valid_input() -> AutomationDraftInput {
         AutomationDraftInput {

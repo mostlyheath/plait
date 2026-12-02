@@ -204,6 +204,10 @@ test('real placement creates a thread, Run now submits to it, and removal pauses
     }
     const thread = runtime.snapshot(automation.thread_id);
     assert.ok(thread.messages.some(m => m.text === 'Complete'));
+    // A receipt's request ID is its turn's: the message the run sent carries it.
+    assert.ok(thread.messages.some(m => m.role === 'user' && m.id === `request-${started.occurrence.request_id}`));
+    // A plain folder keeps no turn records, so nothing more is known about how the run ended.
+    assert.deepEqual((await runtime.handle({ op: 'turn_records', protocol_version: 7, thread_id: thread.id }) as { records: unknown[] }).records, []);
 
     renameSync(real, join(dir, 'moved'));
     assert.equal((await run('later')).occurrence.detail, 'target missing');
@@ -405,6 +409,46 @@ test('a click after a scheduled run was recorded gets its own run, and an edit t
   await c.handle('update_automation', { id: c.id, definition: { ...settings, name: 'Renamed', catch_up_ms: 0 } });
   await assert.rejects(c.handle('run_automation_now', { id: c.id, request_id: 'delayed-click', received_at_ms: c.due + 1000 }),
     (error: HostError) => error.code === 'conflict');
+});
+
+test('a run in a Git project is tied to its turn record by the receipt request ID', async t => {
+  const { root, base } = await setup(t);
+  await exec('/usr/bin/git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'Start']);
+  const store = join(base, 'store'); mkdirSync(store);
+  const models = createModels(), faux = fauxProvider({ tokensPerSecond: 1e8 });
+  faux.setResponses([fauxAssistantMessage('Complete')]);
+  models.setProvider(faux.provider);
+  const runtime = new Runtime(store, models, new Set(['faux']));
+  t.after(() => runtime.close());
+  runtime.startBackground(async request => {
+    const reply = await runtime.reply(request);
+    if (reply.error) throw new HostError(reply.error.code, reply.error.message);
+    return reply.result;
+  });
+  const created = await runtime.handle({
+    op: 'create_automation', request_id: 'create',
+    definition: { ...definition, approval: 'auto', target: { kind: 'project', checkout: root } }
+  }) as { automation: { id: string } };
+  const read = () => runtime.handle({ op: 'get_automation', id: created.automation.id }) as Promise<{
+    automation: { state: string; thread_id: string; error?: string | null }; occurrences: { request_id: string; outcome: string; detail: string | null }[]
+  }>;
+  let saved = await read();
+  for (let attempt = 0; saved.automation.state === 'preparing' && attempt < 1000; attempt++) { await delay(10); saved = await read(); }
+  assert.equal(saved.automation.state, 'active', String(saved.automation.error));
+  const thread = saved.automation.thread_id;
+  const { occurrence } = await runtime.handle({ op: 'run_automation_now', id: created.automation.id, request_id: 'now' }) as { occurrence: { request_id: string } };
+  const until = Date.now() + 10000;
+  const records = async () => (await runtime.handle({ op: 'turn_records', protocol_version: 7, thread_id: thread }) as {
+    records: { kind: string; request_ids: string[]; outcome?: string }[]
+  }).records;
+  let record: Awaited<ReturnType<typeof records>>[number] | undefined;
+  while (!(record = (await records()).find(row => row.kind === 'turn' && row.request_ids.includes(occurrence.request_id)))?.outcome) {
+    assert.ok(Date.now() < until, 'Timed out waiting for the run to record its end');
+    await delay(10);
+  }
+  assert.equal(record.outcome, 'finished');
+  assert.equal((await read()).occurrences.find(row => row.request_id === occurrence.request_id)?.outcome, 'queued');
+  assert.ok(runtime.snapshot(thread).messages.some(m => m.role === 'user' && m.id === `request-${occurrence.request_id}`));
 });
 
 test('a timed-out original cannot enqueue after its retry skips and approval changes', async t => {

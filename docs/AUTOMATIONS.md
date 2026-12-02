@@ -52,6 +52,14 @@ Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
 **Delete**, on the card's menu and at the top of its thread. A new automation
 starts paused until you press **Create**.
 
+**Runs**, at the top of an automation's thread, lists what the host recorded
+for each time it was due, newest first: when, in the automation's time zone,
+and `Started`, `Skipped`, `Missed`, `Paused` or `Failed` with the host's
+reason. It is closed until you open it, and shows how many runs were skipped
+or missed beside its count. A run that started in a Git project also says how
+its turn ended, and clicking a run whose message is in the conversation
+scrolls to it. The newest 50 are listed and the rest are counted.
+
 ### Each run is a turn
 
 Every scheduled run is a new turn in the automation's one thread, so the agent
@@ -60,6 +68,25 @@ message is marked as scheduled, with the time it was due. You can also type
 in the thread between runs to steer or ask about a result. Those turns are
 ordinary turns with the thread's normal approval mode. Long threads rely on
 each harness's own context compaction; Plait does not reset the conversation.
+
+### A receipt and its turn
+
+The host records a receipt for each time an automation was due. A receipt
+that says the run was accepted carries the request ID of the turn it
+started, so the two can be matched without a change to the host contract:
+
+- The message the run sent has the ID `request-` followed by the receipt's
+  request ID.
+- In a Git project the host keeps a record of each turn. The record lists the
+  request IDs of its turn and says how it ended: finished, failed, stopped
+  or interrupted.
+- A thread in a plain folder keeps no turn records. Its receipts still match
+  its messages, but nothing records how a run's turn ended, so **Runs** says
+  only `Started`.
+
+The runtime tests check both cases against a real host. The client holds the
+newest turn records and messages of a thread, so an old run may show no
+ending and may not open.
 
 ### Where it works
 

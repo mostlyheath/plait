@@ -694,8 +694,7 @@ here before it is built.
 
 Agreed on 2026-12-01 after a review of creating an automation and reading
 its runs. [Automations](docs/AUTOMATIONS.md) holds the behaviour and the
-host contract; these steps change presentation only, except where step 32
-says otherwise.
+host contract; these steps change presentation only.
 
 ### Card — Built (step 31)
 
@@ -725,17 +724,31 @@ one thread.
   deletes the failed one. `Delete…` asks under the card unless the
   automation's thread is open, where the strip asks.
 
-### Runs — Planned (step 32)
+### Runs — Built (step 32)
 
-The strip at the top of an automation's thread gains `Runs`: the receipts
-the host returns, newest first, one row each with when it was due and what
-happened (`Started`, `Skipped` and `Missed` with the host's reason). It is
-closed at first and says how many were skipped or missed.
+The strip at the top of an automation's thread has `Runs`: the receipts
+the host returns, newest first. It is closed at first, drawn as a
+disclosure with the count and, in sand, how many were skipped or missed. A
+strip with no receipts draws no `Runs`.
 
-A row for a run that started also says how its turn ended, and opens that
-turn, only if the receipt can be tied to its turn with what the host sends
-today. If it cannot, that link is a change to the host contract and is
-agreed first; the list ships without it.
+Open, it is a list up to 172 high that scrolls, one row 22 high per
+receipt:
+
+| Column | Content |
+| --- | --- |
+| When | When it was due, on the wall clock of the automation's time zone, in the code font and hint text: `Tue, Dec 1 at 09:00`. If this machine cannot read that zone's rules, the age: `3h ago` |
+| What | `Started`, `Skipped`, `Missed`, `Paused` or `Failed`, with the host's reason after a colon. `Started` in main text, the rest in their state colour |
+| Ending | For a run that started: `Finished`, `Failed`, `Stopped` or `Interrupted`, when the host recorded it |
+
+- A receipt's request ID is its turn's, so the ending is read from the
+  thread's turn records with no change to the host contract
+  ([Automations](docs/AUTOMATIONS.md#a-receipt-and-its-turn)). The host
+  records endings for Git projects only, and the client holds the newest
+  records, so a run in a plain folder or an old run says only `Started`.
+- A row whose message is loaded in the conversation is a control: it
+  scrolls to that run's message, opening its turn first if it is folded.
+  Other rows are text.
+- The newest 50 receipts are drawn; `and N earlier` counts the rest.
 
 ### New automation — Planned (step 33)
 
@@ -1645,9 +1658,13 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 32. Automation runs
 
-- First, find out whether a receipt's request ID is its turn's, and write
-  the answer in [Automations](docs/AUTOMATIONS.md). Then the `Runs` list in
-  [Runs](#runs--planned-step-32), with or without the link.
+- A receipt's request ID is its turn's; the answer and its limits are in
+  [Automations](docs/AUTOMATIONS.md#a-receipt-and-its-turn). The `Runs`
+  list in [Runs](#runs--built-step-32) uses it.
+- Rows, counts and time wording live in `plait-client/src/automations.rs`
+  with tests. The zone's rules are read with the automation's detail, off
+  the render thread.
+- **Scenes:** the list closed and open, at both sizes and in both themes.
 
 ### 33. New automation form
 
