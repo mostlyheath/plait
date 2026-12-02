@@ -555,3 +555,76 @@ fn the_filter_lists_one_machine_or_all() {
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }
+
+/// `Needs you` counts what waits on every listed machine, and the overview
+/// lists what waits on the others, each opening on its machine in one press.
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn needs_you_counts_and_lists_every_machine() {
+    if !isolated("elsewhere::needs_you_counts_and_lists_every_machine") {
+        return;
+    }
+    let scratch =
+        std::env::temp_dir().join(format!("plait-elsewhere-needs-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = three_machines(&repo, output.as_deref(), width, height, Arc::default());
+        let has = |h: &mut Harness, name: &str| {
+            let frame = h.draw_a11y();
+            frame.nodes.iter().any(|node| {
+                node.label.as_deref() == Some(name) || node.value.as_deref() == Some(name)
+            })
+        };
+        let mut studio = None;
+        h.update(|p, _, _| {
+            // Nothing of the window's own waits; one thread on `studio` does.
+            assert_eq!(p.needs_me(), 0);
+            assert_eq!(p.needs_you(), 1);
+            studio = Some(p.preferences.value.machines.list()[1].id.clone());
+        });
+        let studio = studio.unwrap();
+        assert!(has(&mut h, "Needs you, 1"));
+
+        // The count follows the filter: only listed machines count.
+        for (choice, count) in [
+            ("List This Mac only", 0),
+            ("List build only", 0),
+            ("List studio only", 1),
+            ("List every machine", 1),
+        ] {
+            press(&mut h, choice);
+            assert!(has(&mut h, &format!("Needs you, {count}")), "{choice}");
+        }
+
+        // The overview lists what waits elsewhere above this machine's cards.
+        press(&mut h, "Needs you, 1");
+        capture_both(&mut h, &format!("overview-other-machines-{suffix}"));
+        assert!(has(&mut h, "On other machines"));
+        assert!(has(&mut h, "1 needs you"));
+        h.draw_a11y()
+            .assert_no_duplicates("overview-other-machines");
+        press(&mut h, "Review the migration. Needs approval on studio");
+        h.update(|p, _, _| {
+            assert!(p.overview.is_none());
+            assert_eq!(p.machines.connecting.as_ref(), Some(&studio));
+            assert_eq!(
+                p.machines.open_after_switch,
+                Some((studio.clone(), "s-review".to_owned()))
+            );
+        });
+
+        // With the window's machine listed alone, the overview has no such part.
+        h.update(|p, _, _| p.cancel_machine_switch());
+        press(&mut h, "List This Mac only");
+        press(&mut h, "Needs you, 0");
+        assert!(!has(&mut h, "On other machines"));
+        h.update(|p, window, cx| {
+            p.close_overview(window, cx);
+            p.preferences.value.machines = Default::default();
+            p.preferences.value.listed_machine = None;
+            p.sync_machine_links(cx);
+        });
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}

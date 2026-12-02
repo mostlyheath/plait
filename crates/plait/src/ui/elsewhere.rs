@@ -35,6 +35,10 @@ fn card_menu_id(machine: &MachineId, thread: &str) -> String {
 /// it, a button that opens a menu.
 const FILTER_SEGMENTS: usize = 3;
 
+/// The overview shows this many threads that wait on other machines, and
+/// says how many more there are.
+const OVERVIEW_WAITING: usize = 6;
+
 /// The menu the filter opens when there are too many machines for segments.
 const FILTER_MENU: &str = "machine-filter";
 
@@ -202,6 +206,159 @@ impl Plait {
             .child(trigger)
             .children(menu)
             .into_any_element()
+    }
+
+    /// What waits for the person on the other listed machines, above the
+    /// overview's own cards. `None` when nothing does.
+    pub(super) fn overview_elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = self.needs_elsewhere();
+        if waiting.is_empty() {
+            return None;
+        }
+        let found = self.elsewhere();
+        let count = waiting.len();
+        let more = count.saturating_sub(OVERVIEW_WAITING);
+        let amber = colors().amber;
+        Some(
+            column()
+                .flex_shrink_0()
+                .px(px(16.))
+                .pt_3()
+                .gap(px(8.))
+                .child(
+                    row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(12.))
+                                .text_color(rgb(colors().muted))
+                                .child(a11y_text("overview-elsewhere-title", "On other machines")),
+                        )
+                        .child(
+                            tag(
+                                "overview-elsewhere-count",
+                                format!(
+                                    "{count} {}",
+                                    if count == 1 { "needs you" } else { "need you" }
+                                ),
+                                amber,
+                            )
+                            .rounded_full()
+                            .bg(rgba((amber << 8) | 0x24))
+                            .px(px(7.))
+                            .py(px(2.)),
+                        ),
+                )
+                .child(
+                    row().flex_wrap().items_stretch().gap(px(10.)).children(
+                        waiting
+                            .iter()
+                            .take(OVERVIEW_WAITING)
+                            .filter_map(|&index| self.overview_elsewhere_card(&found, index, cx)),
+                    ),
+                )
+                .when(more > 0, |el| {
+                    el.child(tag(
+                        "overview-elsewhere-more",
+                        format!("And {more} more, in the sidebar."),
+                        colors().subtle,
+                    ))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// One thread that waits on another machine, in the overview.
+    fn overview_elsewhere_card(
+        &self,
+        found: &plait_client::elsewhere::Elsewhere,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Control> {
+        let (thread, machine) = found.thread(index)?;
+        let summary = &thread.summary;
+        let name = summary
+            .title
+            .clone()
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| UNTITLED.to_owned());
+        let card = nav::Card::new(summary, &machine.lists, name, None, now_ms());
+        let palette = colors();
+        let color = thread_row_colors(card.state, false).0;
+        let state = match card.state {
+            nav::ThreadRowState::FinishedUnread => "Finished",
+            _ => card.spoken_state,
+        };
+        let wish = (machine.id.clone(), summary.id.clone());
+        let opening = self.machines.connecting.as_ref() == Some(&machine.id)
+            && self.machines.open_after_switch.as_ref() == Some(&wish);
+        let tooltip = format!("{} · Opens on {}", card.title, machine.name);
+        Some(
+            nav_row(
+                ("overview-elsewhere-card", index),
+                format!("{}. {state} on {}", card.title, machine.name),
+                false,
+            )
+            .w(px(290.))
+            .h_auto()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .flex_col()
+            .items_stretch()
+            .rounded(px(SURFACE_CORNER))
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.panel))
+            .tooltip(move |_, cx| cx.new(|_| TextTooltip(tooltip.clone())).into())
+            .child(
+                row()
+                    .gap_1()
+                    .text_size(px(11.))
+                    .h(px(16.))
+                    .child(if opening {
+                        running_mark(px(13.)).into_any_element()
+                    } else {
+                        card_mark(card.state, color, px(9.), true)
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(color))
+                            .child(state),
+                    )
+                    .child(
+                        row()
+                            .flex_shrink_0()
+                            .max_w(px(120.))
+                            .gap(px(3.))
+                            .text_color(rgb(palette.subtle))
+                            .child(
+                                icon("machine")
+                                    .size(px(11.))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(self
+                                        .tint_of(&machine.id)
+                                        .unwrap_or(palette.subtle))),
+                            )
+                            .child(div().min_w_0().truncate().child(machine.name.clone())),
+                    ),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(palette.strong))
+                    .child(card.title),
+            )
+            .on_activate(cx, move |this, window, cx| {
+                this.open_on_machine(wish.0.clone(), wish.1.clone(), window, cx)
+            }),
+        )
     }
 
     /// The tint the person gave a saved machine, as this theme draws it.

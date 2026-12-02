@@ -829,8 +829,8 @@ With one saved machine nothing here changes what is drawn.
 
 Built so far: the projects and threads of every machine are listed, with
 their badges, a thread on another machine opens from its card, and the
-filter chooses whose work is listed. `Needs you` across machines and a
-draft that chooses its machine are not built; [step 36](#36-every-machine-in-one-sidebar) says which is
+filter chooses whose work is listed, and `Needs you` counts every listed
+machine. A draft that chooses its machine is not built; [step 36](#36-every-machine-in-one-sidebar) says which is
 which.
 
 **Where it comes from.** The links of step 35. Each link keeps what it
@@ -890,8 +890,10 @@ draft row and its automations are hidden while it is chosen. The segments
 use the names the person saved.
 
 **Needs you.** The count is every listed machine's threads that need the
-person, counted as the machine menu counts them. The overview lists them
-with the same badges, and opening one moves the window as above.
+person, counted as the machine menu counts them; a machine that is not
+answering counts for nothing. The overview lists what waits on other
+machines in a part of its own above the window's cards, with the same
+badges, and opening one moves the window as above.
 
 **New thread.** `New thread` and a project's own control draft on the
 window's machine. In a draft, `Runs on <machine>` in the message box
@@ -1986,7 +1988,15 @@ host or the protocol.
   moves the window nowhere; a choice for a machine since removed lists
   every machine again. **Scenes:** `sidebar-filter-all`,
   `sidebar-filter-machine`, `sidebar-filter-menu`.
-- **36d. Needs you.** The count and the overview across machines.
+- **36d. Needs you. Built.** The sidebar's count is the window's own
+  threads that need the person plus those of every other listed machine,
+  so it follows the filter. A machine that is not answering counts for
+  nothing, as in the machine menu. The overview shows what waits
+  elsewhere in its own part, `On other machines`, above the window's
+  cards: up to six, each with its machine badge, each opening on its
+  machine in one press. The overview's grid and its own counts stay the
+  window's machine's, and so does `Next Thread Needing Me`.
+  **Scene:** `overview-other-machines`.
 - **36e. A draft chooses its machine** in the message box.
 - **Bench:** the sidebar's rows are built no slower than `main` with one
   machine, and thread switching on the window's machine is unchanged with
