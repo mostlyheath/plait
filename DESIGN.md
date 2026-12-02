@@ -818,14 +818,84 @@ in the window.
   - **Older hosts.** A host with no workspace counts nothing unread, and
     one with no automations shows no automation count.
 
-### Every machine in one sidebar — Planned (step 36)
+### Every machine in one sidebar — Specified (step 36)
 
-The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next):
-projects group by their fingerprint, each thread card carries a machine
-badge, a filter above the groups chooses `All` or one machine, `Needs you`
-counts every machine, and a new thread chooses its machine in the message
-box. It follows step 35, which makes the links it needs, and is specified
-here before it is built.
+The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next). A
+window still works on one machine at a time: its conversation, its tabs,
+Changes, History, Files and the message box belong to that machine. What
+changes is the sidebar, which lists the projects and threads of every saved
+machine, so a person sees all their work without switching to find it.
+With one saved machine nothing here changes what is drawn.
+
+**Where it comes from.** The links of step 35. Each link keeps what it
+last read from its machine's host: the host's own identity and name, its
+projects with their fingerprints and branches, its newest 200 threads, and
+what is unread. The window's machine is live, as today; another machine's
+rows follow its link, so they may be 20 seconds behind. Nothing of another
+machine is kept across launches: its rows appear when its link first
+answers. A machine that stops answering keeps its last rows, marked as
+below, until Plait quits.
+
+**One machine, one entry.** Two saved entries that reach the same host
+(one over SSH, one over Tailscale) report the same host identity and count
+as one machine, the first in the saved list.
+
+**Projects.** Copies of a project on several machines are one project in
+the sidebar. They are matched as the client already matches them: a shared
+root commit; for plain folders and repositories with no commit, the same
+name; linked worktrees under their main checkout. A remote that differs
+does not split a project. The window's machine's projects keep their
+order; a project that exists only elsewhere follows them, in the order of
+the saved machines.
+
+- A project on one machine only, the window's, is drawn as today.
+- A project with a copy elsewhere says so after its name, in hint text:
+  the machine glyph and the other machines' names. The window's machine is
+  not named there; the control at the top of the sidebar names it.
+- A project that exists only on another machine is named the same way. Its
+  `New thread here` control reads `New thread on <machine>`.
+
+**Threads.** Every machine's threads are listed under their project, in
+the order threads take today. A thread on another machine carries a
+machine badge at the right of its second line: the machine glyph and the
+machine's name in hint text, the glyph in the machine's tint when it has
+one. A thread on the window's machine carries none.
+
+- Activating a thread on another machine moves the window to that machine
+  and opens the thread there. It is the switch of the machine menu: the
+  window stays where it is until the machine answers, and a failure stays
+  on that machine's row in the menu. While it connects, the card shows the
+  running mark in place of its state mark.
+- A card's menu acts only on the window's machine. Another machine's card
+  offers `Open on <machine>` and nothing else.
+- A machine that has stopped answering draws its cards in hint text with
+  `Not reachable` in place of the state word. Activating one tries the
+  switch.
+
+**Filter.** When more than one machine is saved, a row above the project
+groups chooses what is listed: `All`, the default, or one machine. It is a
+segmented control for up to three machines and a menu button beyond that.
+The choice is the window's, kept with the device's preferences. Choosing a
+machine other than the window's lists that machine without moving the
+window to it.
+
+**Needs you.** The count is every listed machine's threads that need the
+person, counted as the machine menu counts them. The overview lists them
+with the same badges, and opening one moves the window as above.
+
+**New thread.** `New thread` and a project's own control draft on the
+window's machine. In a draft, `Runs on <machine>` in the message box
+becomes a control that lists the saved machines. Choosing another moves the
+window to it, opens the same project there when that machine has a copy,
+and keeps the words already typed. It connects first and never falls back
+to another machine by itself.
+
+**Automations** stay the window's machine's own section.
+
+**Not in this step.** Each copy's branch beside its machine and how far it
+is ahead or behind; linking and unlinking copies by hand; adding a project
+to another machine from here; another machine's rows kept across launches;
+another machine's rows updating as fast as the window's own.
 
 ## Automations — Planned (steps 31 to 33)
 
@@ -1873,5 +1943,26 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 36. Every machine in one sidebar
 
-- Specify it on this page first, from the roadmap's agreed grouping, then
-  build it in small steps of its own.
+Specified in [Every machine in one sidebar](#every-machine-in-one-sidebar--specified-step-36),
+and built in these steps, each its own pull request. None changes the
+host or the protocol.
+
+- **36a. What a link keeps.** A link keeps its host's identity, projects
+  and threads, not only their counts, in `plait-client`, and groups them
+  with the window's own by `projects::group`. No view changes.
+  **Tests:** two entries to one host are one machine; a machine that
+  stops answering keeps its last rows; a link that ends takes its rows
+  with it.
+- **36b. The grouped sidebar.** Projects and threads of every machine,
+  with the machine named after a project and badged on a card; activating
+  another machine's thread moves the window. **Scenes:** one project on
+  two machines, a project only on another machine, a machine that stopped
+  answering, at both sizes. **Done when** a thread on another machine is
+  opened from the sidebar in one press, and a single saved machine draws
+  the sidebar exactly as before.
+- **36c. The filter.** `All` or one machine, kept per device.
+- **36d. Needs you.** The count and the overview across machines.
+- **36e. A draft chooses its machine** in the message box.
+- **Bench:** the sidebar's rows are built no slower than `main` with one
+  machine, and thread switching on the window's machine is unchanged with
+  three.
