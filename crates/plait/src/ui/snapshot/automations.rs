@@ -933,6 +933,93 @@ fn automation_form_entry_points_validation_and_prefill() {
         cx.notify();
     });
 
+    // The form opens in the instructions, names its machine, and reads the
+    // automation back. The name follows the instructions until it is typed.
+    let mut machine = String::new();
+    h.update(|p, w, cx| {
+        machine = p.machine_name();
+        let form = p.automation_form.as_ref().expect("form open");
+        assert!(form.instructions.focus_handle(cx).is_focused(w));
+        assert_eq!(form.name.read(cx).text(), "");
+        form.instructions.update(cx, |editor, cx| {
+            editor.restore_draft(
+                "Check the docs for broken links. Reply with a list.".into(),
+                0,
+                None,
+                cx,
+            );
+        });
+    });
+    h.draw();
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_ref().expect("form open");
+        assert_eq!(form.name.read(cx).text(), "Check the docs for broken links");
+        form.instructions.update(cx, |editor, cx| {
+            editor.restore_draft("Sweep the tests nightly.".into(), 0, None, cx);
+        });
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-form-read-back");
+        let texts: Vec<&str> = frame
+            .nodes
+            .iter()
+            .filter_map(|node| node.value.as_deref())
+            .collect();
+        assert!(
+            texts.contains(&format!("On {machine}").as_str()),
+            "{texts:?}"
+        );
+        let sentence = format!(
+            "Every weekday at 09:00 (UTC), Pi will work in plait on {machine}, in its own worktree."
+        );
+        assert!(texts.contains(&sentence.as_str()), "{texts:?}");
+    }
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        assert_eq!(form.name.read(cx).text(), "Sweep the tests nightly");
+        form.name
+            .update(cx, |field, cx| field.set_text("Nightly sweep", cx));
+    });
+    h.draw();
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        form.instructions.update(cx, |editor, cx| {
+            editor.restore_draft("Something else entirely.".into(), 0, None, cx);
+        });
+        // A plain folder is worked in place.
+        form.target_kind = TargetKind::Directory;
+        form.directory
+            .update(cx, |field, cx| field.set_text("/srv/notes", cx));
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        let sentence =
+            format!("Every weekday at 09:00 (UTC), Pi will work in notes on {machine}, in place.");
+        assert!(
+            frame
+                .nodes
+                .iter()
+                .any(|node| node.value.as_deref() == Some(sentence.as_str())),
+            "{sentence}"
+        );
+    }
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        assert_eq!(form.name.read(cx).text(), "Nightly sweep");
+        // Back to an empty form for the checks below.
+        form.target_kind = TargetKind::Project;
+        form.name.update(cx, |field, cx| field.set_text("", cx));
+        form.instructions.update(cx, |editor, cx| {
+            editor.restore_draft(String::new(), 0, None, cx);
+        });
+    });
+    h.draw();
+
     h.update(|p, w, cx| {
         p.submit_automation_form(w, cx);
         assert!(p.automation_form.as_ref().is_some_and(|f| f.submitted_once));

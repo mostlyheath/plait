@@ -800,14 +800,22 @@ receipt:
 ### New automation — Partly built (step 33)
 
 The form keeps its fields and what it sends. It changes how they are
-asked. The next runs are built; the rest is planned.
+asked. The order, the read-back, the suggested name, the machine in the
+header and the next runs are built; the rest is planned.
 
-- **Order.** Instructions, When, Where, Agent, then a sentence that reads
-  the automation back: `Every weekday at 9:00 AM, Pi will work in forecast
-  on studio, in its own worktree.` The name is suggested from the
-  instructions, sits in that sentence, and stays editable.
-- **Machine.** The form's header names the machine the automation will
-  live on.
+- **Order — built.** Instructions, When, Where, Agent, then a box that
+  reads the automation back: `Every weekday at 09:00, Pi will work in
+  forecast on studio, in its own worktree.` A plain folder ends `in place`.
+  The time zone follows the time in brackets when it is not the device's.
+  The time is in 24-hour form until the pickers below are built. The
+  sentence is left out until the schedule reads and a place is chosen.
+- **Name — built.** Under the sentence, `Each run is a new turn in one
+  thread, named:` and the name. Until the person types one, the name
+  follows the instructions: their first sentence, cut at a word to 48
+  characters and never ending on a word such as `the`. A form made from a
+  titled thread or a draft keeps that name. The form opens in Instructions.
+- **Machine — built.** The form's header names the machine the automation
+  will live on, as `On studio`.
 - **When.** The kind as today. A time is chosen from a list in the device's
   time format, a date from a date field, weekdays from chips. The time zone
   is a chip that opens a searchable list, and starts as the device's.
@@ -1721,7 +1729,8 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 - The form in [New automation](#new-automation--partly-built-step-33).
   Next-run times first, and built: [Automations](docs/AUTOMATIONS.md) has
-  promised them since the form was built.
+  promised them since the form was built. The order, the read-back, the
+  suggested name and the machine in the header are built too.
 - **Tests:** next-run times against the host's schedule tests, across a
   daylight-saving change in both directions and for a zone that is not the
   device's.

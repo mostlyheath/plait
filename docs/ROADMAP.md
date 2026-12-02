@@ -50,7 +50,9 @@ for evidence and limits.
   built. A run is tied to its turn by the receipt's request ID, which needed
   no host contract change
   ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)). Of step 33, the
-  form shows the next three runs; the rest of the form is not yet built.
+  form shows the next three runs, reads the automation back, suggests its
+  name and names its machine; the pickers, the two places, the options for
+  a missed run and creating with a first run are not yet built.
 
 ### Next
 

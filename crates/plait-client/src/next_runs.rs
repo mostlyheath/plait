@@ -239,6 +239,27 @@ pub fn run_time_words(at: WallClock) -> String {
     )
 }
 
+/// A one-time schedule's `YYYY-MM-DDTHH:mm` in words, on its own wall clock:
+/// `Fri, Dec 4 at 09:00`. `None` when it does not read.
+pub fn once_words(at: &str) -> Option<String> {
+    let minutes = once_as_utc(at)?.div_euclid(MINUTE_MS);
+    let day = minutes.div_euclid(24 * 60);
+    let (date, _) = at.split_once('T')?;
+    let mut parts = date.split('-');
+    let year = parts.next()?.parse().ok()?;
+    let month = parts.next()?.parse().ok()?;
+    let day_of_month = parts.next()?.parse().ok()?;
+    let minute_of_day = minutes.rem_euclid(24 * 60);
+    Some(run_time_words(WallClock {
+        year,
+        month,
+        day: day_of_month,
+        weekday: u8::try_from(weekday_of(day)).ok()?,
+        hour: u8::try_from(minute_of_day / 60).ok()?,
+        minute: u8::try_from(minute_of_day % 60).ok()?,
+    }))
+}
+
 /// What a form says under a schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Upcoming {
