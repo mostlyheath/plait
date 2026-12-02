@@ -761,8 +761,13 @@ The menu shows what is happening on every saved machine, not only the one
 in the window.
 
 - A search field, focused when the menu opens. Typing filters; arrows move;
-  Return chooses; Escape closes. Each row shows its Ctrl-number. The
-  Ctrl-number is built; the search field is planned.
+  Return chooses; Escape closes. Each row shows its Ctrl-number. Built.
+  Every word typed must be in a machine's name or its address, in any
+  case. The highlight moves to the first machine kept, and a filter that
+  keeps none says `No machine matches “…”` above `Add machine…`. A row's
+  Ctrl-number is its place in the saved list, filtered or not. Closing the
+  menu from the keyboard returns focus to the control; the field is empty
+  the next time the menu opens. Tab moves from the field through the rows.
 - A row: the state mark (mint when reachable, hollow when not, the running
   mark while connecting), the name, and under it what the machine's host
   reports: `N working`, `N need you` in sand, `N automations`. A machine
