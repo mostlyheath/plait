@@ -151,6 +151,13 @@ that the application's frame or latency goals are met.
   folded and missing projects, and scrolling 300 threads across six projects.
   Native inspection in both themes and widths, VoiceOver announcements, and
   comparison of the d1–d8 frame cases are pending.
+- Automation cards have headless `automation-cards-*` scenes for each state
+  of the automation's thread, paused with a reason, preparing, and a set-up
+  that failed, with the card menu, the failed set-up's menu, and the delete
+  prompt under a card. Tests check the accessible names, the latest-run
+  words, and the menu's actions. Opening the menu by pointer and right-click,
+  its focus return, VoiceOver, and both themes have not been inspected in the
+  native app.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

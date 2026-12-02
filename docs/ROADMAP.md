@@ -45,7 +45,7 @@ for evidence and limits.
   and reads the automation back. Agreed on 2026-12-01; see the
   [design](../DESIGN.md#automations--planned-steps-31-to-33), steps 31 to
   33. Tying a run to its turn may need a host contract change, agreed
-  separately.
+  separately. Step 31, the card and its menu, is built.
 
 ### Next
 

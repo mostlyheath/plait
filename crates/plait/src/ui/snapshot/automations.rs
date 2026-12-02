@@ -131,6 +131,7 @@ pub(super) fn scenes(
         p.navigation.invalidate_rows();
     });
     capture_both(&mut h, &format!("automations-{suffix}"));
+    card_scenes(&mut h, repository, suffix);
 
     // Empty automation creation form (dark and light, wide and narrow).
     h.update(|p, w, cx| {
@@ -194,6 +195,260 @@ pub(super) fn scenes(
         }
     });
     capture_both(&mut h, &format!("automation-form-draft-{suffix}"));
+}
+
+/// One automation per state its thread can be in, then the ones with no
+/// thread to read: preparing, and a set-up that failed.
+fn state_automations(repository: &Path, now: u64) -> (Vec<AutomationItem>, Vec<ThreadSummary>) {
+    use ThreadStatus::*;
+    let rows = [
+        (
+            "working",
+            "Review open pull requests",
+            Running,
+            State::Active,
+        ),
+        (
+            "approval",
+            "Dependency check",
+            AwaitingApproval,
+            State::Active,
+        ),
+        ("errored", "Nightly test sweep", Error, State::Active),
+        (
+            "interrupted",
+            "Sync the style guide",
+            Interrupted,
+            State::Active,
+        ),
+        ("unread", "Weekly digest", Idle, State::Active),
+        ("idle", "Release notes draft", Idle, State::Active),
+        ("paused", "Morning triage", Idle, State::Paused),
+    ];
+    let mut threads = Vec::new();
+    let mut items: Vec<_> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, (key, name, status, state))| {
+            let thread_id = format!("auto-thread-{key}");
+            threads.push(ThreadSummary {
+                id: thread_id.clone(),
+                checkout: repository.to_path_buf(),
+                model: choice(),
+                title: Some(name.into()),
+                status,
+                created_at: Some(now - 86_400_000),
+                updated_at: Some(now - (index as u64 + 2) * 60_000),
+                harness: Some(HarnessId::Pi),
+                ..Default::default()
+            });
+            let mut item = editable_automation(repository);
+            item.summary.id = format!("auto-{key}");
+            item.summary.name = name.into();
+            item.summary.state = state;
+            item.summary.schedule = Schedule::Weekdays {
+                time: "09:00".into(),
+                time_zone: "America/New_York".into(),
+            };
+            item.summary.next_run =
+                (state == State::Active).then_some(now + (index as u64 + 1) * 3_600_000);
+            item.summary.last_result = Some(LastResult {
+                due: now - (index as u64 + 2) * 60_000,
+                outcome: OccurrenceOutcome::Queued,
+                detail: None,
+            });
+            item.summary.thread_id = Some(thread_id.clone());
+            item.thread_id = Some(thread_id);
+            item
+        })
+        .collect();
+    items[5].summary.last_result = Some(LastResult {
+        due: now - 3 * 3_600_000,
+        outcome: OccurrenceOutcome::Skipped,
+        detail: Some("The last run is still going.".into()),
+    });
+    items[6].pause_reason = Some("The project folder is missing.".into());
+    items[6].summary.last_result = Some(LastResult {
+        due: now - 26 * 3_600_000,
+        outcome: OccurrenceOutcome::Missed,
+        detail: None,
+    });
+    let mut samples = sample_automations(repository).into_iter().skip(2);
+    let (preparing, mut failed) = (samples.next().unwrap(), samples.next().unwrap());
+    failed.definition = editable_automation(repository).definition;
+    items.extend([preparing, failed]);
+    (items, threads)
+}
+
+/// The folded project, the section header and `New automation…` come first.
+const WORKING_ROW: usize = 3;
+#[cfg(debug_assertions)]
+const CARD_ROWS: usize = WORKING_ROW + 9;
+
+/// Scrolls the sidebar so `row` is its first drawn row, where there is room to.
+fn reveal(h: &mut Harness, row: usize) {
+    h.update(|p, _, cx| {
+        p.navigation.scroll.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    h.draw();
+}
+
+fn card_scenes(h: &mut Harness, repository: &Path, suffix: &str) {
+    let (items, threads) = state_automations(repository, now_ms());
+    let project = repository.to_path_buf();
+    h.update(|p, _, cx| {
+        p.host.connection.threads_mut().extend(threads);
+        p.preferences
+            .value
+            .navigation
+            .unread
+            .insert("auto-thread-unread".into());
+        p.automations.set_for_test(true, items);
+        p.rebuild_projects(cx);
+        // The cards are the subject; their threads are also listed above.
+        p.set_project_collapsed(project, true);
+        p.navigation.invalidate_rows();
+    });
+    capture_both(h, &format!("automation-cards-{suffix}"));
+    #[cfg(debug_assertions)]
+    {
+        // The list draws only the rows in view, so read it a few rows at a time.
+        let (mut cards, mut lines, mut run_now) = (Vec::new(), Vec::new(), false);
+        for row in (0..CARD_ROWS).step_by(2) {
+            reveal(h, row);
+            let frame = h.draw_a11y();
+            frame.assert_no_duplicates("automation-cards");
+            for node in &frame.nodes {
+                match node.role {
+                    Role::TreeItem => cards.extend(node.label.clone()),
+                    Role::Label => lines.extend(node.value.clone()),
+                    Role::Button => run_now |= node.label.as_deref() == Some("Run now"),
+                    _ => {}
+                }
+            }
+        }
+        for expected in [
+            "Review open pull requests · Working. Weekdays at 09:00",
+            "Dependency check · Needs approval",
+            "Nightly test sweep · Failed",
+            "Sync the style guide · Interrupted",
+            "Weekly digest · Done",
+            "Release notes draft · Done",
+            "Morning triage · Done. Paused: The project folder is missing.",
+            "Weekly changelog · Preparing",
+            "Docs link check · Failed. This folder is inside a Git project.",
+        ] {
+            assert!(
+                cards.iter().any(|label| label.contains(expected)),
+                "missing automation card: {expected}"
+            );
+        }
+        // The host's `queued` receipt reads as a run that started.
+        for expected in [
+            "Started 2m ago",
+            "Skipped: The last run is still going. · 3h ago",
+            "Missed 1d ago",
+        ] {
+            assert!(
+                lines.iter().any(|line| line == expected),
+                "missing latest run: {expected}"
+            );
+        }
+        assert!(
+            !run_now,
+            "no automation's thread is open, so only a menu offers Run now"
+        );
+    }
+
+    reveal(h, WORKING_ROW);
+    h.update(|p, w, cx| p.open_row_menu("automation:auto-working".into(), w, cx));
+    capture_both(h, &format!("automation-card-menu-{suffix}"));
+    #[cfg(debug_assertions)]
+    assert_card_menu(h, &["Run now", "Pause", "Edit…", "Delete…"]);
+    h.update(|p, _, _| p.navigation.menu = None);
+    reveal(h, WORKING_ROW + 6);
+    h.update(|p, w, cx| p.open_row_menu("automation:auto-paused".into(), w, cx));
+    h.draw();
+    #[cfg(debug_assertions)]
+    assert_card_menu(h, &["Run now", "Resume", "Edit…", "Delete…"]);
+
+    // A set-up that failed opens its menu, having no thread to open.
+    h.update(|p, _, _| p.navigation.menu = None);
+    reveal(h, WORKING_ROW + 8);
+    h.update(|p, w, cx| {
+        p.open_automation("auto-failed".into(), w, cx);
+        assert_eq!(p.navigation.menu.as_deref(), Some("automation:auto-failed"));
+    });
+    h.capture(&format!("automation-card-menu-failed-{suffix}"));
+    #[cfg(debug_assertions)]
+    assert_card_menu(h, &["Edit and try again…", "Delete…"]);
+
+    // Delete… asks under the card when its thread is not the open one.
+    h.update(|p, _, cx| {
+        p.navigation.menu = None;
+        p.automations.set_confirm_delete(Some("auto-idle".into()));
+        p.navigation.invalidate_rows();
+        cx.notify();
+    });
+    reveal(h, WORKING_ROW + 5);
+    h.capture(&format!("automation-card-delete-{suffix}"));
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        for label in ["Delete", "Cancel"] {
+            assert!(
+                frame.has_node(Role::Button, |node| node.label.as_deref() == Some(label)),
+                "missing delete confirmation: {label}"
+            );
+        }
+    }
+
+    // Edit and try again… opens a new form with the failed set-up's settings.
+    h.update(|p, w, cx| {
+        p.automations.set_confirm_delete(None);
+        p.open_automation_retry("auto-failed".into(), w, cx);
+        let form = p.automation_form.as_ref().expect("retry form");
+        assert_eq!(form.editing, None);
+        assert_eq!(form.replaces.as_deref(), Some("auto-failed"));
+        assert_eq!(form.name.read(cx).text(), "Morning notes");
+        p.close_automation_form(false, w, cx);
+        // Leave the sidebar as the scenes after this one expect it.
+        p.host
+            .connection
+            .threads_mut()
+            .retain(|thread| !thread.id.starts_with("auto-thread-"));
+        p.automations
+            .set_for_test(true, sample_automations(repository));
+        p.rebuild_projects(cx);
+        p.set_project_collapsed(repository.to_path_buf(), false);
+        p.navigation.scroll.scroll_to(ListOffset::default());
+        p.navigation.invalidate_rows();
+    });
+}
+
+#[cfg(debug_assertions)]
+fn assert_card_menu(h: &mut Harness, labels: &[&str]) {
+    let frame = h.draw_a11y();
+    frame.assert_no_duplicates("automation-card-menu");
+    let window = h
+        .window
+        .update(&mut h.cx, |_, window, _| window.viewport_size())
+        .unwrap();
+    for &label in labels {
+        assert!(
+            frame.has_node(Role::Button, |node| {
+                node.label.as_deref() == Some(label)
+                    && node.bounds.size.height > px(0.)
+                    && node.bounds.top() >= px(0.)
+                    && node.bounds.bottom() <= window.height
+            }),
+            "missing card menu action within the window: {label}"
+        );
+    }
 }
 
 const DRAFT_ARGUMENTS: &str = r#"{"name":"Weekday standup notes","instructions":"Read yesterday's commits and open pull requests, then write three short standup bullets.","schedule":{"kind":"weekdays","time":"08:45","timeZone":"America/New_York"},"catch_up_minutes":60}"#;
@@ -282,11 +537,12 @@ fn automations_sidebar_and_thread_header_draw_cleanly() {
                 .as_deref()
                 .is_some_and(|label| label.starts_with("Automations section"))
         }));
+        // A card states its thread's state; Paused is said with the schedule.
         for expected in [
-            "Daily dependency check · Active",
-            "Nightly test sweep · Paused. Daily at 22:00. target missing",
+            "Daily dependency check · Working. Weekdays at 09:00",
+            "Nightly test sweep · Ready. Paused: target missing. Daily at 22:00",
             "Weekly changelog · Preparing",
-            "Docs link check · Failed",
+            "Docs link check · Failed. This folder is inside a Git project.",
         ] {
             assert!(
                 frame.has_node(Role::TreeItem, |node| {
@@ -1490,6 +1746,81 @@ fn automation_edit_opens_with_the_saved_definition_and_saves_it() {
         );
         assert_eq!(p.automations.items[0].summary.name, "Evening notes");
     });
+
+    drop(h);
+    drop(host);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
+fn a_failed_set_up_is_deleted_once_its_retry_is_created() {
+    if !isolated("automations::a_failed_set_up_is_deleted_once_its_retry_is_created") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-autoretry-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let host = ScriptedAutomationHost::start(move |request| match request["op"].as_str() {
+        Some("create_automation") => json!({
+            "ok": true,
+            "result": {
+                "automation": {
+                    "id": "auto_new",
+                    "state": "preparing",
+                    "admission_request_id": "automation-auto_new",
+                    "cursor": 1735722000000u64,
+                    "error": null
+                }
+            }
+        }),
+        Some("delete_automation") => json!({"ok": true, "result": {"deleted": true}}),
+        _ => json!({"ok": false, "error": {"code": "invalid_request", "message": "unused"}}),
+    });
+
+    let mut h = Harness::new(&repository, None, 1380., 860.);
+    h.connect(&repository, false);
+    attach_test_journal(&mut h);
+    h.update(|p, _, cx| {
+        let mut failed = editable_automation(&repository);
+        failed.definition.as_mut().unwrap().target =
+            plait_client::host::automations::Target::Project {
+                checkout: repository.clone(),
+            };
+        failed.summary.id = "auto-failed".into();
+        failed.summary.state = State::Failed;
+        failed.summary.thread_id = None;
+        failed.thread_id = None;
+        failed.error = Some("The folder could not be read.".into());
+        p.automations.set_for_test(true, vec![failed]);
+        p.rebuild_projects(cx);
+    });
+    h.update(|p, w, cx| {
+        p.open_automation_retry("auto-failed".into(), w, cx);
+        let form = p.automation_form.as_mut().expect("retry form open");
+        // A new automation: nothing is fixed, and it names what it replaces.
+        assert_eq!(form.editing, None);
+        assert_eq!(form.replaces.as_deref(), Some("auto-failed"));
+        assert_eq!(form.target_kind, TargetKind::Project);
+        assert_eq!(form.project_checkout, repository);
+        assert_eq!(form.time.read(cx).text(), "07:30");
+        form.command_policy = Some(HostCommandPolicy::Sandboxed);
+    });
+    h.window
+        .update(&mut h.cx, |p, w, cx| p.submit_automation_form(w, cx))
+        .unwrap();
+    wait_until(&mut h, |p, _| {
+        p.automation_form.is_none() && p.automations.by_id("auto-failed").is_none()
+    });
+
+    let requests = host.requests();
+    let position = |op: &str| requests.iter().position(|r| r["op"] == op);
+    let created = position("create_automation").expect("create_automation sent");
+    let deleted = position("delete_automation").expect("delete_automation sent");
+    assert!(
+        created < deleted,
+        "the failed set-up outlives a refused retry"
+    );
+    assert_eq!(requests[deleted]["id"], "auto-failed");
+    assert_eq!(requests[created]["definition"]["name"], "Morning notes");
 
     drop(h);
     drop(host);

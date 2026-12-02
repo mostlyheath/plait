@@ -425,6 +425,19 @@ impl ThreadRowState {
         }
     }
 
+    /// The word at the right of a card's first line: drawn only when the
+    /// thread needs the person or waits in the queue.
+    pub fn card_word(self) -> Option<&'static str> {
+        match self {
+            Self::Approval => Some("Approve"),
+            Self::Failed => Some("Failed"),
+            Self::Interrupted => Some("Interrupted"),
+            Self::Queued(label) => Some(label),
+            Self::FinishedUnread => Some("Done"),
+            Self::Working | Self::Other => None,
+        }
+    }
+
     /// The row's right-hand text.
     pub fn label(self, age: &str) -> &str {
         match self {
@@ -456,7 +469,8 @@ pub struct CardDetails<'a> {
     pub age: Option<String>,
 }
 
-fn card_state(thread: &ThreadSummary, unread: &BTreeSet<String>) -> ThreadRowState {
+/// The state a card draws: `Done` only for a thread that finished unread.
+pub fn card_state(thread: &ThreadSummary, unread: &BTreeSet<String>) -> ThreadRowState {
     match thread_row_state(thread, unread) {
         ThreadRowState::FinishedUnread if state_label(thread) != "Done" => ThreadRowState::Other,
         state => state,
@@ -471,16 +485,8 @@ impl<'a> Card<'a> {
         model_name: Option<&'a str>,
         now: u64,
     ) -> Self {
-        use ThreadRowState::*;
         let state = card_state(thread, &lists.unread);
-        let word = match state {
-            Approval => Some("Approve"),
-            Failed => Some("Failed"),
-            Interrupted => Some("Interrupted"),
-            Queued(label) => Some(label),
-            FinishedUnread => Some("Done"),
-            Working | Other => None,
-        };
+        let word = state.card_word();
         let branch = lists
             .worktree(&thread.checkout)
             .map(|tree| tree.branch.as_str())

@@ -215,7 +215,7 @@ fn title(text: impl Into<SharedString>) -> Div {
 }
 
 /// Draw above later rows without taking space from the sidebar list.
-fn anchored_row_menu(panel: Div) -> AnyElement {
+pub(super) fn anchored_row_menu(panel: Div) -> AnyElement {
     deferred(
         anchored()
             .anchor(Anchor::TopRight)
@@ -1266,7 +1266,7 @@ impl Plait {
     }
 
     /// A menu for a different row must not rename or archive the selected thread.
-    fn row_menu_panel(
+    pub(super) fn row_menu_panel(
         &self,
         owner: String,
         allow_thread_shortcuts: bool,
@@ -1351,7 +1351,7 @@ impl Plait {
     }
 
     /// Escape in a row menu: close it and give focus back.
-    fn dismiss_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigation.menu = None;
         let focus = self
             .navigation
