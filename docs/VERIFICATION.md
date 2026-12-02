@@ -177,6 +177,15 @@ that the application's frame or latency goals are met.
   turn's, and that a plain folder keeps no turn record. The list has not been
   inspected in the native app, with VoiceOver, or against a host with a long
   history.
+- The automation form's next runs are computed in the app by a copy of the
+  host's schedule rules. Tests run the host's own schedule cases against
+  it: each kind of schedule, a daylight-saving change in both directions,
+  half-hour zones, and a zone that is not the device's. The form's
+  `automation-form-*` scenes draw the line, and a test checks three times
+  are shown and that a past one-time schedule says so. The two copies are
+  kept alike by those shared cases, not by one implementation; the line has
+  not been compared with a live host's `nextRunAt` or inspected in the
+  native app.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

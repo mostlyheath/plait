@@ -41,8 +41,11 @@ An automation has:
 - **Where it works:** a project, or any directory on that machine.
 - **When:** once at a time, hourly, daily at a time, on weekdays at a time, or
   weekly on chosen days. The time zone is shown and defaults to this Mac's.
-  Before you save, the form shows the schedule in words. Showing the next
-  three run times is planned ([design](../DESIGN.md#new-automation--planned-step-33)).
+  Before you save, the form shows the schedule in words and its next three
+  run times in that time zone, worked out by the host's rules, daylight
+  saving included. A one-time schedule whose time has passed says it would
+  not run. The rest of the planned form is in the
+  [design](../DESIGN.md#new-automation--partly-built-step-33).
 - **Harness, model and mode:** chosen like a new thread's.
 - **Catch-up window:** how late a missed run may still start. The default
   follows the schedule: 30 minutes for hourly, 12 hours for daily, weekday

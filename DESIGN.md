@@ -779,10 +779,10 @@ receipt:
   Other rows are text.
 - The newest 50 receipts are drawn; `and N earlier` counts the rest.
 
-### New automation — Planned (step 33)
+### New automation — Partly built (step 33)
 
 The form keeps its fields and what it sends. It changes how they are
-asked.
+asked. The next runs are built; the rest is planned.
 
 - **Order.** Instructions, When, Where, Agent, then a sentence that reads
   the automation back: `Every weekday at 9:00 AM, Pi will work in forecast
@@ -793,9 +793,13 @@ asked.
 - **When.** The kind as today. A time is chosen from a list in the device's
   time format, a date from a date field, weekdays from chips. The time zone
   is a chip that opens a searchable list, and starts as the device's.
-- **Next runs.** Under When, the next three run times, computed by the
-  rules the host uses, time zone and daylight saving included. A `Once`
-  time in the past says so.
+- **Next runs — built.** Under When, the next three run times, computed
+  by the rules the host uses, time zone and daylight saving included:
+  `Next: Tue, Dec 1 at 09:00 · Wed, Dec 2 at 09:00 · Thu, Dec 3 at 09:00`,
+  in the schedule's own zone. A `Once` time in the past says `That time has
+  passed, so this would not run.` The line is left out until the schedule
+  reads and the zone's rules are found; the rules are read off the render
+  thread. The host still decides when a run starts.
 - **Where.** Two choices: `Its own worktree`, with the project and
   `starting from` a branch or worktree of it, and `In place`, for a plain
   folder.
@@ -1697,9 +1701,9 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 33. New automation form
 
-- The form in [New automation](#new-automation--planned-step-33). Next-run
-  times first: [Automations](docs/AUTOMATIONS.md) has promised them since
-  the form was built.
+- The form in [New automation](#new-automation--partly-built-step-33).
+  Next-run times first, and built: [Automations](docs/AUTOMATIONS.md) has
+  promised them since the form was built.
 - **Tests:** next-run times against the host's schedule tests, across a
   daylight-saving change in both directions and for a zone that is not the
   device's.

@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    automation_form::{WallClock, ZoneRules},
+    automation_form::ZoneRules,
     host::{
         self, RecordKind, ThreadSummary, TurnOutcome, TurnRecord,
         automations::{
@@ -15,6 +15,7 @@ use crate::{
         },
     },
     navigation::{self, ThreadRowState},
+    next_runs::run_time_words,
 };
 
 /// How many receipts the Runs list draws. The host keeps them all.
@@ -41,7 +42,7 @@ impl RunTimes {
             .take(RUNS_SHOWN)
             .filter_map(|receipt| {
                 let secs = i64::try_from(receipt.due / 1000).ok()?;
-                Some((receipt.due, due_words(rules.wall_clock(secs)?)))
+                Some((receipt.due, run_time_words(rules.wall_clock(secs)?)))
             })
             .collect();
         Self {
@@ -57,22 +58,6 @@ impl RunTimes {
             .flatten()
             .map(String::as_str)
     }
-}
-
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-fn due_words(at: WallClock) -> String {
-    let weekday = short_weekday(at.weekday).unwrap_or_default();
-    let month = MONTHS
-        .get(at.month.saturating_sub(1) as usize)
-        .copied()
-        .unwrap_or_default();
-    format!(
-        "{weekday}, {month} {} at {:02}:{:02}",
-        at.day, at.hour, at.minute
-    )
 }
 
 fn newest(occurrences: &[Occurrence]) -> Vec<&Occurrence> {

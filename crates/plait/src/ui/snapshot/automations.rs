@@ -895,7 +895,43 @@ fn automation_form_entry_points_validation_and_prefill() {
         assert!(frame.has_node(Role::Button, |node| {
             node.label.as_deref() == Some("Create")
         }));
+        // A schedule that reads shows its next three runs under the preview.
+        let next = frame
+            .nodes
+            .iter()
+            .filter_map(|node| node.value.as_deref())
+            .find(|text| text.starts_with("Next: "))
+            .expect("the next runs are shown");
+        assert_eq!(next.matches(" · ").count(), 2, "{next}");
+        assert_eq!(next.matches(" at ").count(), 3, "{next}");
     }
+
+    // A one-time schedule in the past says it would not run.
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        form.schedule_kind = ScheduleKind::Once;
+        form.once_date
+            .update(cx, |field, cx| field.set_text("2020-01-01", cx));
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-form-past-once");
+        assert!(frame.nodes.iter().any(|node| {
+            node.value.as_deref() == Some("That time has passed, so this would not run.")
+        }));
+        assert!(!frame.nodes.iter().any(|node| {
+            node.value
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Next: "))
+        }));
+    }
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        form.schedule_kind = ScheduleKind::Weekdays;
+        cx.notify();
+    });
 
     h.update(|p, w, cx| {
         p.submit_automation_form(w, cx);

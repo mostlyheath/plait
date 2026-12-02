@@ -49,7 +49,8 @@ for evidence and limits.
   33. Step 31, the card and its menu, and step 32, the list of runs, are
   built. A run is tied to its turn by the receipt's request ID, which needed
   no host contract change
-  ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)).
+  ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)). Of step 33, the
+  form shows the next three runs; the rest of the form is not yet built.
 
 ### Next
 
