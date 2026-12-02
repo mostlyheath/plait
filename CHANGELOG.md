@@ -3,6 +3,39 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.88
+
+### Added
+
+- **Create and run once now** in the automation form creates the automation, starts one run as soon as it is set up, and opens its thread, so you can see what a run does before the schedule first fires.
+- The automation form shows a schedule's next three run times, in its time zone, before you create or save it. A one-time schedule whose time has already passed says it would not run.
+- An automation's thread now has Runs at the top: a list of each time it was due, newest first, in the automation's time zone, saying whether the run started, was skipped or was missed, and why. In a Git project a run that started also says how its turn ended, and clicking a run scrolls to its message.
+- A new thread's draft can choose its machine: click Runs on in the message box, pick a saved machine, and the window moves there and opens the draft in the same project with what you typed. A project that exists only on another machine has New thread on that machine on its row.
+- A saved machine can be renamed, and its connection edited, from its row in Settings → Machines. Editing a connection runs the same checks as adding a machine and saves only when the machine answers. Both keep the machine's drafts and tabs.
+- The machine menu opens with a search field: type part of a machine's name or address to filter the list, then press Return to switch to it.
+- The machine menu says what every saved machine is doing: how many threads are working, how many need you, and how many automations it has, or that it cannot be reached. Plait keeps a quiet connection to each saved machine for this, starting a few seconds after launch. Each row also shows its Ctrl-number.
+- The Add a machine sheet suggests machines under its field: the host aliases in your SSH configuration and the Linux and macOS machines Tailscale lists, with whether each is online. Click one to type it. Both are read on this Mac and sent nowhere.
+- Give a machine a tint in Settings → Machines: None, or one of eight swatches. A tinted machine's chip in the header, its glyph in the sidebar and the message box, and a thin line along the top of the window take that colour, so windows on different machines are easy to tell apart.
+- With more than one machine saved, the sidebar lists every machine's projects and threads. A project that is also on another machine names it, a thread on another machine carries that machine's name, and clicking it moves the window there and opens the thread.
+- With more than one machine saved, a row above the projects chooses whose work the sidebar lists: All, or one machine. Listing another machine does not move the window to it.
+
+### Changed
+
+- The model picker lists only models from providers you are signed in to. Codex and Claude Code models can now be starred too, so favorites stay at the top of every model picker.
+- Add machine… now opens a sheet that asks only for the machine: a name, user@host, or an SSH alias. Continue reaches it over SSH, looks for Plait's host and connects, showing each step, and says what to try when one fails. A machine without Plait can be given it from the same sheet. Nothing is saved until the machine answers; then you can change its name and switch to it or add it without switching. The SSH port, the store path and a direct Tailscale connection are under Connection options.
+- An automation's card now shows its thread's state the way a thread card does: working, Approve, Failed, Interrupted or Done. The schedule and Paused are on the second line, and the latest run on the third, where an accepted run reads "Started" instead of "Queued". A card has a menu, on its button or a right-click, with Run now, Pause or Resume, Edit and Delete, and a failed set-up offers Edit and try again.
+- In the automation form, the time, the date of a one-time run and the time zone are chosen from lists you can search, instead of typed in a set format. Each list still takes a typed value, such as 07:45 or a later date.
+- The automation form asks for the instructions first, then when, where and which agent, and reads the automation back in one sentence before you create it. It names the machine the automation will live on, and suggests a name from the instructions until you type your own.
+- The automation form asks where it works as two choices, **Its own worktree** or **In place**, and moves the catch-up window under **Options** as a choice for a missed run: start it if it is not too late, skip it, or a window of your own.
+- In the machine menu, a switch that failed now says why under that machine, with Retry and Edit connection. Each machine's row opens, from the chevron at its right, to how it is reached and to Rename, Edit connection and Remove.
+- The machine control moved from the foot of the sidebar to its top, above New thread. It shows the machine's name and how it is reached (This Mac, SSH or Tailscale), says Connecting… or Offline when it is not connected, and opens the machine menu under it. The foot keeps Update and Settings.
+- The header now names the machine a window works on, in a chip before the project that stays when the sidebar is hidden. The message box says "Runs on" with the machine's name, and the window title names this Mac as it does a remote machine.
+- Needs you now counts what waits for you on every machine the sidebar lists, and its overview shows what waits on other machines, each opening on its machine in one click.
+
+### Fixed
+
+- The Automations header in the sidebar no longer overlaps New automation… when both are highlighted.
+
 ## v0.1.0-preview.87
 
 ### Added
