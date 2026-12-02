@@ -43,6 +43,17 @@ pub struct WorktreeOf {
     pub identity: Option<crate::git::worktree::Identity>,
 }
 
+impl From<&crate::host::workspace::Worktree> for WorktreeOf {
+    fn from(tree: &crate::host::workspace::Worktree) -> Self {
+        Self {
+            main: tree.main.clone(),
+            branch: tree.branch.clone(),
+            creation_id: tree.creation_id.clone(),
+            identity: tree.identity.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Activity {

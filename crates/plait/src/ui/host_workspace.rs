@@ -68,15 +68,9 @@ pub(super) fn lists_from(view: &View, mute: bool) -> navigation::Preferences {
         }
     }
     for tree in &view.worktrees {
-        lists.worktrees.insert(
-            tree.folder.clone(),
-            WorktreeOf {
-                main: tree.main.clone(),
-                branch: tree.branch.clone(),
-                creation_id: tree.creation_id.clone(),
-                identity: tree.identity.clone(),
-            },
-        );
+        lists
+            .worktrees
+            .insert(tree.folder.clone(), WorktreeOf::from(tree));
     }
     for seen in &view.seen {
         lists.observed.insert(
