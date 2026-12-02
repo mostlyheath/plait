@@ -65,7 +65,7 @@ for evidence and limits.
 - Show several independent machines in one sidebar. Hosts report a
   fingerprint per project and the client can group copies across machines;
   no view uses it yet. See [#133](https://github.com/mostlyheath/plait/issues/133).
-  It follows the machine menu's links ([design](../DESIGN.md#every-machine-in-one-sidebar--planned-step-36), step 36).
+  It follows the machine menu's links ([design](../DESIGN.md#every-machine-in-one-sidebar--specified-step-36), step 36). It is specified there and not yet built.
 - Update Linux hosts in place, from the machine and from the Mac. Prebuilt
   Linux hosts are published with each release and install from the Mac.
 - Complete independent client and host releases and update flows.
