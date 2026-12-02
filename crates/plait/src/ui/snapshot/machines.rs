@@ -32,24 +32,159 @@ fn workstation(h: &mut Harness) -> plait_client::machines::MachineId {
     id.unwrap()
 }
 
+/// Opens the Add machine sheet with `machine` typed, and starts its checks.
+fn add_sheet(h: &mut Harness, machine: &'static str) {
+    h.update(|p, window, cx| p.open_add_machine(window, cx));
+    if machine.is_empty() {
+        return;
+    }
+    h.update(|p, _, cx| {
+        let field = p.machines.add.as_ref().unwrap().machine.clone();
+        field.update(cx, |field, cx| field.set_text(machine, cx));
+    });
+    h.update(|p, window, cx| p.check_add_machine(window, cx));
+}
+
+fn linux_probe(installed: bool) -> plait_client::remote::install::Probe {
+    plait_client::remote::install::Probe {
+        platform: Some("linux-x86_64".into()),
+        system: "Linux x86_64".into(),
+        installed,
+        downloader: true,
+        name: "build.example.net".into(),
+    }
+}
+
+/// Reports what the machine said when it was reached, as a check would.
+fn reached(h: &mut Harness, result: Result<plait_client::machine_add::Reached, &'static str>) {
+    h.update(|p, _, cx| {
+        let sheet = p.machines.add.as_mut().unwrap();
+        let epoch = sheet.flow.epoch();
+        sheet.flow.reached(epoch, result.map_err(str::to_owned));
+        cx.notify();
+    });
+}
+
+fn connected(h: &mut Harness) {
+    h.update(|p, _, cx| {
+        let sheet = p.machines.add.as_mut().unwrap();
+        let epoch = sheet.flow.epoch();
+        sheet
+            .flow
+            .connected(epoch, Ok(()), &p.preferences.value.machines);
+        p.name_added_machine(cx);
+        cx.notify();
+    });
+}
+
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 9] {
+fn scenes() -> [Scene; 16] {
+    use plait_client::machine_add::Reached;
     [
+        (
+            "machine-add-empty",
+            |h| add_sheet(h, ""),
+            &[
+                "Machine",
+                "Connection options",
+                "Continue",
+                "Cancel",
+                "Close",
+            ],
+        ),
+        (
+            "machine-add-options",
+            |h| {
+                add_sheet(h, "");
+                h.update(|p, _, cx| {
+                    p.machines.add.as_mut().unwrap().options_open = true;
+                    cx.notify();
+                });
+            },
+            &[
+                "Connect over",
+                "SSH",
+                "Tailscale directly",
+                "SSH port",
+                "Plait store on that machine",
+            ],
+        ),
+        (
+            "machine-add-reaching",
+            |h| add_sheet(h, "you@build"),
+            &[
+                "Checks",
+                "Checking: Reaching you@build over SSH…",
+                "Checking…",
+            ],
+        ),
+        (
+            "machine-add-refused",
+            |h| {
+                add_sheet(h, "you@build");
+                reached(h, Err("you@build: Permission denied (publickey)."));
+            },
+            &["Retry"],
+        ),
+        (
+            "machine-add-missing",
+            |h| {
+                add_sheet(h, "you@build");
+                reached(h, Ok(Reached::Ssh(linux_probe(false))));
+            },
+            &[
+                "Passed: you@build answers over SSH · Linux x86_64",
+                "Install Plait on you@build",
+                "Check again",
+            ],
+        ),
+        (
+            "machine-add-installing",
+            |h| {
+                add_sheet(h, "you@build");
+                reached(h, Ok(Reached::Ssh(linux_probe(false))));
+                h.update(|p, window, cx| p.install_from_add_machine(window, cx));
+            },
+            &["Checking…"],
+        ),
+        (
+            "machine-add-ready",
+            |h| {
+                add_sheet(h, "you@build");
+                reached(h, Ok(Reached::Ssh(linux_probe(true))));
+                connected(h);
+            },
+            &[
+                "Passed: Plait's host is there",
+                "Passed: Connected to Plait's host",
+                "Name",
+                "Add without switching",
+                "Switch to build",
+            ],
+        ),
+        (
+            "machine-add-tailnet-refused",
+            |h| {
+                add_sheet(h, "");
+                h.update(|p, _, cx| {
+                    let sheet = p.machines.add.as_mut().unwrap();
+                    sheet.options_open = true;
+                    sheet.via = plait_client::machine_add::Via::Tailnet;
+                    let field = sheet.machine.clone();
+                    field.update(cx, |field, cx| field.set_text("build", cx));
+                });
+                h.update(|p, window, cx| p.check_add_machine(window, cx));
+                reached(h, Err("Could not connect to tailnet host."));
+            },
+            &["Tailscale port", "Retry"],
+        ),
         (
             "machines-list",
             |h| {
                 workstation(h);
             },
             &["Use workstation", "Remove workstation…", "Add machine…"],
-        ),
-        (
-            "machines-form-error",
-            |h| {
-                h.update(|p, _, cx| p.open_machine_form_for_test(cx));
-                h.update(|p, _, cx| p.add_machine_for_test(cx));
-            },
-            &["Machine name", "SSH destination", "Add", "Cancel"],
         ),
         (
             "machines-connecting",
@@ -90,6 +225,7 @@ fn scenes() -> [Scene; 9] {
                                 system: "Linux x86_64".into(),
                                 installed: false,
                                 downloader: true,
+                                name: "workstation".into(),
                             },
                         ),
                     });
@@ -270,28 +406,120 @@ fn machines_are_labelled_and_validate_input() {
             }
         }
     }
-    // An empty form is refused with a reason; a valid one adds the machine.
+    // Nothing typed, and an option for a name, are refused with a reason.
     let mut h = Harness::new(&repo, None, 900., 600.);
     h.connect(&repo, false);
     open(&mut h);
-    h.update(|p, _, cx| {
-        p.open_machine_form_for_test(cx);
-        p.add_machine_for_test(cx);
-        assert!(p.machines.form.as_ref().unwrap().error.is_some());
-        let form = p.machines.form.as_ref().unwrap();
-        let (name, destination) = (form.name.clone(), form.destination.clone());
-        name.update(cx, |f, cx| f.set_text("workstation", cx));
-        destination.update(cx, |f, cx| f.set_text("-oProxyCommand=x", cx));
-        p.add_machine_for_test(cx);
+    add_sheet(&mut h, "");
+    h.update(|p, window, cx| {
+        assert!(!p.settings_open, "the sheet takes Settings' place");
+        p.check_add_machine(window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
         assert!(
-            p.machines.form.as_ref().unwrap().error.is_some(),
-            "an option is not a destination"
+            sheet
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("Type the machine")
         );
-        destination.update(cx, |f, cx| f.set_text("you@workstation", cx));
-        p.add_machine_for_test(cx);
-        assert!(p.machines.form.is_none());
-        assert_eq!(p.preferences.value.machines.list().len(), 2);
+        assert!(!sheet.flow.started());
+        let field = sheet.machine.clone();
+        field.update(cx, |field, cx| field.set_text("-oProxyCommand=x", cx));
+    });
+    h.update(|p, window, cx| {
+        p.check_add_machine(window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert!(sheet.error.is_some(), "an option is not a destination");
+        let field = sheet.machine.clone();
+        field.update(cx, |field, cx| field.set_text("you@workstation", cx));
+    });
+    h.update(|p, window, cx| {
+        p.check_add_machine(window, cx);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert!(sheet.error.is_none() && sheet.flow.busy());
+    });
+    // Nothing is saved while the checks run, or when the sheet is edited.
+    reached(
+        &mut h,
+        Ok(plait_client::machine_add::Reached::Ssh(linux_probe(true))),
+    );
+    connected(&mut h);
+    h.update(|p, window, cx| {
+        assert_eq!(p.preferences.value.machines.list().len(), 1);
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert_eq!(sheet.name.read(cx).text(), "build");
+        // A name another machine has is refused and the sheet stays.
+        let taken = p.preferences.value.machines.list()[0].name.clone();
+        let name = sheet.name.clone();
+        name.update(cx, |field, cx| field.set_text(&taken, cx));
+        p.finish_add_machine(false, window, cx);
+        assert!(p.machines.add.as_ref().unwrap().error.is_some());
+        assert_eq!(p.preferences.value.machines.list().len(), 1);
+        name.update(cx, |field, cx| field.set_text("workstation", cx));
+    });
+    h.update(|p, window, cx| {
+        assert!(
+            p.machines.add.as_ref().unwrap().flow.ready().is_some(),
+            "renaming keeps the checks"
+        );
+        p.finish_add_machine(false, window, cx);
+        assert!(p.machines.add.is_none());
+        let machines = p.preferences.value.machines.list();
+        assert_eq!(machines.len(), 2);
+        assert_eq!(machines[1].name, "workstation");
         assert_eq!(p.machine_label(), "This Mac", "adding does not switch");
+        assert!(p.settings_open, "Settings returns when the sheet closes");
+        assert_eq!(p.machines.note, Some(("Added workstation.".into(), false)));
+    });
+
+    // Editing the machine forgets the checks made for the old one, and
+    // switching starts a connection to the machine just saved.
+    add_sheet(&mut h, "you@build");
+    reached(
+        &mut h,
+        Ok(plait_client::machine_add::Reached::Ssh(linux_probe(true))),
+    );
+    connected(&mut h);
+    h.update(|p, _, cx| {
+        let field = p.machines.add.as_ref().unwrap().machine.clone();
+        field.update(cx, |field, cx| field.set_text("you@laptop", cx));
+    });
+    h.update(|p, window, cx| {
+        let sheet = p.machines.add.as_ref().unwrap();
+        assert!(!sheet.flow.started() && sheet.flow.ready().is_none());
+        p.finish_add_machine(true, window, cx);
+        assert!(
+            p.machines.add.is_some(),
+            "nothing to save before the checks pass"
+        );
+        p.check_add_machine(window, cx);
+    });
+    reached(
+        &mut h,
+        Ok(plait_client::machine_add::Reached::Ssh(linux_probe(true))),
+    );
+    connected(&mut h);
+    h.update(|p, window, cx| {
+        assert_eq!(
+            p.machines.add.as_ref().unwrap().name.read(cx).text(),
+            "build"
+        );
+        p.finish_add_machine(true, window, cx);
+        assert!(p.machines.add.is_none() && !p.settings_open);
+        let machines = p.preferences.value.machines.list();
+        assert_eq!(machines.len(), 3);
+        assert_eq!(p.machines.connecting.as_ref(), Some(&machines[2].id));
+    });
+    // Escape closes the sheet and saves nothing.
+    h.update(|p, window, cx| {
+        p.cancel_machine_switch();
+        p.open_add_machine(window, cx);
+    });
+    h.draw();
+    h.keystroke("escape");
+    h.update(|p, _, _| {
+        assert!(p.machines.add.is_none());
+        assert_eq!(p.preferences.value.machines.list().len(), 3);
     });
     std::fs::remove_dir_all(scratch).unwrap();
 }

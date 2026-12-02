@@ -12,6 +12,7 @@ use std::{
 use super::Probe;
 
 const PROBE: &str = r#"printf 'system=%s\n' "$(uname -sm)"
+printf 'name=%s\n' "$(uname -n)"
 if command -v plait-host >/dev/null 2>&1 || [ -x "$HOME/.local/bin/plait-host" ]; then echo installed=yes; else echo installed=no; fi
 if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then echo downloader=yes; else echo downloader=no; fi
 "#;
@@ -39,13 +40,17 @@ fn parse_probe(output: &str) -> Probe {
         platform: platform(&system).map(str::to_owned),
         installed: field("installed") == "yes",
         downloader: field("downloader") == "yes",
+        name: field("name").chars().take(253).collect(),
         system,
     }
 }
 
+/// How long a probe waits for a machine to answer before saying it did not.
+const PROBE_TIMEOUT: &str = "ConnectTimeout=15";
+
 /// Blocking. Asks the machine what it is, over the person's own SSH.
 pub fn probe(destination: &SshDestination, options: &SshOptions) -> Result<Probe, Error> {
-    let output = run_script(destination, options, PROBE)?;
+    let output = run_script(destination, options, &["-o", PROBE_TIMEOUT], PROBE)?;
     Ok(parse_probe(&output))
 }
 
@@ -111,7 +116,7 @@ pub fn install(
     options: &SshOptions,
     release: &HostRelease,
 ) -> Result<Installed, Error> {
-    let output = run_script(destination, options, &install_script(release))?;
+    let output = run_script(destination, options, &[], &install_script(release))?;
     if !output.lines().any(|line| line == "plait-install: done") {
         return Err(Error::Transport("The installation did not finish.".into()));
     }
@@ -156,19 +161,24 @@ pub fn update(destination: &SshDestination, options: &SshOptions) -> Result<Upda
     let output = run_script(
         destination,
         options,
+        &[],
         r#"p=$(command -v plait-host || echo "$HOME/.local/bin/plait-host"); exec "$p" update"#,
     )?;
     parse_update(&output)
 }
 
 /// Runs `script` with `sh -s` on the machine and returns what it printed. A
-/// failure reports the script's own reason, or SSH's.
+/// failure reports the script's own reason, or SSH's. `first` holds SSH
+/// options for this run alone.
 fn run_script(
     destination: &SshDestination,
     options: &SshOptions,
+    first: &[&str],
     script: &str,
 ) -> Result<String, Error> {
     let mut child = Command::new(&options.program)
+        // SSH options come before the destination.
+        .args(first)
         .args(base_arguments(destination, options))
         .args(["sh", "-s"])
         .stdin(Stdio::piped())
@@ -259,14 +269,66 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_names_the_machine_and_gives_up_on_one_that_does_not_answer() {
+        let home =
+            plait_test_support::temp_dir().join(format!("plait-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        // A scripted `ssh` that records its options, then runs the remote words here.
+        let ssh = home.join("ssh");
+        std::fs::write(
+            &ssh,
+            format!(
+                "#!/bin/sh\necho \"$*\" > {0}/args\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift 2\nHOME={0} PATH={0}/bin:/usr/bin:/bin exec \"$@\"\n",
+                home.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let options = SshOptions {
+            program: ssh.into(),
+            port: Some(2222),
+            ..SshOptions::default()
+        };
+        let destination = SshDestination::new("you@machine").unwrap();
+        // Another test's fork can hold the new script open for a moment.
+        let found = (0..50)
+            .find_map(|_| match probe(&destination, &options) {
+                Err(error) if error.to_string().contains("Text file busy") => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                }
+                other => Some(other),
+            })
+            .expect("the scripted ssh starts")
+            .unwrap();
+        assert!(!found.installed);
+        assert!(!found.name.is_empty() && !found.system.is_empty());
+        let args = std::fs::read_to_string(home.join("args")).unwrap();
+        assert!(
+            args.starts_with("-o ConnectTimeout=15 -T -o BatchMode=yes"),
+            "{args}"
+        );
+        assert!(
+            args.trim_end().ends_with("-p 2222 -- you@machine sh -s"),
+            "{args}"
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn platforms_map_to_published_archives() {
         assert_eq!(platform("Linux x86_64"), Some("linux-x86_64"));
         assert_eq!(platform("Linux aarch64"), Some("linux-arm64"));
         assert_eq!(platform("Darwin arm64"), None);
         assert_eq!(platform("Linux riscv64"), None);
-        let probe = parse_probe("system=Linux aarch64\ninstalled=no\ndownloader=yes\n");
+        let probe = parse_probe(
+            "system=Linux aarch64\nname=build.example.net\ninstalled=no\ndownloader=yes\n",
+        );
         assert_eq!(probe.platform.as_deref(), Some("linux-arm64"));
         assert!(!probe.installed && probe.downloader);
+        assert_eq!(probe.name, "build.example.net");
+        assert_eq!(parse_probe("system=Linux aarch64\n").name, "");
     }
 
     /// A scripted `ssh` that runs the remote words locally, under a fake home.

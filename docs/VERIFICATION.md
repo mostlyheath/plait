@@ -146,6 +146,16 @@ that the application's frame or latency goals are met.
   `machine-runs-on-long-model-narrow` scene. Tests check their accessible
   names. The native window title, the chip's hover text, VoiceOver, and frame
   measurements have not been inspected on a Mac.
+- The Add a machine sheet has headless `machine-add-*` scenes at both window
+  sizes: empty, with its options open, reaching, a refused key, a machine
+  without Plait, installing, ready to save, and a direct Tailscale machine
+  that did not answer. Tests check the accessible names, each refusal's
+  words, that nothing is saved before the checks pass, saving with and
+  without switching, and Escape. A scripted `ssh` checks the probe's options
+  and the name it reads. No check ran against a real machine: reaching one
+  over SSH, the 15-second limit, installing from the sheet, and switching
+  on the link the sheet opened are unverified, as are the native sheet,
+  its focus, and VoiceOver.
 - Sidebar card scenes cover the state words, the worktree branch, missing
   metadata, selection and hover, inline rename, both menus, archived threads,
   folded and missing projects, and scrolling 300 threads across six projects.

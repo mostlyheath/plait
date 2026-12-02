@@ -445,8 +445,7 @@ fn foot_activation_and_next_thread_shortcut() {
     });
     enter(&mut h);
     h.update(|p, _, _| {
-        assert_eq!(p.settings_tab, SettingsTab::Machines);
-        assert!(p.settings_open && p.machines.form.is_some());
+        assert!(!p.settings_open && p.machines.add.is_some());
     });
     h.keystroke("escape");
     h.keystroke("ctrl-m");

@@ -63,9 +63,9 @@ impl Plait {
             .on_action(cx.listener(|this, _: &SwitchMachine, window, cx| {
                 this.open_machine_picker(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &AddMachine, window, cx| {
-                this.machine_settings_page(true, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &AddMachine, window, cx| this.open_add_machine(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ReconnectMachine, window, cx| {
                 if !this.settings_open && this.machine_offline() {
                     this.activate_choice(Choice::Reconnect, window, cx);
@@ -134,24 +134,10 @@ impl Plait {
         cx.notify();
     }
 
-    pub(super) fn machine_settings_page(
-        &mut self,
-        add: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn machine_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigation.menu = None;
         self.settings_tab = SettingsTab::Machines;
         self.show_settings(true, window, cx);
-        if add {
-            if self.machines.form.is_none() {
-                self.open_machine_form(cx);
-            }
-            if let Some(form) = &self.machines.form {
-                window.focus(&form.name.focus_handle(cx), cx);
-            }
-            self.settings_scroll.scroll_to_bottom();
-        }
     }
 
     pub(super) fn pick_machine_number(
@@ -242,16 +228,15 @@ impl Plait {
                 }
             }
             Choice::Settings => {
-                self.machine_settings_page(false, window, cx);
+                self.machine_settings_page(window, cx);
                 if self.machines.install.is_none()
                     && let Some(id) = self.machines.failed_switch.clone()
                 {
                     self.check_install(id, cx);
                 }
             }
-            Choice::Manage | Choice::Update | Choice::Add => {
-                self.machine_settings_page(choice == Choice::Add, window, cx)
-            }
+            Choice::Add => self.open_add_machine(window, cx),
+            Choice::Manage | Choice::Update => self.machine_settings_page(window, cx),
         }
         cx.notify();
     }

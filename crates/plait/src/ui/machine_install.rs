@@ -3,6 +3,7 @@
 use super::{Plait, theme::*};
 use gpui::*;
 use plait_client::{
+    machine_add::install_blocker,
     machines::{MachineId, Transport},
     remote::{
         install::{self, Probe},
@@ -25,21 +26,6 @@ pub(super) struct MachineInstall {
     pub(super) id: MachineId,
     pub(super) name: String,
     pub(super) stage: Stage,
-}
-
-/// Why a machine without a host cannot get one from here, if it cannot.
-pub(super) fn blocker(probe: &Probe) -> Option<String> {
-    if probe.platform.is_none() {
-        return Some(format!(
-            "Plait has no host for {} yet; hosts are published for Linux on x86_64 and arm64.",
-            if probe.system.is_empty() {
-                "this system"
-            } else {
-                &probe.system
-            }
-        ));
-    }
-    (!probe.downloader).then(|| "That machine needs curl or wget to download Plait.".to_owned())
 }
 
 /// What the person is told once the host is installed.
@@ -113,7 +99,7 @@ impl Plait {
         let Stage::Missing(probe) = &state.stage else {
             return;
         };
-        let (Some(platform), None) = (probe.platform.clone(), blocker(probe)) else {
+        let (Some(platform), None) = (probe.platform.clone(), install_blocker(probe)) else {
             return;
         };
         let Some((destination, options)) = self
@@ -188,7 +174,7 @@ impl Plait {
                     format!("Plait is not installed on {name}."),
                     colors().text,
                 ));
-                match blocker(probe) {
+                match install_blocker(probe) {
                     Some(reason) => panel = panel.child(line("machine-install-blocked", reason, colors().amber)),
                     None => {
                         panel = panel.child(
@@ -212,28 +198,8 @@ impl Plait {
 mod tests {
     use super::*;
 
-    fn probe(system: &str, downloader: bool) -> Probe {
-        Probe {
-            platform: install::platform(system).map(str::to_owned),
-            system: system.into(),
-            installed: false,
-            downloader,
-        }
-    }
-
     #[core::prelude::v1::test]
-    fn an_install_is_offered_only_where_a_host_can_run() {
-        assert_eq!(blocker(&probe("Linux x86_64", true)), None);
-        assert!(
-            blocker(&probe("Darwin arm64", true))
-                .unwrap()
-                .contains("Darwin arm64")
-        );
-        assert!(
-            blocker(&probe("Linux aarch64", false))
-                .unwrap()
-                .contains("curl or wget")
-        );
+    fn an_install_says_whether_the_host_outlives_a_log_out() {
         assert!(installed_note("box", false).contains("enable-linger"));
         assert_eq!(installed_note("box", true), "Installed Plait on box.");
     }

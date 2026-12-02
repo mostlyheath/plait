@@ -7,24 +7,15 @@ use plait_client::{
     host::{Client, build_cache},
     machines::{MachineId, Transport},
     remote::{
-        ssh::{self, SshDestination, SshOptions},
+        ssh::{self, SshOptions},
         tailnet,
     },
 };
-use std::path::PathBuf;
-
-pub(super) struct MachineForm {
-    pub name: Entity<TextField>,
-    pub destination: Entity<TextField>,
-    pub port: Entity<TextField>,
-    pub store: Entity<TextField>,
-    pub error: Option<String>,
-    pub tailnet: bool,
-}
 
 #[derive(Default)]
 pub(super) struct MachinesUi {
-    pub form: Option<MachineForm>,
+    /// The Add machine sheet, while it is open.
+    pub(super) add: Option<super::machine_add::AddMachine>,
     pub confirm_remove: Option<MachineId>,
     /// The machine being connected to, while its SSH link starts.
     pub connecting: Option<MachineId>,
@@ -74,7 +65,7 @@ impl<T: Send + 'static> Drop for ProbeResult<T> {
     }
 }
 
-fn probe_machine(transport: Transport) -> Result<Client, plait_client::host::Error> {
+pub(super) fn probe_machine(transport: Transport) -> Result<Client, plait_client::host::Error> {
     let client = match transport {
         Transport::Local => Client::local_or_unavailable(),
         Transport::Ssh {
@@ -115,7 +106,7 @@ impl MachinesUi {
     }
 }
 
-fn field(
+pub(super) fn field(
     name: &'static str,
     placeholder: &'static str,
     cx: &mut Context<Plait>,
@@ -342,91 +333,6 @@ impl Plait {
         true
     }
 
-    pub(super) fn open_machine_form(&mut self, cx: &mut Context<Self>) {
-        self.machines.form = Some(MachineForm {
-            name: field("Machine name", "workstation", cx),
-            destination: field("SSH destination", "you@workstation", cx),
-            port: field("SSH port", "22", cx),
-            store: field("Plait store on that machine", "Default", cx),
-            error: None,
-            tailnet: false,
-        });
-        cx.notify();
-    }
-
-    fn add_machine(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = &self.machines.form else {
-            return;
-        };
-        let read = |field: &Entity<TextField>| field.read(cx).text().trim().to_owned();
-        let (name, destination, port, store) = (
-            read(&form.name),
-            read(&form.destination),
-            read(&form.port),
-            read(&form.store),
-        );
-        let tailnet = form.tailnet;
-        let transport = (|| {
-            if tailnet {
-                let port = if port.is_empty() {
-                    7419
-                } else {
-                    port.parse::<u16>()
-                        .ok()
-                        .filter(|p| *p > 0)
-                        .ok_or("The port is a number from 1 to 65535.")?
-                };
-                let transport = Transport::Tailnet {
-                    host: destination,
-                    port,
-                };
-                transport.validate()?;
-                return Ok(transport);
-            }
-            let destination =
-                SshDestination::new(destination).map_err(|error| error.to_string())?;
-            let port = if port.is_empty() {
-                None
-            } else {
-                Some(
-                    port.parse::<u16>()
-                        .ok()
-                        .filter(|port| *port > 0)
-                        .ok_or("The port is a number from 1 to 65535.")?,
-                )
-            };
-            let store = if store.is_empty() {
-                None
-            } else {
-                let path = PathBuf::from(&store);
-                if !path.is_absolute() {
-                    return Err("The store is an absolute path on that machine.".to_owned());
-                }
-                Some(path)
-            };
-            Ok::<_, String>(Transport::Ssh {
-                destination,
-                port,
-                store,
-            })
-        })();
-        let mut value = self.preferences.value.clone();
-        let result = transport.and_then(|transport| value.machines.add(name, transport));
-        match result {
-            Ok(_) => {
-                self.machines.form = None;
-                self.machines.note = Some(("Machine added. Choose Use to connect.".into(), false));
-                self.set_preferences(value, PreferenceGroup::Machines, cx);
-            }
-            Err(error) => {
-                if let Some(form) = &mut self.machines.form {
-                    form.error = Some(error);
-                }
-            }
-        }
-        cx.notify();
-    }
-
     pub(super) fn finish_machine_switch(
         &mut self,
         client: Client,
@@ -485,116 +391,6 @@ impl Plait {
             }
         }
         cx.notify();
-    }
-
-    fn machine_form(&self, cx: &mut Context<Self>) -> Div {
-        let Some(form) = &self.machines.form else {
-            return div();
-        };
-        let labelled = |label: &'static str, input: &Entity<TextField>| {
-            column()
-                .gap_1()
-                .child(tag(
-                    (
-                        ElementId::from("machine-form-label"),
-                        SharedString::from(label),
-                    ),
-                    label,
-                    colors().muted,
-                ))
-                .child(input.clone())
-        };
-        column()
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(colors().border))
-            .child(
-                row()
-                    .gap_2()
-                    .child(
-                        button(
-                            "machine-kind-ssh",
-                            if form.tailnet { "SSH" } else { "SSH ✓" },
-                        )
-                        .on_activate(cx, |this, _, cx| {
-                            if let Some(form) = &mut this.machines.form {
-                                form.tailnet = false;
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        button(
-                            "machine-kind-tailnet",
-                            if form.tailnet {
-                                "Tailnet ✓"
-                            } else {
-                                "Tailnet"
-                            },
-                        )
-                        .on_activate(cx, |this, _, cx| {
-                            if let Some(form) = &mut this.machines.form {
-                                form.tailnet = true;
-                            }
-                            cx.notify();
-                        }),
-                    ),
-            )
-            .child(labelled("Name", &form.name))
-            .child(labelled(
-                if form.tailnet {
-                    "Tailnet host"
-                } else {
-                    "SSH destination"
-                },
-                &form.destination,
-            ))
-            .child(labelled(
-                if form.tailnet {
-                    "Port (default 7419)"
-                } else {
-                    "Port (optional)"
-                },
-                &form.port,
-            ))
-            .when(!form.tailnet, |el| {
-                el.child(labelled(
-                    "Plait store on that machine (optional)",
-                    &form.store,
-                ))
-            })
-            .child(
-                tag(
-                    "machine-form-help",
-                    if form.tailnet {
-                        "On the host, allow your login and run plait-host serve --tailnet."
-                    } else {
-                        "Plait runs SSH with your own keys. The host needs plait-host run."
-                    },
-                    colors().subtle,
-                )
-                .line_height(px(18.)),
-            )
-            .when_some(form.error.clone(), |el, error| {
-                el.child(tag("machine-form-error", error, colors().amber))
-            })
-            .child(
-                row()
-                    .gap_2()
-                    .child(
-                        toned_button("add-machine-save", "Add", Tone::Primary)
-                            .on_activate(cx, |this, _, cx| this.add_machine(cx)),
-                    )
-                    .child(button("add-machine-cancel", "Cancel").on_activate(
-                        cx,
-                        |this, _, cx| {
-                            this.machines.form = None;
-                            cx.notify();
-                        },
-                    )),
-            )
     }
 
     pub(super) fn sync_build_caches(&mut self, cx: &mut Context<Self>) {
@@ -973,23 +769,12 @@ impl Plait {
             })
             .children(self.install_panel(cx))
             .children(self.update_panel(cx))
-            .child(if self.machines.form.is_some() {
-                self.machine_form(cx)
-            } else {
+            .child(
                 row().child(
                     button("add-machine", "Add machine…")
-                        .on_activate(cx, |this, _, cx| this.open_machine_form(cx)),
-                )
-            })
-    }
-
-    #[cfg(test)]
-    pub(super) fn open_machine_form_for_test(&mut self, cx: &mut Context<Self>) {
-        self.open_machine_form(cx);
-    }
-    #[cfg(test)]
-    pub(super) fn add_machine_for_test(&mut self, cx: &mut Context<Self>) {
-        self.add_machine(cx);
+                        .on_activate(cx, |this, window, cx| this.open_add_machine(window, cx)),
+                ),
+            )
     }
 }
 
