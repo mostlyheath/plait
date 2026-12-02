@@ -47,6 +47,13 @@ pub(super) struct MachinesUi {
     pub(super) install: Option<super::machine_install::MachineInstall>,
     pub(super) update: Option<super::machine_update::MachineUpdate>,
     pub(super) build_cache: build_cache::State,
+    /// What the other saved machines' hosts report, for the machine menu.
+    pub(super) links: plait_client::machine_links::MachineLinks,
+    /// False until launch is over, so no link competes with it.
+    pub(super) links_allowed: bool,
+    /// What a scene's machines answer, in place of a connection.
+    #[cfg(test)]
+    pub(super) test_link: Option<super::machine_links::TestLink>,
 }
 
 // A window update may never run. Keep ownership until the current attempt claims it.

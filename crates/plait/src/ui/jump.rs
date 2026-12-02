@@ -196,6 +196,10 @@ impl Plait {
             state.writes.queue(state.revision, value);
             self.pump_preferences(cx);
         }
+        if group == PreferenceGroup::Machines {
+            // A machine added, removed, or reached another way.
+            self.sync_machine_links(cx);
+        }
         cx.notify();
     }
 

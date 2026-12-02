@@ -755,25 +755,48 @@ tabs stay with it.
   so a connection that does not work is never saved. A machine in use moves
   to the link the checks opened. The sheet asks for no name.
 
-### Machine menu — Planned (step 35)
+### Machine menu — Partly built (step 35)
 
 The menu shows what is happening on every saved machine, not only the one
 in the window.
 
 - A search field, focused when the menu opens. Typing filters; arrows move;
-  Return chooses; Escape closes. Each row shows its Ctrl-number.
+  Return chooses; Escape closes. Each row shows its Ctrl-number. The
+  Ctrl-number is built; the search field is planned.
 - A row: the state mark (mint when reachable, hollow when not, the running
   mark while connecting), the name, and under it what the machine's host
   reports: `N working`, `N need you` in sand, `N automations`. A machine
   that cannot be reached says `Not reachable`. The current machine carries
-  `This window`.
+  `This window`. Built. A count of zero is left out, a host doing nothing
+  says `Idle`, and a machine not yet answered says `Checking…` beside the
+  running mark. Until a row opens to its details, hovering it says how the
+  machine is reached.
 - A failed switch stays in the menu, on its row, with the reason and
   `Retry` and `Edit connection…`. The window stays where it was, as built.
+  Planned: today the failed switch is two buttons under the list.
 - A row opens to its details: how it is reached, its host's version, and
   `Rename…`, `Edit connection…`, `Check for host update`, `Remove…`.
+  Planned.
 - For the counts, Plait keeps a link to each saved machine and reads the
   workspace snapshot it already reads for the current one. Links start
-  after launch, never delay it, and back off while a machine is off.
+  after launch, never delay it, and back off while a machine is off. Built:
+  - **What a link is.** A background loop per saved machine the window is
+    not on. It connects as a switch would, asks the host for its newest 200
+    threads, what is unread, its automations and its version, keeps the
+    connection, and asks again 20 seconds later. The window's own machine
+    has no link; its row is read from the window's connection.
+  - **Counting.** As the sidebar counts its own machine: a thread needs you
+    when it waits on you, failed, was interrupted, or finished unread.
+  - **Start.** Three seconds after the window opens. Nothing at launch
+    waits on a link, and a link's answer redraws only the open menu.
+  - **Backing off.** A machine that does not answer is tried again after 5
+    seconds, then 10, doubling to 5 minutes. One answer returns it to 20
+    seconds.
+  - **Ending.** A link ends when its machine is removed, when the window
+    moves to that machine, or when the machine's connection is edited,
+    which starts a new one. A reply from a link that has ended is dropped.
+  - **Older hosts.** A host with no workspace counts nothing unread, and
+    one with no automations shows no automation count.
 
 ### Every machine in one sidebar — Planned (step 36)
 
@@ -1822,7 +1845,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 35. Machine menu
 
-- The menu in [Machine menu](#machine-menu--planned-step-35), and the links
+- The menu in [Machine menu](#machine-menu--partly-built-step-35), and the links
   it needs. State for each saved machine lives in `plait-client`, keyed by
   the machine entry, with guards against a reply from an older link.
 - **Bench:** launch and thread switching, with three saved machines, are no
