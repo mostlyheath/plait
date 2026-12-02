@@ -39,7 +39,8 @@ for evidence and limits.
   steps 28 to 30, 34 and 35. Plait reads `~/.ssh/config` and the Tailscale
   app's machine list on this Mac for suggestions, and keeps a link to each
   saved machine for its state. Step 28, the name in the header, the message
-  box and the window title, is built. Step 34's sheet, which checks a
+  box and the window title, is built. Step 29, the machine control at the
+  top of the sidebar, is built. Step 34's sheet, which checks a
   machine before saving it, its suggestions, and renaming a saved machine
   or editing its connection, is built.
 - Make an automation's runs readable and its form plain: the card shows its

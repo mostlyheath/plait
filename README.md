@@ -43,7 +43,7 @@ Follow one message from Send to Undo in the [system walkthrough](docs/WALKTHROUG
 - **Work that outlives the window.** The host owns each run, its history, and
   its approvals. Quit, update, or reconnect; everything is where you left it.
 - **Any machine, the same app.** Each machine keeps its own projects and your
-  tabs on it. The control at the bottom of the sidebar shows the current
+  tabs on it. The control at the top of the sidebar shows the current
   machine and lets you switch machines.
 - **Approvals you can read.** Let the agent work, or approve each edit and
   command. On a Mac, a project can run commands in a sandbox that cannot write

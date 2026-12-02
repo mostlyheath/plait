@@ -61,6 +61,38 @@ pub fn summary(name: &str, reach: &str, link: Link) -> String {
     format!("{name} · {reach} · {}", link.word())
 }
 
+/// How a window reaches its machine, in a word, for the switcher's hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    ThisMac,
+    Ssh,
+    Tailscale,
+}
+
+impl Reach {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::ThisMac => "This Mac",
+            Self::Ssh => "SSH",
+            Self::Tailscale => "Tailscale",
+        }
+    }
+}
+
+/// The hint beside the machine's name in the switcher. Connected, it says
+/// how the machine is reached. Otherwise it says the link's state, so that
+/// state is never told by the colour of the dot alone. While the window is
+/// moving to another machine it names that machine.
+pub fn switcher_hint(name: &str, reach: Reach, link: Link, switching_to: Option<&str>) -> String {
+    match (switching_to, link) {
+        (Some(target), _) => format!("→ {target}…"),
+        // A window with no project yet is named `This Mac`; once is enough.
+        (None, Link::Connected) if name == reach.word() => String::new(),
+        (None, Link::Connected) => reach.word().to_owned(),
+        (None, link) => link.word().to_owned(),
+    }
+}
+
 /// Every window names its machine, so two windows are told apart.
 pub fn window_title(name: &str) -> String {
     format!("Plait — {name}")
@@ -80,7 +112,35 @@ pub fn runs_on(name: &str, short: bool) -> String {
 mod tests {
     #[cfg(feature = "local-host")]
     use super::local_name;
-    use super::{FALLBACK_NAME, Link, display_name, runs_on, summary, window_title};
+    use super::{
+        FALLBACK_NAME, Link, Reach, display_name, runs_on, summary, switcher_hint, window_title,
+    };
+
+    #[test]
+    fn the_switcher_hints_at_the_reach_or_says_a_state_that_is_not_connected() {
+        let hint = |link, to| switcher_hint("studio", Reach::Ssh, link, to);
+        assert_eq!(hint(Link::Connected, None), "SSH");
+        assert_eq!(hint(Link::Connecting, None), "Connecting…");
+        assert_eq!(hint(Link::Offline, None), "Offline");
+        assert_eq!(hint(Link::Connecting, Some("build")), "→ build…");
+        assert_eq!(
+            switcher_hint("laptop", Reach::ThisMac, Link::Connected, None),
+            "This Mac"
+        );
+        assert_eq!(
+            switcher_hint("build", Reach::Tailscale, Link::Connected, None),
+            "Tailscale"
+        );
+        // Named `This Mac` already: the hint does not say it twice.
+        assert_eq!(
+            switcher_hint("This Mac", Reach::ThisMac, Link::Connected, None),
+            ""
+        );
+        assert_eq!(
+            switcher_hint("This Mac", Reach::ThisMac, Link::Offline, None),
+            "Offline"
+        );
+    }
 
     #[test]
     fn a_machine_is_named_with_its_reach_and_state() {

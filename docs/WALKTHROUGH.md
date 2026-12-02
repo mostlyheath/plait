@@ -414,7 +414,7 @@ by default. [Survival tests](../runtime/test/host-pi-runner-survival.test.ts) ·
 
 ## 4. Several machines
 
-**Built.** A window uses one machine at a time. The control at the foot of
+**Built.** A window uses one machine at a time. The control at the top of
 the sidebar identifies the current machine. All three connection methods
 lead to the host that owns its folders, provider setup, threads and Git.
 

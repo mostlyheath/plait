@@ -99,7 +99,7 @@ machine's name, `user@host`, or an SSH alias. Plait reaches it, looks for its
 host, offers to install one if there is none, and connects before anything is
 saved. Open a remote
 project by browsing that machine's folders. To switch machines, open the machine menu from the
-header's machine chip or the foot of the sidebar. The header, the message box and the window title
+header's machine chip or the machine control at the top of the sidebar. The header, the message box and the window title
 name the machine the window works on.
 
 The client runs `ssh -T` in batch mode and starts `plait-host bridge` as the

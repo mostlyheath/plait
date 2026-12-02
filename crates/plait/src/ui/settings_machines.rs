@@ -167,10 +167,35 @@ impl Plait {
             .replace(['\r', '\n'], " ")
     }
 
+    /// How this window reaches its machine, in a word.
+    pub(super) fn machine_reach(&self) -> plait_client::machine::Reach {
+        use plait_client::{machine::Reach, machines::Transport};
+        if self.host_is_local() {
+            return Reach::ThisMac;
+        }
+        let machine = self.preferences.value.machines.get(&self.machines.active);
+        match machine.map(|machine| &machine.transport) {
+            Some(Transport::Tailnet { .. }) => Reach::Tailscale,
+            Some(Transport::Ssh { .. }) => Reach::Ssh,
+            Some(Transport::Local) | None => Reach::ThisMac,
+        }
+    }
+
+    /// The window's link to its machine's host.
+    pub(super) fn machine_link(&self) -> plait_client::machine::Link {
+        use plait_client::machine::Link;
+        if self.host.connection.connecting || self.machines.connecting.is_some() {
+            Link::Connecting
+        } else if self.host.connection.connected {
+            Link::Connected
+        } else {
+            Link::Offline
+        }
+    }
+
     /// The machine's name with how it is reached and its link's state, for
     /// hover text and accessible names where only the name is drawn.
     pub(super) fn machine_summary(&self) -> String {
-        use plait_client::machine::Link;
         let reach = if self.host_is_local() {
             "This Mac".to_owned()
         } else {
@@ -183,14 +208,7 @@ impl Plait {
                     |machine| super::machine_picker::address(&machine.transport),
                 )
         };
-        let link = if self.host.connection.connecting || self.machines.connecting.is_some() {
-            Link::Connecting
-        } else if self.host.connection.connected {
-            Link::Connected
-        } else {
-            Link::Offline
-        };
-        plait_client::machine::summary(&self.machine_name(), &reach, link)
+        plait_client::machine::summary(&self.machine_name(), &reach, self.machine_link())
     }
 
     /// The connected machine, as projects and tabs name it.
@@ -887,7 +905,7 @@ impl Plait {
             .child(
                 tag(
                     "machines-intro",
-                    "Work on another machine through its Plait host: its projects, threads, Changes, History, and Files. Each window works with one machine; switch from the machine menu at the foot of the sidebar.",
+                    "Work on another machine through its Plait host: its projects, threads, Changes, History, and Files. Each window works with one machine; switch from the machine menu at the top of the sidebar.",
                     colors().muted,
                 )
                 .line_height(px(18.)),
