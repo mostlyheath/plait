@@ -10,7 +10,7 @@ use plait_client::{
     host::Client,
     machine_add::{Check, CheckState, Flow, Line, Next, Reached, Typed, Via},
     machine_suggestions::{self, Known, Source},
-    machines::Transport,
+    machines::{MachineId, Transport},
     remote::{install, ssh::SshOptions, tailnet},
     update,
 };
@@ -60,6 +60,9 @@ pub(super) struct AddMachine {
     client: Option<Held<Client>>,
     /// SSH aliases and Tailscale machines read on this Mac, to suggest.
     pub(super) known: Known,
+    /// The saved machine whose connection this sheet changes, and its name;
+    /// `None` when it adds one.
+    pub(super) editing: Option<(MachineId, String)>,
     /// Opened from Settings → Machines, which returns when the sheet closes.
     from_settings: bool,
     restore: Option<FocusHandle>,
@@ -185,9 +188,41 @@ fn hint(id: &'static str, text: impl Into<SharedString>) -> Div {
 impl Plait {
     /// Opens the sheet. From Settings it takes Settings' place and gives it back.
     pub(super) fn open_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_machine_sheet(None, window, cx);
+    }
+
+    /// Opens the sheet on a saved machine's connection. Saving keeps the
+    /// entry, so its drafts and tabs stay with it.
+    pub(super) fn open_edit_connection(
+        &mut self,
+        id: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_machine_sheet(Some(id), window, cx);
+    }
+
+    fn open_machine_sheet(
+        &mut self,
+        editing: Option<MachineId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.machines.add.is_some() {
             return;
         }
+        let editing = match editing {
+            None => None,
+            Some(id) => match self.preferences.value.machines.get(&id) {
+                // This Mac has no connection to change.
+                Some(machine) if machine.transport != Transport::Local => Some(machine.clone()),
+                _ => return,
+            },
+        };
+        let typed = editing
+            .as_ref()
+            .map(|machine| plait_client::machine_add::typed(&machine.transport))
+            .unwrap_or_default();
         let from_settings = self.settings_open;
         let restore = if from_settings {
             self.show_settings(false, window, cx);
@@ -207,6 +242,17 @@ impl Plait {
         let store = field("Plait store on that machine", "Default", cx);
         let tailnet_port = field("Tailscale port", "7419", cx);
         let name = field("Name", "Name", cx);
+        // Filled before the fields are watched, so nothing reads it as an edit.
+        for (input, text) in [
+            (&machine, &typed.machine),
+            (&ssh_port, &typed.ssh_port),
+            (&store, &typed.store),
+            (&tailnet_port, &typed.tailnet_port),
+        ] {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+        let options_open =
+            typed.via == Via::Tailnet || !typed.ssh_port.is_empty() || !typed.store.is_empty();
         let focus = cx.focus_handle();
         let mut subscriptions = Vec::new();
         for input in [&machine, &ssh_port, &store, &tailnet_port] {
@@ -240,12 +286,13 @@ impl Plait {
             store,
             tailnet_port,
             name,
-            via: Via::Ssh,
-            options_open: false,
+            via: typed.via,
+            options_open,
             flow: Flow::default(),
             error: None,
             client: None,
             known: Known::default(),
+            editing: editing.map(|machine| (machine.id, machine.name)),
             from_settings,
             restore,
             scroll: ScrollHandle::new(),
@@ -375,7 +422,8 @@ impl Plait {
         }
         sheet.client = None;
         let typed = sheet.typed(cx);
-        match sheet.flow.begin(&typed, saved) {
+        let editing = sheet.editing.as_ref().map(|(id, _)| id);
+        match sheet.flow.begin(&typed, saved, editing) {
             Err(error) => sheet.error = Some(error),
             Ok((epoch, transport)) => {
                 sheet.error = None;
@@ -528,6 +576,10 @@ impl Plait {
         let Some(ready) = sheet.flow.ready() else {
             return;
         };
+        if sheet.editing.is_some() {
+            self.save_edited_connection(ready.transport, window, cx);
+            return;
+        }
         let name = sheet.name.read(cx).text().trim().to_owned();
         let mut value = self.preferences.value.clone();
         let id = match value.machines.add(name.clone(), ready.transport) {
@@ -574,6 +626,48 @@ impl Plait {
                     cx,
                 );
             }
+        }
+        cx.notify();
+    }
+
+    /// Saves a changed connection on its entry. The machine in use moves to
+    /// the link the checks opened.
+    fn save_edited_connection(
+        &mut self,
+        transport: Transport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, name)) = self.machines.add.as_ref().and_then(|s| s.editing.clone()) else {
+            return;
+        };
+        let mut value = self.preferences.value.clone();
+        if let Err(error) = value.machines.set_transport(&id, transport) {
+            if let Some(sheet) = self.machines.add.as_mut() {
+                sheet.error = Some(error);
+            }
+            cx.notify();
+            return;
+        }
+        let Some(mut sheet) = self.machines.add.take() else {
+            return;
+        };
+        let client = sheet.client.take().and_then(|mut held| held.take());
+        self.set_preferences(value, PreferenceGroup::Machines, cx);
+        self.cover_workspace(window, cx);
+        self.machines.note = Some((format!("Saved the connection to {name}."), false));
+        match client {
+            Some(client) if self.machines.active == id => {
+                self.cancel_machine_switch();
+                self.finish_machine_switch(client, id, false, window, cx);
+            }
+            Some(client) => drop(Held::new(client, cx.background_executor().clone())),
+            None => {}
+        }
+        if sheet.from_settings {
+            self.machine_settings_page(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
         }
         cx.notify();
     }
@@ -877,7 +971,12 @@ impl Plait {
                     ),
             );
         }
-        if let Some(ready) = &ready {
+        let editing = sheet.editing.as_ref().map(|(_, name)| name.clone());
+        let title = match &editing {
+            Some(name) => format!("Edit the connection to {name}"),
+            None => "Add a machine".to_owned(),
+        };
+        if let Some(ready) = ready.as_ref().filter(|_| editing.is_none()) {
             body = body.child(
                 column()
                     .gap(px(5.))
@@ -909,7 +1008,15 @@ impl Plait {
             button("add-machine-cancel", "Cancel")
                 .on_activate(cx, |this, window, cx| this.close_add_machine(window, cx)),
         );
-        buttons = if ready.is_some() {
+        buttons = if ready.is_some() && editing.is_some() {
+            buttons.child(
+                toned_button("add-machine-save", "Save", Tone::Primary)
+                    .aria_description("Use this connection for the machine from now on.")
+                    .on_activate(cx, |this, window, cx| {
+                        this.finish_add_machine(false, window, cx)
+                    }),
+            )
+        } else if ready.is_some() {
             let switch = if name.is_empty() {
                 "Switch to it".to_owned()
             } else {
@@ -964,7 +1071,7 @@ impl Plait {
         let panel = column()
             .id("add-machine-sheet")
             .role(Role::Dialog)
-            .aria_label("Add a machine")
+            .aria_label(title.clone())
             .audited()
             .track_focus(&sheet.focus)
             .tab_group()
@@ -994,7 +1101,7 @@ impl Plait {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(super::settings::heading("Add a machine")),
+                            .child(super::settings::heading(title).truncate()),
                     )
                     .child(
                         icon_button("add-machine-close", "close", "Close")
@@ -1019,7 +1126,11 @@ impl Plait {
                         el.child(
                             tag(
                                 "add-machine-note",
-                                "Nothing is saved until the machine answers.",
+                                if editing.is_some() {
+                                    "Nothing changes until the machine answers."
+                                } else {
+                                    "Nothing is saved until the machine answers."
+                                },
                                 palette.subtle,
                             )
                             .flex_1()

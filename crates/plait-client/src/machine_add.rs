@@ -3,7 +3,7 @@
 //! the desktop runs each check in the background and reports its result.
 use crate::{
     machine,
-    machines::{Machines, Transport},
+    machines::{MachineId, Machines, Transport},
     remote::{install::Probe, ssh::SshDestination},
 };
 use std::path::PathBuf;
@@ -84,6 +84,38 @@ pub fn transport(typed: &Typed) -> Result<Transport, String> {
     };
     transport.validate()?;
     Ok(transport)
+}
+
+/// The fields that describe a saved transport, to change it.
+pub fn typed(transport: &Transport) -> Typed {
+    match transport {
+        Transport::Local => Typed::default(),
+        Transport::Ssh {
+            destination,
+            port,
+            store,
+        } => Typed {
+            machine: destination.as_str().to_owned(),
+            via: Via::Ssh,
+            ssh_port: port.map(|port| port.to_string()).unwrap_or_default(),
+            store: store
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            tailnet_port: String::new(),
+        },
+        Transport::Tailnet { host, port } => Typed {
+            machine: host.clone(),
+            via: Via::Tailnet,
+            // The usual port is left for the placeholder to show.
+            tailnet_port: if *port == TAILNET_PORT {
+                String::new()
+            } else {
+                port.to_string()
+            },
+            ..Typed::default()
+        },
+    }
 }
 
 /// The host part of what was typed: `you@build.example.com` is `build`.
@@ -275,13 +307,20 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// Starts the checks for what was typed. Nothing is saved.
-    pub fn begin(&mut self, typed: &Typed, saved: &Machines) -> Result<(u64, Transport), String> {
+    /// Starts the checks for what was typed. Nothing is saved. `editing` is
+    /// the saved machine whose connection is being changed, which may keep
+    /// the one it has.
+    pub fn begin(
+        &mut self,
+        typed: &Typed,
+        saved: &Machines,
+        editing: Option<&MachineId>,
+    ) -> Result<(u64, Transport), String> {
         let transport = transport(typed)?;
         if let Some(machine) = saved
             .list()
             .iter()
-            .find(|machine| machine.transport == transport)
+            .find(|machine| machine.transport == transport && Some(&machine.id) != editing)
         {
             return Err(format!("{} is already saved.", machine.name));
         }
@@ -657,7 +696,7 @@ mod tests {
         let saved = Machines::default();
         let mut flow = Flow::default();
         assert!(flow.lines().is_empty());
-        let (epoch, transport) = flow.begin(&typed("you@build"), &saved).unwrap();
+        let (epoch, transport) = flow.begin(&typed("you@build"), &saved, None).unwrap();
         assert!(flow.busy());
         assert_eq!(
             states(&flow),
@@ -699,7 +738,7 @@ mod tests {
     fn a_machine_without_plait_offers_an_install_then_connects() {
         let saved = Machines::default();
         let mut flow = Flow::default();
-        let (epoch, transport) = flow.begin(&typed("build"), &saved).unwrap();
+        let (epoch, transport) = flow.begin(&typed("build"), &saved, None).unwrap();
         assert_eq!(
             flow.reached(epoch, Ok(Reached::Ssh(probe(false)))),
             Next::Nothing
@@ -744,7 +783,9 @@ mod tests {
     #[test]
     fn a_machine_that_cannot_run_a_host_says_why_and_offers_no_install() {
         let mut flow = Flow::default();
-        let (epoch, _) = flow.begin(&typed("mini"), &Machines::default()).unwrap();
+        let (epoch, _) = flow
+            .begin(&typed("mini"), &Machines::default(), None)
+            .unwrap();
         flow.reached(
             epoch,
             Ok(Reached::Ssh(Probe {
@@ -825,7 +866,9 @@ mod tests {
             ),
         ] {
             let mut flow = Flow::default();
-            let (epoch, _) = flow.begin(&typed("build"), &Machines::default()).unwrap();
+            let (epoch, _) = flow
+                .begin(&typed("build"), &Machines::default(), None)
+                .unwrap();
             assert_eq!(flow.reached(epoch, Err(error.into())), Next::Nothing);
             let line = &flow.lines()[0];
             assert_eq!(line.words, reason, "{error}");
@@ -843,7 +886,7 @@ mod tests {
             via: Via::Tailnet,
             ..Typed::default()
         };
-        let (epoch, transport) = flow.begin(&fields, &saved).unwrap();
+        let (epoch, transport) = flow.begin(&fields, &saved, None).unwrap();
         assert_eq!(states(&flow), [CheckState::Running, CheckState::Waiting]);
         assert_eq!(
             flow.lines()[0].words,
@@ -856,7 +899,7 @@ mod tests {
         flow.connected(epoch, Ok(()), &saved);
         assert_eq!(flow.ready().unwrap().name, "build");
 
-        let (epoch, _) = flow.begin(&fields, &saved).unwrap();
+        let (epoch, _) = flow.begin(&fields, &saved, None).unwrap();
         flow.reached(epoch, Err("Could not connect to tailnet host.".into()));
         let line = &flow.lines()[0];
         assert_eq!(
@@ -875,8 +918,8 @@ mod tests {
     fn replies_to_an_older_attempt_change_nothing() {
         let saved = Machines::default();
         let mut flow = Flow::default();
-        let (old, _) = flow.begin(&typed("build"), &saved).unwrap();
-        let (new, _) = flow.begin(&typed("laptop"), &saved).unwrap();
+        let (old, _) = flow.begin(&typed("build"), &saved, None).unwrap();
+        let (new, _) = flow.begin(&typed("laptop"), &saved, None).unwrap();
         assert_ne!(old, new);
         assert_eq!(
             flow.reached(old, Ok(Reached::Ssh(probe(true)))),
@@ -893,7 +936,7 @@ mod tests {
         flow.connected(new, Ok(()), &saved);
         assert_eq!(flow.ready(), None);
         // A later attempt never reuses a cancelled attempt's number.
-        let (next, _) = flow.begin(&typed("build"), &saved).unwrap();
+        let (next, _) = flow.begin(&typed("build"), &saved, None).unwrap();
         assert!(next > new);
     }
 
@@ -904,18 +947,68 @@ mod tests {
         saved.add("build", transport).unwrap();
         let mut flow = Flow::default();
         assert_eq!(
-            flow.begin(&typed("build"), &saved),
+            flow.begin(&typed("build"), &saved, None),
             Err("build is already saved.".into())
         );
         assert!(!flow.started());
 
         // The same machine by another route is allowed, under a free name.
-        let (epoch, _) = flow.begin(&typed("you@build"), &saved).unwrap();
+        let (epoch, _) = flow.begin(&typed("you@build"), &saved, None).unwrap();
         flow.reached(epoch, Ok(Reached::Ssh(probe(true))));
         flow.connected(epoch, Ok(()), &saved);
         assert_eq!(flow.ready().unwrap().name, "build 2");
         assert_eq!(free_name("Build", &saved), "Build 2");
         assert_eq!(free_name("laptop", &saved), "laptop");
+    }
+
+    #[test]
+    fn a_saved_machine_may_keep_its_connection_or_take_a_free_one() {
+        let mut saved = Machines::default();
+        let ssh = Transport::Ssh {
+            destination: SshDestination::new("you@build").unwrap(),
+            port: Some(2222),
+            store: Some("/srv/plait".into()),
+        };
+        let direct = Transport::Tailnet {
+            host: "studio".into(),
+            port: TAILNET_PORT,
+        };
+        let build = saved.add("build", ssh.clone()).unwrap();
+        saved.add("studio", direct.clone()).unwrap();
+
+        // A transport's fields describe it again exactly.
+        let fields = super::typed(&ssh);
+        assert_eq!(
+            (
+                fields.machine.as_str(),
+                fields.ssh_port.as_str(),
+                fields.store.as_str()
+            ),
+            ("you@build", "2222", "/srv/plait")
+        );
+        assert_eq!(transport(&fields), Ok(ssh.clone()));
+        let direct_fields = super::typed(&direct);
+        assert_eq!(
+            (direct_fields.via, direct_fields.tailnet_port.as_str()),
+            (Via::Tailnet, "")
+        );
+        assert_eq!(transport(&direct_fields), Ok(direct));
+        let other = Transport::Tailnet {
+            host: "studio".into(),
+            port: 9000,
+        };
+        assert_eq!(transport(&super::typed(&other)), Ok(other));
+
+        let mut flow = Flow::default();
+        assert_eq!(
+            flow.begin(&fields, &saved, None),
+            Err("build is already saved.".into())
+        );
+        assert!(flow.begin(&fields, &saved, Some(&build)).is_ok());
+        assert_eq!(
+            flow.begin(&direct_fields, &saved, Some(&build)),
+            Err("studio is already saved.".into())
+        );
     }
 
     #[test]
@@ -927,7 +1020,7 @@ mod tests {
             via: Via::Tailnet,
             ..Typed::default()
         };
-        let (epoch, _) = flow.begin(&fields, &saved).unwrap();
+        let (epoch, _) = flow.begin(&fields, &saved, None).unwrap();
         flow.reached(epoch, Ok(Reached::Tailnet));
         flow.connected(epoch, Ok(()), &saved);
         assert_eq!(flow.ready().unwrap().name, "100.64.0.7");

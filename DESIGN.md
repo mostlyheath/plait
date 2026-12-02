@@ -635,7 +635,7 @@ own mark for a machine, off until they choose it. The swatches are not the
 state colours and keep 3:1 or more on Navigation, Background, and Raised in
 the dark and light defaults. A machine's name is always beside its tint.
 
-### Add a machine — Partly built (step 34)
+### Add a machine — Built (step 34)
 
 `Add machine…` opens a sheet over the window, from the machine menu, the
 command palette and Settings → Machines. It asks one thing: the machine, as
@@ -703,10 +703,18 @@ suggest the row is not drawn.
 - Both are read on this Mac, on the background executor when the sheet
   opens, and are sent nowhere.
 
-Still planned in this step:
+A saved machine other than this Mac has `Rename…` and `Edit connection…`
+in its row in Settings → Machines. Both keep the entry, so its drafts and
+tabs stay with it.
 
-- A saved machine gains `Rename…` and `Edit connection…`. Both keep the
-  entry, so its drafts and tabs stay with it.
+- `Rename…` puts a field in the row in place of the name, with `Save` and
+  `Cancel`. Return saves and Escape cancels. A name that is empty or
+  another machine's is refused under the row.
+- `Edit connection…` opens the sheet, titled `Edit the connection to
+  <machine>`, with the saved connection filled in and its options open when
+  it uses any. The same checks run, and `Save` appears only when they pass,
+  so a connection that does not work is never saved. A machine in use moves
+  to the link the checks opened. The sheet asks for no name.
 
 ### Machine menu — Planned (step 35)
 
@@ -1737,13 +1745,14 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 34. Add a machine
 
-- The sheet in [Add a machine](#add-a-machine--partly-built-step-34), built from
+- The sheet in [Add a machine](#add-a-machine--built-step-34), built from
   the connection probe, the install probe, and the installer that exist.
   The sheet is built; its checks and words live in
   `plait-client/src/machine_add.rs` with tests.
 - The suggestions are built; reading and matching live in
   `plait-client/src/machine_suggestions.rs`, tested as parsers.
-- Still to build: `Rename…` and `Edit connection…` on a saved machine.
+- `Rename…` and `Edit connection…` are built on a saved machine's row in
+  Settings → Machines.
 - Reading `~/.ssh/config` and the Tailscale machine list is bounded, runs
   on the background executor, follows no `Include` outside the person's
   `.ssh` folder, and is tested as a parser.
