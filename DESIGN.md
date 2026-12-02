@@ -132,7 +132,7 @@ is no tab row above the header, no workspace bar, and no status line.
   top) either has no fill of its own or takes the same radius on that corner.
 
 Keep project, checkout, and thread context visible at every width. The
-window uses one machine at a time; its name is in the sidebar's foot, and
+window uses one machine at a time; its name is at the top of the sidebar, and
 the header and the message box name it too ([step 28](#28-name-the-machine)),
 so it stays on screen while the sidebar is hidden.
 
@@ -242,7 +242,8 @@ then a hairline; then one row, 30 high:
 
 - The machine: a dot and its name, mint when connected, `Connecting…`, or
   `Offline` with a sand dot. It opens the machine menu the status line holds
-  today. The window title still names a remote machine.
+  today. The window title still names a remote machine. Step 29 moved this
+  control to the [top of the sidebar](#switcher-at-the-top--built-step-29).
 - `Update`, a standard button, only when an update is available.
 - The Settings control, an icon button, at the right.
 
@@ -612,15 +613,24 @@ in hint text where there is room. One machine has one name everywhere.
   the name before any control shortens.
 - **Window title.** `Plait — <machine>` on every machine, this Mac included.
 
-### Switcher at the top — Planned (step 29)
+### Switcher at the top — Built (step 29)
 
-The machine control moves from the foot to the top of the sidebar, under
-the top strip and above `New thread`: one row, 30 high, drawn as a standard
-button at the sidebar's width. Left to right: the state dot (mint when
-connected, sand when offline, the running mark while connecting), the
-machine glyph, the name in emphasis text, `This Mac` or the transport in
-hint text, and a chevron at the right. It opens the machine menu below it.
-The foot keeps `Update` and Settings.
+The machine control is at the top of the sidebar, under the top strip and
+above `New thread`: one row, 30 high, drawn as a standard button at the
+sidebar's width. Left to right: the state dot (mint when connected, sand
+when offline, the running mark while connecting), the machine glyph, the
+name in emphasis text, a hint in hint text, and a chevron at the right. It
+opens the machine menu below it. The foot keeps `Update` and Settings.
+
+- **Name.** The name the header's chip uses, so the two always agree.
+- **Hint.** Connected, how the machine is reached: `This Mac`, `SSH`, or
+  `Tailscale`. Not connected, the state in words instead, `Connecting…` or
+  `Offline`, so the state is never told by the dot's colour alone. While
+  the window moves to another machine, `→ <that machine>…`. A window named
+  `This Mac`, because it has no project yet, has no hint when connected.
+- **Menu.** It opens 4 under the control, at the control's left edge, at
+  least 320 wide, and no taller than the room under it. A press on the
+  control while the menu is open closes it.
 
 ### Tint — Planned (step 30)
 
@@ -1713,7 +1723,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 29. Switcher at the top
 
-- Move the machine control as [Switcher at the top](#switcher-at-the-top--planned-step-29)
+- Move the machine control as [Switcher at the top](#switcher-at-the-top--built-step-29)
   says. The machine menu opens under it; its keys and focus return are
   unchanged.
 - **Scenes:** the sidebar connected, connecting, and offline, at 288 and at

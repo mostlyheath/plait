@@ -49,10 +49,38 @@ pub(super) fn walk(h: &mut Harness, suffix: &str) {
     h.update(|p, _, _| p.sidebar = true);
     foot(h, suffix, "connected", "Connected");
     h.update(|p, _, _| p.navigation.menu = Some("machines".into()));
-    h.capture(&format!("sidebar-foot-menu-{suffix}"));
+    capture_both(h, &format!("sidebar-machine-menu-{suffix}"));
     #[cfg(debug_assertions)]
-    assert!(h.draw_a11y().has_node(Role::Button, |n| n.label.as_deref()
-        == Some("Manage machines…")));
+    {
+        let frame = h.draw_a11y();
+        assert!(frame.has_node(Role::Button, |n| n.label.as_deref()
+            == Some("Manage machines…")));
+        // The menu opens under the switcher, inside the window.
+        let switcher = frame
+            .nodes
+            .iter()
+            .find(|n| n.path.ends_with("machine-switcher"))
+            .expect("the switcher is drawn")
+            .bounds;
+        let inside: Vec<_> = frame
+            .nodes
+            .iter()
+            .filter(|n| n.path.contains("sidebar-machines-menu"))
+            .map(|n| n.bounds)
+            .collect();
+        assert!(!inside.is_empty(), "the menu's rows are drawn");
+        let window = h
+            .window
+            .update(&mut h.cx, |_, window, _| window.viewport_size())
+            .unwrap();
+        for part in inside {
+            assert!(
+                part.top() >= switcher.bottom(),
+                "{part:?} under {switcher:?}"
+            );
+            assert!(part.bottom() <= window.height && part.right() <= window.width);
+        }
+    }
 
     h.update(|p, _, _| {
         p.navigation.menu = None;
@@ -141,8 +169,17 @@ fn render_machine_picker() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
+/// One state of the sidebar's two machine places: the switcher at the top
+/// and the foot, which holds only `Update` and Settings.
 fn foot(h: &mut Harness, suffix: &str, name: &str, _state: &str) {
-    h.capture(&format!("sidebar-foot-{name}-{suffix}"));
+    if name == "update" {
+        h.capture(&format!("sidebar-foot-update-{suffix}"));
+    } else {
+        capture_both(h, &format!("sidebar-machine-{name}-{suffix}"));
+        if suffix == "narrow" {
+            switcher_at_236(h, name);
+        }
+    }
     #[cfg(debug_assertions)]
     {
         let frame = h.draw_a11y();
@@ -154,11 +191,14 @@ fn foot(h: &mut Harness, suffix: &str, name: &str, _state: &str) {
             button("Update available. Open Settings to install."),
             name == "update"
         );
-        let machine = frame
-            .nodes
-            .iter()
-            .find(|n| n.path.contains("machine-switcher") && n.role == Role::Button)
-            .unwrap();
+        let part = |id: &str| {
+            frame
+                .nodes
+                .iter()
+                .find(|n| n.path.ends_with(id) && n.role == Role::Button)
+                .unwrap_or_else(|| panic!("{id} is drawn"))
+        };
+        let machine = part("machine-switcher");
         assert!(
             machine
                 .label
@@ -166,7 +206,41 @@ fn foot(h: &mut Harness, suffix: &str, name: &str, _state: &str) {
                 .unwrap()
                 .ends_with(&format!(", {_state}. Switch machine…"))
         );
+        // The switcher is one row, 30 high, above `New thread`; Settings
+        // stays in the foot, under everything else.
+        let (new_thread, settings) = (part("new-local-thread"), part("settings"));
+        assert_eq!(machine.bounds.size.height, px(30.));
+        assert!(machine.bounds.top() >= px(44.));
+        assert!(machine.bounds.bottom() <= new_thread.bounds.top());
+        assert!(settings.bounds.top() > new_thread.bounds.bottom());
+        assert_eq!(machine.bounds.left(), new_thread.bounds.left());
+        assert_eq!(machine.bounds.right(), new_thread.bounds.right());
     }
+}
+
+/// The switcher at the sidebar's narrow default, where the hint shortens
+/// before the name does.
+fn switcher_at_236(h: &mut Harness, name: &str) {
+    let saved = h
+        .window
+        .update(&mut h.cx, |p, _, _| {
+            p.preferences.value.sidebar_width.replace(236)
+        })
+        .unwrap();
+    capture_both(h, &format!("sidebar-machine-{name}-236"));
+    #[cfg(debug_assertions)]
+    {
+        let switcher = h
+            .draw_a11y()
+            .nodes
+            .into_iter()
+            .find(|n| n.path.ends_with("machine-switcher"))
+            .expect("the switcher is drawn")
+            .bounds;
+        assert_eq!(switcher.size.width, px(220.));
+        assert_eq!(switcher.size.height, px(30.));
+    }
+    h.update(move |p, _, _| p.preferences.value.sidebar_width = saved);
 }
 
 fn update_offer() -> super::super::update::UpdateState {
@@ -416,9 +490,13 @@ fn foot_activation_and_next_thread_shortcut() {
         p.host.connection.threads_mut()[1].status = ThreadStatus::AwaitingApproval;
     });
 
-    // Focus the machine, close its menu with Enter, then Tab to Update.
-    super::settings_modal::click(&mut h, 20., 577.);
-    h.update(|p, _, _| assert_eq!(p.navigation.menu.as_deref(), Some("machines")));
+    // Press the machine at the top, then close its menu with Enter. Focus
+    // is still on the control, so Enter opens the menu again.
+    super::settings_modal::click(&mut h, 60., 59.);
+    h.update(|p, w, _| {
+        assert_eq!(p.navigation.menu.as_deref(), Some("machines"));
+        assert!(p.machine_trigger.is_focused(w));
+    });
     let enter = |h: &mut Harness| {
         h.draw();
         h.keystroke("enter");
@@ -427,11 +505,33 @@ fn foot_activation_and_next_thread_shortcut() {
         }));
     };
     enter(&mut h);
+    h.update(|p, w, _| {
+        assert!(p.navigation.menu.is_none());
+        assert!(p.machine_trigger.is_focused(w));
+    });
+    // A second press on the open control closes the menu once.
+    super::settings_modal::click(&mut h, 60., 59.);
+    h.update(|p, _, _| assert_eq!(p.navigation.menu.as_deref(), Some("machines")));
+    super::settings_modal::click(&mut h, 60., 59.);
     h.update(|p, _, _| assert!(p.navigation.menu.is_none()));
-    h.keystroke("tab");
-    enter(&mut h);
-    h.update(|p, _, _| assert!(p.settings_open));
-    h.keystroke("escape");
+
+    // The foot keeps Update and then Settings, in Tab order.
+    super::settings_modal::click(&mut h, 20., 577.);
+    h.update(|p, _, _| assert!(p.navigation.menu.is_none() && !p.settings_open));
+    #[cfg(debug_assertions)]
+    {
+        let update = h
+            .draw_a11y()
+            .nodes
+            .into_iter()
+            .find(|n| n.path.contains("sidebar-update") && n.role == Role::Button)
+            .expect("sidebar Update button")
+            .bounds
+            .center();
+        super::settings_modal::click(&mut h, f32::from(update.x), f32::from(update.y));
+        h.update(|p, _, _| assert!(p.settings_open));
+        h.keystroke("escape");
+    }
 
     // Opening from a shortcut routes list keys away from the workspace.
     h.keystroke("ctrl-m");

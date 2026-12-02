@@ -1805,6 +1805,8 @@ impl Plait {
         }
     }
 
+    /// The window's machine and the state of its link, at the top of the
+    /// sidebar. It opens the machine menu under it.
     fn machine_control(&self, cx: &mut Context<Self>) -> Control {
         let target = self
             .machines
@@ -1812,39 +1814,53 @@ impl Plait {
             .as_ref()
             .and_then(|id| self.preferences.value.machines.get(id))
             .filter(|m| m.id != self.machines.active);
-        let machine = self.machine_label();
-        let (state, tint) = if self.host.connection.connecting || self.machines.connecting.is_some()
-        {
-            ("Connecting…", colors().muted)
-        } else if self.host.connection.connected {
-            ("Connected", colors().mint)
-        } else {
-            ("Offline", colors().amber)
-        };
+        let machine = self.machine_name();
+        let link = self.machine_link();
+        let state = link.word();
         let hover = match target {
             Some(m) => format!("{machine} → {}…, {state}. Switch machine…", m.name),
             None => format!("{machine}, {state}. Switch machine…"),
         };
-        button("machine-switcher", "")
+        let hint = plait_client::machine::switcher_hint(
+            &machine,
+            self.machine_reach(),
+            link,
+            target.map(|m| m.name.as_str()),
+        );
+        let open = self.navigation.menu.as_deref() == Some("machines");
+        toned_button("machine-switcher", "", Tone::Filled)
             .track_focus(&self.machine_trigger)
             .aria_keyshortcuts(self.shortcut_aria("machine.switch"))
-            .h(px(24.))
-            .px_1()
-            .gap_1()
+            .h(px(30.))
+            .w_full()
+            .px(px(9.))
+            .gap(px(6.))
             .min_w_0()
             .flex_shrink_1()
             .aria_label(hover.clone())
-            .aria_expanded(self.navigation.menu.as_deref() == Some("machines"))
+            .aria_expanded(open)
             .tooltip(move |_, cx| cx.new(|_| TextTooltip(hover.clone())).into())
-            .child(dot(tint))
-            .child(div().min_w_0().truncate().child(machine))
-            .when_some(target, |el, m| {
-                el.child(div().flex_shrink_0().child("→"))
-                    .child(div().min_w_0().truncate().child(format!("{}…", m.name)))
-            })
-            .when(state != "Connected" && target.is_none(), |el| {
-                el.child(div().flex_shrink_0().child(state))
-            })
+            .child(link_mark(link))
+            .child(icon("machine").size(px(14.)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .truncate()
+                    .text_color(rgb(colors().text))
+                    .child(machine),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(colors().subtle))
+                    .child(hint),
+            )
+            .child(icon("down").size(px(12.)))
             .on_activate(cx, |this, window, cx| {
                 if this.navigation.menu.as_deref() == Some("machines") {
                     this.navigation.menu = None;
@@ -1853,6 +1869,21 @@ impl Plait {
                 }
                 cx.notify();
             })
+    }
+
+    /// The switcher's row, under the top strip. Its bounds are kept so a
+    /// press on it closes the open menu once, not closes and reopens it.
+    fn machine_switcher(&self, cx: &mut Context<Self>) -> Div {
+        row()
+            .h(px(SWITCHER_HEIGHT))
+            .mx_2()
+            .mb(px(SWITCHER_GAP))
+            .flex_shrink_0()
+            .on_children_prepainted({
+                let trigger = self.machines.trigger_bounds.clone();
+                move |children, _, _| trigger.set(children.first().copied())
+            })
+            .child(self.machine_control(cx))
     }
 
     fn sidebar_foot(&self, cx: &mut Context<Self>) -> Div {
@@ -1864,11 +1895,6 @@ impl Plait {
             .flex_shrink_0()
             .border_t_1()
             .border_color(rgb(colors().border))
-            .on_children_prepainted({
-                let trigger = self.machines.trigger_bounds.clone();
-                move |children, _, _| trigger.set(children.first().copied())
-            })
-            .child(self.machine_control(cx))
             .child(div().flex_1())
             .when(self.update_available(), |el| {
                 el.child(
@@ -1904,12 +1930,13 @@ impl Plait {
             .bg(rgb(colors().rail))
             .child(
                 self.window_drag(row(), cx)
-                    .h(px(44.))
+                    .h(px(TOP_STRIP))
                     .flex_shrink_0()
                     .pr(px(8.))
                     .justify_end()
                     .child(self.sidebar_toggle(cx)),
             )
+            .child(self.machine_switcher(cx))
             .child(self.actions(cx))
             .child(self.navigation_controls())
             .child(self.tree(cx))
@@ -1922,12 +1949,36 @@ impl Plait {
                 div()
                     .absolute()
                     .right_0()
-                    .top(px(44.))
+                    .top(px(TOP_STRIP))
                     .bottom_0()
                     .w(px(super::panels::HANDLE))
                     .child(self.resize_handle(super::panels::Panel::Sidebar, cx)),
             )
     }
+}
+
+/// The sidebar's top strip, which moves the window and holds its toggle.
+const TOP_STRIP: f32 = 44.;
+const SWITCHER_HEIGHT: f32 = 30.;
+const SWITCHER_GAP: f32 = 6.;
+/// Where the machine menu opens: just under the switcher.
+pub(super) const MACHINE_MENU_TOP: f32 = TOP_STRIP + SWITCHER_HEIGHT + 4.;
+
+/// The link's state as a mark: mint when connected, sand when offline, and
+/// the running mark while connecting.
+fn link_mark(link: plait_client::machine::Link) -> AnyElement {
+    use plait_client::machine::Link;
+    let mark = match link {
+        Link::Connecting => running_mark(px(10.)).into_any_element(),
+        Link::Connected => dot(colors().mint).into_any_element(),
+        Link::Offline => dot(colors().amber).into_any_element(),
+    };
+    row()
+        .w(px(10.))
+        .flex_shrink_0()
+        .justify_center()
+        .child(mark)
+        .into_any_element()
 }
 
 /// Only archiving, with no remembered answer, needs a question.

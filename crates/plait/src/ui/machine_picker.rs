@@ -292,12 +292,13 @@ impl Plait {
             .id("sidebar-machines-menu")
             .track_focus(&self.machine_menu_focus)
             .absolute()
-            .bottom(px(38.))
+            .top(px(super::navigation::MACHINE_MENU_TOP))
             .left(px(8.))
             .w(px(
                 (self.panel_width(super::panels::Panel::Sidebar) - 16.).max(320.)
             ))
-            .max_h(height * 0.8)
+            // Never taller than the room under the switcher.
+            .max_h((height * 0.8).min(height - px(super::navigation::MACHINE_MENU_TOP + 8.)))
             .overflow_y_scroll()
             .track_scroll(&self.machines.picker_scroll)
             .p_2()

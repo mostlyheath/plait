@@ -137,9 +137,16 @@ that the application's frame or latency goals are met.
   Panel, Raised, and Navigation in both defaults. It requires a Metal device.
   Native visual review and the specified 1-point exterior gap remain open.
 - The sheet and sidebar foot have headless scenes for both sidebar positions and for
-  connected, connecting, offline, and update-available states. Native checks cover
-  the sheet corners, window dragging, and the foot controls by pointer and keyboard.
-  Those checks and frame measurements are pending.
+  the update-available state. Native checks cover the sheet corners, window
+  dragging, and the foot controls by pointer and keyboard. Those checks and frame
+  measurements are pending.
+- The machine switcher at the top of the sidebar has headless scenes connected,
+  connecting and offline, and with its menu open, at 288 and 236 wide in both
+  defaults. Tests check that it is one row 30 high above `New thread` at the
+  sidebar's width, that its menu opens under it inside the window, that a press
+  and `machine.switch` open the menu with focus on the control, and that focus
+  stays there when the menu closes. Not checked in the native app: the menu's
+  shadow over the thread list, and VoiceOver's reading of the control.
 - The machine chip and `Runs on` label have headless `machine-chip-*` scenes
   for this Mac and a remote machine, with the sidebar shown and hidden, at
   both window sizes, under 760 wide, and one in the light default, and a
