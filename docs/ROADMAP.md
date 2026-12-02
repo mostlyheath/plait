@@ -53,8 +53,9 @@ for evidence and limits.
   ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)). Of step 33, the
   form shows the next three runs, reads the automation back, suggests its
   name, names its machine, asks where as two choices, folds the choice
-  for a missed run under Options and can create with a first run; the
-  pickers and starting from a branch or worktree are not yet built.
+  for a missed run under Options, can create with a first run, and offers
+  the time, date and time zone as lists; starting from a branch or
+  worktree is not yet built.
 
 ### Next
 

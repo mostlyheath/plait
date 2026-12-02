@@ -25,7 +25,7 @@ fn offset_ms(rules: &ZoneRules, ms: i64) -> Option<i64> {
 }
 
 /// Days from 1970-01-01 to a civil date.
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let year_of_era = year.rem_euclid(400);
@@ -223,8 +223,8 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// A wall-clock time as a run list words it: `Tue, Dec 1 at 09:00`.
-pub fn run_time_words(at: WallClock) -> String {
+/// A wall-clock day in words: `Tue, Dec 1`.
+pub fn day_words(at: WallClock) -> String {
     let weekday = WEEKDAYS
         .get(usize::from(at.weekday))
         .copied()
@@ -233,10 +233,12 @@ pub fn run_time_words(at: WallClock) -> String {
         .get(at.month.saturating_sub(1) as usize)
         .copied()
         .unwrap_or_default();
-    format!(
-        "{weekday}, {month} {} at {:02}:{:02}",
-        at.day, at.hour, at.minute
-    )
+    format!("{weekday}, {month} {}", at.day)
+}
+
+/// A run's time in words, on its zone's wall clock: `Tue, Dec 1 at 09:00`.
+pub fn run_time_words(at: WallClock) -> String {
+    format!("{} at {:02}:{:02}", day_words(at), at.hour, at.minute)
 }
 
 /// A one-time schedule's `YYYY-MM-DDTHH:mm` in words, on its own wall clock:
