@@ -148,6 +148,15 @@ that the application's frame or latency goals are met.
   A test types in the menu's search field and checks the rows kept, the
   highlight, the no-match line, and focus returning to the control on Escape;
   typing through an input method is unchecked.
+- Every machine in one sidebar has headless scenes from scripted links:
+  `sidebar-every-machine`, `sidebar-machine-not-answering`,
+  `sidebar-machine-card-menu` and `sidebar-machine-opening`, at both sizes in
+  both defaults. One test checks the order of the cards across machines, the
+  names after a project, a machine that stops answering, folding, the card
+  menu, and that one press on a card starts the switch and opens the thread
+  once the machine lists it. The switch itself is simulated: nothing here was
+  run against two real machines, and the time to build the sidebar's rows with
+  several machines has not been measured.
   A test checks that a failed switch's reason and its two buttons sit under
   its own machine and in the arrows' path, and that a row opens to its
   details and its actions land where they should; the reason shown is a

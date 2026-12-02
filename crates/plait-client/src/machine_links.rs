@@ -107,6 +107,8 @@ struct Entry {
 pub struct MachineLinks {
     entries: BTreeMap<MachineId, Entry>,
     epochs: u64,
+    /// Counts the changes to what the links list. See [`Self::revision`].
+    revision: u64,
 }
 
 impl MachineLinks {
@@ -119,6 +121,13 @@ impl MachineLinks {
         wanted: impl IntoIterator<Item = (&'a MachineId, &'a Transport)>,
     ) -> Vec<(MachineId, Transport, u64)> {
         let wanted: BTreeMap<&MachineId, &Transport> = wanted.into_iter().collect();
+        let listed = |entries: &BTreeMap<MachineId, Entry>| {
+            entries
+                .values()
+                .filter(|entry| entry.rows.is_some())
+                .count()
+        };
+        let before = listed(&self.entries);
         self.entries.retain(|id, _| wanted.contains_key(id));
         let mut start = Vec::new();
         for (id, transport) in wanted {
@@ -142,6 +151,10 @@ impl MachineLinks {
             );
             start.push((id.clone(), transport.clone(), self.epochs));
         }
+        // A dropped or replaced link took its rows with it.
+        if listed(&self.entries) != before {
+            self.revision += 1;
+        }
         start
     }
 
@@ -164,15 +177,23 @@ impl MachineLinks {
             .entries
             .get_mut(id)
             .filter(|entry| entry.epoch == epoch)?;
+        let was_online = matches!(entry.report, Report::Reachable(_));
         match result {
             Ok(answer) => {
                 entry.failures = 0;
                 entry.report = Report::Reachable(answer.reading);
+                if !was_online || entry.rows.as_ref() != Some(&answer.rows) {
+                    self.revision += 1;
+                }
                 entry.rows = Some(answer.rows);
             }
             Err(reason) => {
                 entry.failures = entry.failures.saturating_add(1);
                 entry.report = Report::Unreachable(reason);
+                // Its rows stay, drawn as a machine that is not answering.
+                if was_online && entry.rows.is_some() {
+                    self.revision += 1;
+                }
             }
         }
         Some(wait_after(entry.failures))
@@ -202,6 +223,13 @@ impl MachineLinks {
             online: matches!(entry.report, Report::Reachable(_)),
             rows: entry.rows.as_ref()?,
         })
+    }
+
+    /// A count that moves whenever what the links list changes: a machine's
+    /// rows, whether it answers, or a link that took its rows away. A view
+    /// that draws the rows rebuilds them when it moves, and not otherwise.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Whether anything is watched.
@@ -703,11 +731,22 @@ mod tests {
         assert!(!kept.online);
         assert_eq!(kept.rows.threads.len(), 1);
 
+        // Only a change to what is listed moves the revision.
+        let seen = links.revision();
+        links.record(&build, epoch, Err("No answer.".into()));
+        assert_eq!(links.revision(), seen);
+
         // It answers again with less: what it lists now replaces the rest.
         let fewer = rows(Some("h-build"), "/srv/app", &[]);
         links.record(&build, epoch, Ok(listing(fewer.clone())));
         assert_eq!(links.rows(&build), Some(&fewer));
         assert!(links.listed(&build, "Build").unwrap().online);
+        assert!(links.revision() > seen);
+        let seen = links.revision();
+        links.record(&build, epoch, Ok(listing(fewer.clone())));
+        assert_eq!(links.revision(), seen, "the same answer changes nothing");
+        links.sync([]);
+        assert!(links.revision() > seen, "its rows went with the link");
     }
 
     #[test]

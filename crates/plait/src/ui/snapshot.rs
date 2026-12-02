@@ -51,6 +51,7 @@ mod bubbles;
 mod cards;
 mod code_size;
 mod documents;
+mod elsewhere;
 mod find;
 mod finished_work;
 mod folded_turns;

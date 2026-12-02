@@ -130,6 +130,7 @@ impl Plait {
                     this.try_restore_tabs(window, cx);
                     this.restore_thread_selection(window, cx);
                     this.open_pending_automation_thread(window, cx);
+                    this.open_pending_machine_thread(window, cx);
                     true
                 })
                 .unwrap_or(false);
@@ -205,6 +206,7 @@ impl Plait {
                                 this.reconcile_checkout_waits(window, cx);
                                 this.rebuild_projects(cx);
                                 this.open_pending_automation_thread(window, cx);
+                                this.open_pending_machine_thread(window, cx);
                                 if automation_changed {
                                     this.refresh_automations(cx);
                                 }

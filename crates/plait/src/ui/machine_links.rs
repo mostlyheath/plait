@@ -84,6 +84,8 @@ impl Plait {
         for (id, transport, epoch) in self.machines.links.sync(wanted) {
             self.run_machine_link(id, transport, epoch, cx);
         }
+        // A renamed machine is listed under its new name.
+        self.navigation.invalidate_projects();
         cx.notify();
     }
 
@@ -113,11 +115,16 @@ impl Plait {
                     .await;
                 client = kept;
                 let wait = this.update(cx, |this, cx| {
-                    // Only the open menu draws a report; nothing else redraws for one.
-                    if this.navigation.menu.as_deref() == Some("machines") {
+                    let listed = this.machines.links.revision();
+                    let wait = this.machines.links.record(&id, epoch, result);
+                    // The open menu draws every report, and the sidebar what a
+                    // machine lists. Nothing else redraws for a read.
+                    if this.navigation.menu.as_deref() == Some("machines")
+                        || this.machines.links.revision() != listed
+                    {
                         cx.notify();
                     }
-                    this.machines.links.record(&id, epoch, result)
+                    wait
                 });
                 let Ok(Some(wait)) = wait else {
                     return;

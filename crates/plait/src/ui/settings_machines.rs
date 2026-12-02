@@ -39,6 +39,9 @@ pub(super) struct MachinesUi {
     pub picker_scroll: gpui::ScrollHandle,
     pub parked_creations: std::collections::HashMap<MachineId, super::admission::ParkedCreation>,
     forget_after_switch: Option<MachineId>,
+    /// The thread to open on a machine once the window has moved to it:
+    /// a card for another machine's thread was activated.
+    pub(super) open_after_switch: Option<(MachineId, String)>,
     generation: u64,
     /// The saved choice was applied once at launch.
     restored: bool,
@@ -280,6 +283,7 @@ impl Plait {
         self.machines.forget_after_switch = None;
         self.machines.failed_switch = None;
         self.machines.failed_reason = None;
+        self.machines.open_after_switch = None;
     }
 
     fn connect_machine(
@@ -334,6 +338,7 @@ impl Plait {
                         this.finish_machine_switch(client, id, local, window, cx);
                     }
                     Err(error) => {
+                        this.machines.open_after_switch = None;
                         this.machines.note =
                             Some((format!("Could not reach {name}. {error}"), true));
                         if restoring {
