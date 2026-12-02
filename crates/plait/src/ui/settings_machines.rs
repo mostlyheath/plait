@@ -167,6 +167,13 @@ impl Plait {
             .replace(['\r', '\n'], " ")
     }
 
+    /// The tint the person gave this window's machine, as this theme draws
+    /// it. `None` until they choose one.
+    pub(super) fn machine_tint(&self) -> Option<u32> {
+        let machine = self.preferences.value.machines.get(&self.machines.active)?;
+        Some(machine.tint?.color(colors()))
+    }
+
     /// How this window reaches its machine, in a word.
     pub(super) fn machine_reach(&self) -> plait_client::machine::Reach {
         use plait_client::{machine::Reach, machines::Transport};
@@ -711,6 +718,64 @@ impl Plait {
         Some(block)
     }
 
+    /// Gives a saved machine a tint, or takes it away.
+    pub(super) fn set_machine_tint(
+        &mut self,
+        id: MachineId,
+        tint: Option<plait_client::machine_tint::Tint>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut value = self.preferences.value.clone();
+        if value.machines.set_tint(&id, tint).is_ok() {
+            self.set_preferences(value, PreferenceGroup::Machines, cx);
+        }
+    }
+
+    /// One machine's tint: `None`, then the eight swatches, then the chosen
+    /// swatch's name, so the choice is not told by colour alone.
+    fn machine_tint_row(
+        &self,
+        index: usize,
+        machine: &plait_client::machines::Machine,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use plait_client::machine_tint::Tint;
+        let name = &machine.name;
+        let mut choices = row()
+            .id(("machine-tint", index))
+            .gap(px(4.))
+            .role(Role::RadioGroup)
+            .aria_label(format!("Tint for {name}"))
+            .audited();
+        let all = std::iter::once(None).chain(Tint::ALL.into_iter().map(Some));
+        for (slot, tint) in all.enumerate() {
+            let selected = tint == machine.tint;
+            let id = machine.id.clone();
+            choices = choices.child(
+                tint_choice(("machine-tint-choice", slot), tint, selected)
+                    .aria_label(format!(
+                        "Tint for {name}: {}",
+                        tint.map_or("None", Tint::label)
+                    ))
+                    .on_activate(cx, move |this, _, cx| {
+                        this.set_machine_tint(id.clone(), tint, cx)
+                    }),
+            );
+        }
+        row()
+            .gap_2()
+            .pb_2()
+            .child(tag(("machine-tint-label", index), "Tint", colors().subtle))
+            .child(choices)
+            .when_some(machine.tint, |el, tint| {
+                el.child(tag(
+                    ("machine-tint-name", index),
+                    tint.label(),
+                    colors().subtle,
+                ))
+            })
+    }
+
     pub(super) fn machine_settings(&self, cx: &mut Context<Self>) -> Div {
         let active = &self.machines.active;
         let busy = self.machines.connecting.is_some();
@@ -867,6 +932,7 @@ impl Plait {
                     )
                     .child(controls),
             );
+            list = list.child(self.machine_tint_row(index, machine, cx));
             if let Some(error) = renaming.and_then(|rename| rename.error.clone()) {
                 list = list.child(
                     tag(
@@ -928,6 +994,40 @@ impl Plait {
                         .on_activate(cx, |this, window, cx| this.open_add_machine(window, cx)),
                 ),
             )
+    }
+}
+
+/// One choice in a machine's tint row: the word `None`, or a swatch. The
+/// chosen one is ringed.
+fn tint_choice(
+    id: impl Into<ElementId>,
+    tint: Option<plait_client::machine_tint::Tint>,
+    selected: bool,
+) -> Control {
+    let choice = button(id, "")
+        .h(px(22.))
+        .min_w(px(22.))
+        .justify_center()
+        .rounded(px(11.))
+        .role(Role::RadioButton)
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .when(selected, |el| el.border_color(rgb(colors().text)));
+    match tint {
+        None => choice
+            .px(px(8.))
+            .text_size(px(TYPE_META_SIZE))
+            .when(selected, |el| el.text_color(rgb(colors().text)))
+            .child("None"),
+        Some(tint) => choice.px_0().child(
+            div()
+                .size(px(12.))
+                .rounded_full()
+                .bg(rgb(tint.color(colors()))),
+        ),
     }
 }
 

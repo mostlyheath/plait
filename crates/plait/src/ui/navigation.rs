@@ -1841,7 +1841,13 @@ impl Plait {
             .aria_expanded(open)
             .tooltip(move |_, cx| cx.new(|_| TextTooltip(hover.clone())).into())
             .child(link_mark(link))
-            .child(icon("machine").size(px(14.)))
+            .child(
+                icon("machine")
+                    .size(px(14.))
+                    .when_some(self.machine_tint(), |glyph, tint| {
+                        glyph.text_color(rgb(tint))
+                    }),
+            )
             .child(
                 div()
                     .min_w_0()

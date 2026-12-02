@@ -492,7 +492,7 @@ impl Plait {
                 icon("machine")
                     .size(px(12.))
                     .flex_shrink_0()
-                    .text_color(rgb(colors().subtle)),
+                    .text_color(rgb(self.machine_tint().unwrap_or(colors().subtle))),
             )
             .child(div().min_w_0().truncate().child(label))
             .into_any_element()
