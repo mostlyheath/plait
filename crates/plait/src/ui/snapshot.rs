@@ -324,7 +324,7 @@ fn status() -> Status {
             model("google", "gemini-3-pro", "Gemini 3 Pro", false),
         ]
         .into_iter()
-        // Enough catalog for the picker to scroll: providers that are not signed in.
+        // Providers that are not signed in. The picker scene signs them in to scroll.
         .chain((0..36).map(|index| {
             model(
                 &format!("sample-provider-{}", index / 6 + 1),
@@ -2368,7 +2368,11 @@ fn keys_drive_the_palette_and_picker() {
 
     // Cmd-Shift-N asks for a model. Tab stays inside the overlay.
     press(&mut harness, "cmd-shift-n");
-    assert_eq!(shown(&mut harness).len(), 42, "the whole catalog is listed");
+    assert_eq!(
+        shown(&mut harness).len(),
+        5,
+        "only signed-in models are listed"
+    );
     let field = focused(&mut harness);
     press(&mut harness, "tab");
     assert!(focused(&mut harness) == field);
@@ -3332,22 +3336,30 @@ fn palette_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     });
 }
 
-/// The model picker: favorites, recents, and provider groups; a search that
-/// mixes signed-in and signed-out models; the signed-out groups; no matches.
+/// The model picker: favorites, recents, and provider groups; a ranked search;
+/// no matches; enough signed-in providers to scroll. A favorite whose provider
+/// is not signed in is not listed.
 fn picker_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     harness.connect(repository, false);
     harness.update(|plait, window, cx| {
         // In memory only: the scene does not write a preferences file.
         let preferences = &mut plait.preferences.value;
-        preferences.toggle_favorite(&other_choice());
-        preferences.toggle_favorite(&ModelChoice {
-            provider: "google".into(),
-            model_id: "gemini-3-pro".into(),
-        });
+        preferences.toggle_favorite(HarnessId::Pi, &other_choice());
+        preferences.toggle_favorite(
+            HarnessId::Pi,
+            &ModelChoice {
+                provider: "google".into(),
+                model_id: "gemini-3-pro".into(),
+            },
+        );
         preferences.record_recent(&ModelChoice {
             provider: "openai-codex".into(),
             model_id: "gpt-6-astra".into(),
         });
+        let status = plait.host.connection.status.as_mut().unwrap();
+        for model in &mut status.models {
+            model.authenticated |= model.provider.starts_with("sample-provider-");
+        }
         plait.open_model_picker(ModelPurpose::NewThread, window, cx);
     });
     harness.capture(&format!("model-picker-{suffix}"));
@@ -3371,9 +3383,31 @@ fn picker_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.open_model_picker(ModelPurpose::DefaultModel, window, cx);
     });
     harness.capture(&format!("model-picker-disconnected-{suffix}"));
+    // A picker left open while the host connects follows it: once the host
+    // reports no signed-in model, the empty message points to Providers.
+    harness.update(|plait, window, cx| {
+        plait.close_overlay(true, window, cx);
+        plait.host.connection.connected = false;
+        plait.host.connection.connecting = true;
+        plait.open_model_picker(ModelPurpose::DefaultModel, window, cx);
+        let empty = |plait: &Plait, cx: &mut Context<Plait>| {
+            let palette = plait.overlay.as_ref().unwrap().palette.read(cx);
+            palette.listing_status().0.to_owned()
+        };
+        assert!(empty(plait, cx).starts_with("Connecting"));
+        plait.host.connection.connecting = false;
+        plait.host.connection.connected = true;
+        for model in &mut plait.host.connection.status.as_mut().unwrap().models {
+            model.authenticated = false;
+        }
+        plait.sync_picker(cx);
+        assert!(empty(plait, cx).contains("Providers"));
+        plait.close_overlay(true, window, cx);
+    });
     harness.update(|plait, window, cx| {
         plait.close_overlay(true, window, cx);
         plait.preferences.value = Default::default();
+        plait.host.connection.status = Some(status());
     });
 }
 

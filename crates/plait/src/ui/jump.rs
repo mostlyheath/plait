@@ -322,7 +322,7 @@ impl Plait {
 #[cfg(test)]
 mod favorite_revision_tests {
     use super::PreferenceState;
-    use plait_client::host::ModelChoice;
+    use plait_client::host::{ModelChoice, harness::HarnessId};
 
     #[test]
     fn revision_changes_only_when_favorites_change() {
@@ -330,10 +330,13 @@ mod favorite_revision_tests {
         state.replace_value(state.value.clone());
         assert_eq!(state.favorites_revision, 0);
         let mut value = state.value.clone();
-        value.toggle_favorite(&ModelChoice {
-            provider: "p".into(),
-            model_id: "m".into(),
-        });
+        value.toggle_favorite(
+            HarnessId::Pi,
+            &ModelChoice {
+                provider: "p".into(),
+                model_id: "m".into(),
+            },
+        );
         state.replace_value(value.clone());
         assert_eq!(state.favorites_revision, 1);
         state.replace_value(value);
