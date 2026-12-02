@@ -201,6 +201,13 @@ that the application's frame or latency goals are met.
   typed name is kept when the instructions change. The form has not been
   used in the native app: tabbing through the new order, VoiceOver reading
   the sentence, and the name following live typing are unchecked there.
+- The form's two places and its choice for a missed run have tests that a
+  project and a worktree are one placement, that each choice sends one
+  catch-up window, and that a saved window which is not the default opens
+  Options. The `automation-form-options-*` scenes draw a plain folder with
+  Options open. The choices have not been pressed in the native app, and no
+  automation created with `Skip it` has been watched missing a run on a
+  live host.
 - Every thread has headless scenes for keyboard focus, pending approval, idle
   and empty lists, a single project, 300 threads, and both sidebar positions.
   Native pointer and keyboard checks in both themes and widths, VoiceOver

@@ -51,8 +51,9 @@ for evidence and limits.
   no host contract change
   ([Automations](AUTOMATIONS.md#a-receipt-and-its-turn)). Of step 33, the
   form shows the next three runs, reads the automation back, suggests its
-  name and names its machine; the pickers, the two places, the options for
-  a missed run and creating with a first run are not yet built.
+  name, names its machine, asks where as two choices and folds the choice
+  for a missed run under Options; the pickers, starting from a branch or
+  worktree, and creating with a first run are not yet built.
 
 ### Next
 

@@ -1,7 +1,7 @@
 use super::*;
 use plait_client::{
     automation_form::{
-        POLICY_UNAVAILABLE_ERROR, ScheduleKind, TargetKind, today_date_in_time_zone,
+        MissedRun, POLICY_UNAVAILABLE_ERROR, ScheduleKind, TargetKind, today_date_in_time_zone,
     },
     automations::AutomationItem,
     host::{
@@ -146,6 +146,20 @@ pub(super) fn scenes(
         }
     });
     capture_both(&mut h, &format!("automation-form-empty-{suffix}"));
+
+    // A plain folder worked in place, with the options for a missed run open.
+    h.update(|p, _, cx| {
+        if let Some(form) = &mut p.automation_form {
+            form.target_kind = TargetKind::Directory;
+            form.directory
+                .update(cx, |field, cx| field.set_text("/srv/notes", cx));
+            form.options_open = true;
+            form.missed = MissedRun::Skip;
+            form.scroll.scroll_to_bottom();
+        }
+    });
+    h.draw();
+    capture_both(&mut h, &format!("automation-form-options-{suffix}"));
 
     // Form prefilled from the open thread (dark and light, wide and narrow).
     h.change_snapshot(|snapshot| {
@@ -1008,10 +1022,73 @@ fn automation_form_entry_points_validation_and_prefill() {
             "{sentence}"
         );
     }
+    // Options are folded at first. Each choice for a missed run sends one
+    // catch-up window, and Custom sends what is typed.
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        assert!(frame.has_node(Role::Button, |node| {
+            node.label.as_deref() == Some("Options")
+        }));
+        assert!(!frame.has_node(Role::Tab, |node| {
+            node.label.as_deref() == Some("Skip it")
+        }));
+    }
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        assert!(!form.options_open);
+        assert_eq!(p.automation_form_input(cx).unwrap().catch_up, "");
+        let form = p.automation_form.as_mut().expect("form open");
+        form.options_open = true;
+        form.catch_up
+            .update(cx, |field, cx| field.set_text("45m", cx));
+        // What is typed for Custom is not sent until Custom is chosen.
+        assert_eq!(p.automation_form_input(cx).unwrap().catch_up, "");
+        p.automation_form.as_mut().unwrap().missed = MissedRun::Skip;
+        // Skip sends a minute: a window of 0 would miss every run.
+        assert_eq!(p.automation_form_input(cx).unwrap().catch_up, "1m");
+        p.automation_form.as_mut().unwrap().missed = MissedRun::Custom;
+        assert_eq!(p.automation_form_input(cx).unwrap().catch_up, "45m");
+        p.automation_form
+            .as_ref()
+            .unwrap()
+            .scroll
+            .scroll_to_bottom();
+        cx.notify();
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        frame.assert_no_duplicates("automation-form-options");
+        for label in ["Start if under 12 hours late", "Skip it", "Custom…"] {
+            assert!(
+                frame.has_node(Role::Tab, |node| node.label.as_deref() == Some(label)),
+                "{label}"
+            );
+        }
+    }
+    // A typed window of 0 is saved as asked, with a warning of what it does.
+    h.update(|p, _, cx| {
+        let form = p.automation_form.as_mut().expect("form open");
+        form.catch_up
+            .update(cx, |field, cx| field.set_text("0", cx));
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        assert!(frame.nodes.iter().any(|node| {
+            node.value.as_deref() == Some(plait_client::automation_form::ZERO_CATCH_UP_WARNING)
+        }));
+    }
     h.update(|p, _, cx| {
         let form = p.automation_form.as_mut().expect("form open");
         assert_eq!(form.name.read(cx).text(), "Nightly sweep");
         // Back to an empty form for the checks below.
+        form.missed = MissedRun::Default;
+        form.options_open = false;
+        form.catch_up.update(cx, |field, cx| field.set_text("", cx));
         form.target_kind = TargetKind::Project;
         form.name.update(cx, |field, cx| field.set_text("", cx));
         form.instructions.update(cx, |editor, cx| {
@@ -1672,18 +1749,18 @@ fn automation_form_policy_refusal_prefill_guards_and_timezone_once_date() {
         );
     });
 
-    // Requirement 8: Project and Worktree labels & hint do not suggest a placement difference.
-    assert_eq!(TargetKind::Project.label(), "This project (own worktree)");
-    assert_eq!(TargetKind::Worktree.label(), "An existing worktree");
-    assert_eq!(TargetKind::Project.hint(), TargetKind::Worktree.hint());
+    // Where offers two placements: a project and a worktree of one are placed alike.
     #[cfg(debug_assertions)]
     {
         let frame = h.draw_a11y();
         frame.assert_no_duplicates("automation-form-target-labels");
-        assert!(frame.has_node(Role::Tab, |node| {
-            node.label.as_deref() == Some("This project (own worktree)")
-        }));
-        assert!(frame.has_node(Role::Tab, |node| {
+        for label in ["Its own worktree", "In place"] {
+            assert!(
+                frame.has_node(Role::Tab, |node| node.label.as_deref() == Some(label)),
+                "{label}"
+            );
+        }
+        assert!(!frame.has_node(Role::Tab, |node| {
             node.label.as_deref() == Some("An existing worktree")
         }));
     }
@@ -2001,6 +2078,9 @@ fn automation_edit_opens_with_the_saved_definition_and_saves_it() {
         assert_eq!(form.time.read(cx).text(), "07:30");
         assert_eq!(form.time_zone.read(cx).text(), "Europe/Paris");
         assert_eq!(form.catch_up.read(cx).text(), "2h");
+        // A saved window that is not the default is shown, not folded away.
+        assert_eq!(form.missed, MissedRun::Custom);
+        assert!(form.options_open);
         assert_eq!(form.directory.read(cx).text(), folder.to_str().unwrap());
     });
     h.update(|p, _, cx| {

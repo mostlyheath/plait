@@ -21,10 +21,11 @@ use super::{
 use gpui::{prelude::*, *};
 use plait_client::{
     automation_form::{
-        AutomationDraft, AutomationDraftInput, POLICY_UNAVAILABLE_ERROR, ScheduleFields,
-        ScheduleKind, TargetKind, WEEKDAY_LABELS, ZoneRules, detect_local_time_zone, edit_fields,
-        preview_schedule, schedule_fields, today_date_in_time_zone, today_utc_date,
-        validate_and_build_with_policy, validate_fields, validate_time_zone,
+        AutomationDraft, AutomationDraftInput, MissedRun, POLICY_UNAVAILABLE_ERROR, Placement,
+        ScheduleFields, ScheduleKind, TargetKind, WEEKDAY_LABELS, ZoneRules,
+        detect_local_time_zone, edit_fields, preview_schedule, schedule_fields,
+        today_date_in_time_zone, today_utc_date, validate_and_build_with_policy, validate_fields,
+        validate_time_zone,
     },
     automation_summary::{Place, read_back, suggested_name},
     automations::schedule_with_zone,
@@ -106,6 +107,9 @@ pub(super) struct AutomationForm {
     policy_path: Option<PathBuf>,
     policy_generation: u64,
     pub(super) catch_up: Entity<TextField>,
+    /// What happens to a missed run; `catch_up` holds a custom window.
+    pub(super) missed: MissedRun,
+    pub(super) options_open: bool,
     pub(super) caller_thread_id: Option<String>,
     pub(super) source_thread_title: Option<String>,
     instructions_edited: bool,
@@ -447,6 +451,9 @@ impl Plait {
         form.detected_time_zone = None;
         form.schedule_kind = fields.schedule_kind;
         form.weekly_days = fields.weekly_days;
+        form.missed = MissedRun::of(&fields.catch_up);
+        // A choice that is not the default is shown, not folded away.
+        form.options_open = form.missed != MissedRun::Default;
         for (field, text) in [
             (form.hourly_minute.clone(), fields.hourly_minute),
             (form.time.clone(), fields.time),
@@ -605,13 +612,8 @@ impl Plait {
             field.set_text("UTC", cx);
             field
         });
-        let catch_up = cx.new(|cx| {
-            TextField::new(
-                "Catch-up window",
-                "Leave blank for default (e.g. 30m, 2h, or 0)",
-                cx,
-            )
-        });
+        let catch_up =
+            cx.new(|cx| TextField::new("How late a missed run may start", "45m or 2h", cx));
 
         let mut subscriptions = Vec::new();
         for field in [&name, &directory, &hourly_minute, &time, &catch_up] {
@@ -744,6 +746,8 @@ impl Plait {
             policy_path: initial_policy_path,
             policy_generation: 0,
             catch_up,
+            missed: MissedRun::Default,
+            options_open: false,
             caller_thread_id: seed.caller_thread_id,
             source_thread_title: seed.source_thread_title,
             instructions_edited: false,
@@ -883,6 +887,91 @@ impl Plait {
             });
         })
         .detach();
+    }
+
+    /// Options start folded: what happens to a run that was missed.
+    fn automation_options(
+        &self,
+        form: &AutomationForm,
+        catch_up_error: Option<String>,
+        cx: &Context<Self>,
+    ) -> Div {
+        // An error inside is never left folded away.
+        let open = form.options_open || catch_up_error.is_some();
+        let toggle = button("automation-options", "")
+            .aria_label("Options")
+            .aria_expanded(open)
+            .gap(px(6.))
+            .px(px(6.))
+            .child(
+                icon(if open { "down" } else { "right" })
+                    .size(px(11.))
+                    .text_color(rgb(colors().muted)),
+            )
+            .child("Options")
+            .on_activate(cx, |this, _, cx| {
+                if let Some(form) = this.automation_form.as_mut() {
+                    form.options_open = !form.options_open;
+                    cx.notify();
+                }
+            });
+        let options = column().gap(px(8.)).child(row().child(toggle));
+        if !open {
+            return options;
+        }
+        let kind = form.schedule_kind;
+        let custom = form.catch_up.clone();
+        options
+            .child(field_label(
+                "automation-catchup-label",
+                "If a run is missed (machine asleep or host down)",
+            ))
+            .child(
+                row().child(
+                    segmented()
+                        .id("automation-missed")
+                        .role(Role::TabList)
+                        .aria_label("If a run is missed")
+                        .audited()
+                        .children(MissedRun::ALL.into_iter().map(|choice| {
+                            let custom = custom.clone();
+                            segment(
+                                ("automation-missed-choice", choice as usize),
+                                choice.label(kind),
+                                form.missed == choice,
+                            )
+                            .disabled(form.submitting)
+                            .when(!form.submitting, |el| {
+                                el.on_activate(cx, move |this, window, cx| {
+                                    if let Some(form) = this.automation_form.as_mut() {
+                                        form.missed = choice;
+                                        form.submit_error = None;
+                                    }
+                                    if choice == MissedRun::Custom {
+                                        window.focus(&custom.focus_handle(cx), cx);
+                                    }
+                                    cx.notify();
+                                })
+                            })
+                        })),
+                ),
+            )
+            .when(form.missed == MissedRun::Custom, |el| {
+                el.child(form.catch_up.clone())
+            })
+            .child(field_hint("automation-catchup-hint", form.missed.hint()))
+            .when_some(
+                form.missed.warning(form.catch_up.read(cx).text()),
+                |el, warning| {
+                    el.child(
+                        tag("automation-catchup-warning", warning, colors().amber)
+                            .line_height(px(16.)),
+                    )
+                },
+            )
+            .when_some(catch_up_error, |el, error| {
+                el.child(field_error("automation-catchup-error", error))
+            })
     }
 
     /// Names the automation after its instructions, until the person has
@@ -1525,7 +1614,7 @@ impl Plait {
         );
     }
 
-    fn automation_form_input(&self, cx: &App) -> Option<AutomationDraftInput> {
+    pub(super) fn automation_form_input(&self, cx: &App) -> Option<AutomationDraftInput> {
         let form = self.automation_form.as_ref()?;
         Some(AutomationDraftInput {
             name: form.name.read(cx).text().to_owned(),
@@ -1545,7 +1634,7 @@ impl Plait {
             thinking: form.thinking,
             approval: form.approval,
             command_policy: form.command_policy.map(to_automation_policy),
-            catch_up: form.catch_up.read(cx).text().to_owned(),
+            catch_up: form.missed.catch_up_text(form.catch_up.read(cx).text()),
         })
     }
 
@@ -2801,18 +2890,19 @@ impl Plait {
                                     .flex_wrap()
                                     .gap_2()
                                     .child(field_label("automation-where-label", "Where"))
-                                    .when(!editing, |el| el.child(segmented().children(TargetKind::ALL.into_iter().map(
-                                        |kind| {
+                                    .when(!editing, |el| el.child(segmented().children(Placement::ALL.into_iter().map(
+                                        |placement| {
                                             segment(
-                                                ("automation-target-kind", kind as usize),
-                                                kind.label(),
-                                                form.target_kind == kind,
+                                                ("automation-target-kind", placement as usize),
+                                                placement.label(),
+                                                Placement::of(form.target_kind) == placement,
                                             )
                                             .disabled(form.submitting || editing)
                                             .when(!form.submitting && !editing, |el| {
                                                 el.on_activate(cx, move |this, _, cx| {
                                                     if let Some(form) = &mut this.automation_form {
-                                                        form.target_kind = kind;
+                                                        form.target_kind =
+                                                            placement.kind(form.target_kind);
                                                         form.submit_error = None;
                                                     }
                                                     this.invalidate_stale_automation_policy(cx);
@@ -2896,7 +2986,7 @@ impl Plait {
                                 if editing {
                                     "An automation keeps the place and harness it was created with. To change them, make a new automation."
                                 } else {
-                                    form.target_kind.hint()
+                                    Placement::of(form.target_kind).hint()
                                 },
                             ))
                             .when_some(target_error, |el, error| {
@@ -3019,27 +3109,8 @@ impl Plait {
                                 el.child(field_error("automation-name-error", error))
                             }),
                     )
-                    // 6. Optional catch-up window
-                    .child(
-                        column()
-                            .gap(px(5.))
-                            .child(field_label(
-                                "automation-catchup-label",
-                                "Catch-up window (optional)",
-                            ))
-                            .child(form.catch_up.clone())
-                            .child(field_hint(
-                                "automation-catchup-hint",
-                                format!(
-                                    "How late a missed run may still start (e.g. 30m, 2h, or 0 to skip). Default for {}: {}.",
-                                    form.schedule_kind.label().to_lowercase(),
-                                    form.schedule_kind.default_catch_up_label()
-                                ),
-                            ))
-                            .when_some(catch_up_error, |el, error| {
-                                el.child(field_error("automation-catchup-error", error))
-                            }),
-                    ),
+                    // 6. Options, folded until asked for
+                    .child(self.automation_options(form, catch_up_error, cx)),
             )
             // Footer
             .child(
