@@ -22,7 +22,7 @@ use gpui::{prelude::*, *};
 use plait_client::{
     automation_form::{
         AutomationDraft, AutomationDraftInput, POLICY_UNAVAILABLE_ERROR, ScheduleFields,
-        ScheduleKind, TargetKind, WEEKDAY_LABELS, detect_local_time_zone, edit_fields,
+        ScheduleKind, TargetKind, WEEKDAY_LABELS, ZoneRules, detect_local_time_zone, edit_fields,
         preview_schedule, schedule_fields, today_date_in_time_zone, today_utc_date,
         validate_and_build_with_policy, validate_fields, validate_time_zone,
     },
@@ -39,6 +39,7 @@ use plait_client::{
     },
     host_state::request_id as new_request_id,
     machines::MachineId,
+    next_runs::{Upcoming, upcoming},
 };
 use std::{path::PathBuf, rc::Rc};
 
@@ -84,6 +85,9 @@ pub(super) struct AutomationForm {
     pub(super) time_zone: Entity<TextField>,
     time_zone_edited: bool,
     detected_time_zone: Option<String>,
+    /// The rules of the zone named in the field, once read, to show the
+    /// next runs.
+    zone_rules: Option<(String, ZoneRules)>,
     pub(super) harness: HarnessId,
     pub(super) model: Option<ModelChoice>,
     pub(super) mode: Option<String>,
@@ -643,6 +647,7 @@ impl Plait {
                 if let Some(zone) = sync_zone {
                     this.sync_once_date_for_time_zone(zone, cx);
                 }
+                this.load_automation_zone_rules(cx);
                 cx.notify();
             }),
         );
@@ -704,6 +709,7 @@ impl Plait {
             time_zone,
             time_zone_edited: false,
             detected_time_zone: Some("UTC".into()),
+            zone_rules: None,
             harness: seed.harness,
             model: seed.model,
             mode: seed.mode,
@@ -742,6 +748,7 @@ impl Plait {
             self.fetch_automation_policy(cx);
         }
         self.restore_unconfirmed_automation_attempt(cx);
+        self.load_automation_zone_rules(cx);
         cx.notify();
     }
 
@@ -845,6 +852,54 @@ impl Plait {
                         let date_field = form.once_date.clone();
                         date_field.update(cx, |field, cx| field.set_text(&date, cx));
                     }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the rules of the zone in the field on the background executor,
+    /// to show the next runs. A reply for a zone the form has left is dropped.
+    fn load_automation_zone_rules(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.automation_form.as_mut() else {
+            return;
+        };
+        let Ok(zone) = validate_time_zone(form.time_zone.read(cx).text()) else {
+            form.zone_rules = None;
+            return;
+        };
+        if form
+            .zone_rules
+            .as_ref()
+            .is_some_and(|(name, _)| *name == zone)
+        {
+            return;
+        }
+        form.zone_rules = None;
+        if cfg!(test) {
+            // A scene draws one frame, so it reads the small file at once.
+            form.zone_rules = ZoneRules::read(&zone).map(|rules| (zone, rules));
+            return;
+        }
+        let token = form.token;
+        let wanted = zone.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { ZoneRules::read(&wanted) });
+        cx.spawn(async move |this, cx| {
+            let rules = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(form) = this
+                    .automation_form
+                    .as_mut()
+                    .filter(|form| form.token == token)
+                else {
+                    return;
+                };
+                let current = validate_time_zone(form.time_zone.read(cx).text()).ok();
+                if current.as_deref() == Some(zone.as_str()) {
+                    form.zone_rules = rules.map(|rules| (zone, rules));
                     cx.notify();
                 }
             });
@@ -2227,9 +2282,18 @@ impl Plait {
             .automation_form_input(cx)
             .expect("automation form is open");
         let validation = validate_fields(&input);
-        let schedule_preview = preview_schedule(&input)
-            .ok()
-            .map(|s| schedule_with_zone(&s));
+        let schedule = preview_schedule(&input).ok();
+        let schedule_preview = schedule.as_ref().map(schedule_with_zone);
+        // The rules read for another zone say nothing about this schedule.
+        let upcoming = schedule.as_ref().and_then(|schedule| {
+            let (zone, rules) = form.zone_rules.as_ref()?;
+            (zone == schedule.time_zone().trim()).then(|| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                upcoming(schedule, rules, i64::try_from(now.as_millis()).ok()?)
+            })?
+        });
         let edited_after_unconfirmed = self.form_edited_after_unconfirmed(cx);
         let unconfirmed_discard_warning = form
             .unconfirmed_attempt
@@ -2734,6 +2798,22 @@ impl Plait {
                                             palette.muted,
                                         )),
                                 )
+                            })
+                            .when_some(upcoming, |el, upcoming| {
+                                el.child(match upcoming {
+                                    Upcoming::Runs(times) => tag(
+                                        "automation-next-runs",
+                                        format!("Next: {}", times.join(" · ")),
+                                        palette.subtle,
+                                    )
+                                    .pl(px(17.)),
+                                    Upcoming::Past => tag(
+                                        "automation-next-runs",
+                                        "That time has passed, so this would not run.",
+                                        palette.amber,
+                                    )
+                                    .pl(px(17.)),
+                                })
                             })
                             .when_some(schedule_days_error, |el, error| {
                                 el.child(field_error("automation-schedule-days-error", error))
