@@ -213,11 +213,11 @@ pub const STILLWATER_LIGHT: Palette = Palette {
 pub const PLAIT_DARK_NAME: &str = "Plait Dark";
 pub const STILLWATER_NAME: &str = "Stillwater";
 pub const STILLWATER_LIGHT_NAME: &str = "Stillwater Light";
-/// What unset preferences draw with: Stillwater Deep in the dark, Plait Light by day.
+/// What unset preferences draw with: Stillwater Deep in the dark, Stillwater Light by day.
 pub const DEFAULT_DARK: Palette = STILLWATER_DEEP;
 pub const DEFAULT_DARK_NAME: &str = "Stillwater Deep";
-pub const DEFAULT_LIGHT: Palette = PLAIT_LIGHT;
-pub const DEFAULT_LIGHT_NAME: &str = PLAIT_LIGHT_NAME;
+pub const DEFAULT_LIGHT: Palette = STILLWATER_LIGHT;
+pub const DEFAULT_LIGHT_NAME: &str = STILLWATER_LIGHT_NAME;
 pub const PLAIT_LIGHT_NAME: &str = "Plait Light";
 
 /// Base16 schemes shipped with the app, from tinted-theming/schemes (MIT);
@@ -648,45 +648,56 @@ mod tests {
             name, palette: p, ..
         } in themes
         {
-            assert_eq!(
-                p.light,
-                luminance(p.bg) > luminance(p.text),
-                "{name}: polarity"
-            );
-            let text = contrast(p.text, p.bg);
-            let secondary = contrast(p.muted, p.bg);
-            let hint = contrast(p.subtle, p.bg);
+            assert_contrast_bands(&name, p);
+        }
+    }
+
+    #[test]
+    fn stillwater_light_default_meets_contrast_bands() {
+        assert_eq!(DEFAULT_LIGHT_NAME, STILLWATER_LIGHT_NAME);
+        assert_eq!(DEFAULT_LIGHT, STILLWATER_LIGHT);
+        assert_contrast_bands(DEFAULT_LIGHT_NAME, DEFAULT_LIGHT);
+    }
+
+    fn assert_contrast_bands(name: &str, p: Palette) {
+        assert_eq!(
+            p.light,
+            luminance(p.bg) > luminance(p.text),
+            "{name}: polarity"
+        );
+        let text = contrast(p.text, p.bg);
+        let secondary = contrast(p.muted, p.bg);
+        let hint = contrast(p.subtle, p.bg);
+        assert!(
+            text >= 9.5 && (p.light || text <= 13.5),
+            "{name}: text {text}"
+        );
+        assert!(
+            (5.0..=7.5).contains(&secondary),
+            "{name}: secondary {secondary}"
+        );
+        assert!((3.5..=4.7).contains(&hint), "{name}: hint {hint}");
+        assert!(
+            text >= 1.35 * secondary && secondary >= 1.35 * hint,
+            "{name}: hierarchy"
+        );
+        assert!(
+            contrast(p.strong, p.bg) > text && contrast(p.faint, p.bg) < hint,
+            "{name}: extremes"
+        );
+        assert!(luminance(p.rail) < luminance(p.bg), "{name}: navigation");
+        for surface in [p.rail, p.panel, p.raised] {
             assert!(
-                text >= 9.5 && (p.light || text <= 13.5),
-                "{name}: text {text}"
+                contrast(p.subtle, surface) >= 3.,
+                "{name}: hint on {surface:06x}"
             );
-            assert!(
-                (5.0..=7.5).contains(&secondary),
-                "{name}: secondary {secondary}"
-            );
-            assert!((3.5..=4.7).contains(&hint), "{name}: hint {hint}");
-            assert!(
-                text >= 1.35 * secondary && secondary >= 1.35 * hint,
-                "{name}: hierarchy"
-            );
-            assert!(
-                contrast(p.strong, p.bg) > text && contrast(p.faint, p.bg) < hint,
-                "{name}: extremes"
-            );
-            assert!(luminance(p.rail) < luminance(p.bg), "{name}: navigation");
-            for surface in [p.rail, p.panel, p.raised] {
+        }
+        for surface in [p.bg, p.panel, p.raised] {
+            for accent in [p.mint, p.blue, p.violet, p.red, p.amber] {
                 assert!(
-                    contrast(p.subtle, surface) >= 3.,
-                    "{name}: hint on {surface:06x}"
+                    contrast(accent, surface) >= 3.,
+                    "{name}: {accent:06x} on {surface:06x}"
                 );
-            }
-            for surface in [p.bg, p.panel, p.raised] {
-                for accent in [p.mint, p.blue, p.violet, p.red, p.amber] {
-                    assert!(
-                        contrast(accent, surface) >= 3.,
-                        "{name}: {accent:06x} on {surface:06x}"
-                    );
-                }
             }
         }
     }

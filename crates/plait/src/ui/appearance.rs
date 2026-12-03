@@ -1005,6 +1005,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unset_preferences_use_stillwater_light_in_light_appearance() {
+        let path = plait_test_support::temp_dir().join("desktop.json");
+        let preferences = plait_client::preferences::load(&path).unwrap();
+        assert_eq!(
+            super::Themes::default().palette(preferences.light_theme.as_deref(), true),
+            plait_client::theme::STILLWATER_LIGHT
+        );
+    }
+
+    #[test]
+    fn saved_plait_light_remains_selected_in_light_appearance() {
+        let path = plait_test_support::temp_dir().join("desktop.json");
+        std::fs::write(&path, br#"{"light_theme":"Plait Light"}"#).unwrap();
+        let preferences = plait_client::preferences::load(&path).unwrap();
+        assert_eq!(
+            super::Themes::default().palette(preferences.light_theme.as_deref(), true),
+            plait_client::theme::PLAIT_LIGHT
+        );
+    }
+
     fn installed() -> Vec<String> {
         [
             ".AppleSystemUIFontMonospaced",

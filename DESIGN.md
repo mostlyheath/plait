@@ -662,7 +662,7 @@ the dark and light defaults. A machine's name is always beside its tint.
   | Clay | `#bf8f7d` | `#84513e` |
   | Olive | `#bab86d` | `#6a671b` |
   | Lime | `#95ce64` | `#44741b` |
-  | Teal | `#51b8aa` | `#107070` |
+  | Teal | `#51b8aa` | `#0c7a5e` |
   | Slate | `#95a3bb` | `#506a7c` |
   | Purple | `#c594f0` | `#98389f` |
   | Stone | `#b1aaa0` | `#70685c` |
@@ -2050,11 +2050,15 @@ Documentation only: the note at the top of this page,
 
 ### 38. Stillwater Light by day
 
-Presentation only. Planned.
+Presentation only. The code has landed; the native app has not been inspected
+with it, so this step is not yet Built.
 
 - `DEFAULT_LIGHT` and `DEFAULT_LIGHT_NAME` in `plait-client/src/theme.rs`
   become Stillwater Light. A saved choice of theme is kept, Plait Light
   included.
+- The Teal machine tint's light swatch moves from `#107070` to `#0c7a5e`. The
+  old value was 18 channel steps from Stillwater Light's blue, which means
+  running; a tint must not read as a state.
 - **Tests:** unset preferences draw Stillwater Light by day; a preferences
   file that names Plait Light still opens in Plait Light; Stillwater Light
   keeps the [bands](#text-and-surfaces).
