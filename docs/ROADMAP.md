@@ -80,10 +80,11 @@ for evidence and limits.
 - Build the thread graph: split work into linked threads, with a Graph tab
   per project. The design and host contract are agreed; see
   [Thread graph](THREAD-GRAPH.md).
-- Read and edit documents natively, as Sidelit does: rendered Markdown,
-  math and Mermaid, select a passage to ask the agent, and explicit saves.
-  Rendered Markdown is built. The design and host contract are agreed; see
-  [Documents](DOCUMENTS.md).
+- Read documents natively and edit their source: rendered Markdown, math
+  and Mermaid, select a passage to ask the agent, and explicit saves.
+  Editing the rendered page and web previews stay in Sidelit, with an
+  **Open in Sidelit** handoff. Rendered Markdown is built. The design and
+  host contract are agreed; see [Documents](DOCUMENTS.md).
 
 ### Later
 
@@ -302,6 +303,8 @@ an older host shows no such controls.
 - Provide an interactive proof of sandbox and undo behavior.
 - Offer hosted machines.
 - Add a browser or a web view.
+- Take a request from Sidelit into a thread, or let Sidelit read and write
+  through a host; see [Documents](DOCUMENTS.md#plait-and-sidelit).
 - Extend editor and terminal handoffs.
 - Show local usage totals with agreed accounting and storage.
 - Add to the thread list what a sidebar card cannot show today: each

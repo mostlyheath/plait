@@ -1,10 +1,12 @@
 # Documents
 
 **Agreed design and host contract. Rendered reading is built; asking and editing are not.**
-The project owner decided that Plait takes on what
-[Sidelit](https://github.com/mostlyheath/sidelit) does for documents. That
-means reading files as they will appear, pointing at a passage to ask the
-agent about it, and editing them, all natively, with no web view. The
+The project owner decided that Plait takes on part of what
+[Sidelit](https://github.com/mostlyheath/sidelit) does for documents: reading
+files as they will appear, pointing at a passage to ask the agent about it,
+and editing their source, all natively, with no web view. Editing the
+rendered page and previewing web pages stay in Sidelit; see
+[Plait and Sidelit](#plait-and-sidelit), decided on 2026-12-03. The
 host contract below was agreed on 2026-11-26. Its implementation still gets
 an independent review before it merges (see [Contributing](../CONTRIBUTING.md)). Tracked in
 [#195](https://github.com/mostlyheath/plait/issues/195).
@@ -19,9 +21,14 @@ request, or an edit instruction in the thread you are working in.
 1. **Native only.** Everything is drawn with GPUI. HTML and MDX files open as
    source with **Open in Browser**. No web view, no live pages, no running
    page scripts. Web previews may be revisited later.
-2. **Plait edits documents.** This reverses the read-only file viewer for
-   Markdown and plain text. Saving is always explicit, and Plait never
-   silently replaces a draft or a file.
+2. **Plait edits documents in Source.** This reverses the read-only file
+   viewer for Markdown and plain text. Saving is always explicit, and Plait
+   never silently replaces a draft or a file. The rendered view is for
+   reading and asking; it is not an editor.
+3. **The same words as Sidelit.** The request actions are **Explain**,
+   **Review** and **Change**, a request kept for later is a note, and marks
+   are cleared with **Mark reviewed**, as in
+   [Stillwater for apps](https://github.com/mostlyheath/stillwater/blob/main/APPS.md#words).
 
 ## Reading
 
@@ -58,13 +65,13 @@ The view is virtualized, so long documents scroll at the frame budget.
 ## Asking about a passage
 
 Select text in a rendered or source document. A small card offers
-**Explain**, **Review** and **Edit**:
+**Explain**, **Review** and **Change**:
 
 | Action | Asks the agent to | Instruction |
 | --- | --- | --- |
 | Explain | Answer a question about the selection | Optional |
 | Review | Report problems and suggestions | Optional |
-| Edit | Change the file | Required |
+| Change | Change the file | Required |
 
 The request goes to the thread you choose. That is the current thread by
 default, or **New thread** in the file's project. It arrives as an ordinary
@@ -78,21 +85,18 @@ queue: a busy thread takes it as a follow-up.
 - **What was captured.** The selection is tied to the file version it was
   made on. If the file has changed since, or the selection is in an unsaved
   draft, the chip says so before you send.
-- **Review notes.** Instead of sending at once, **Add to review** keeps the
-  request. **Send review** later sends several together, as one message to
+- **Notes.** Instead of sending at once, **Save as note** keeps the
+  request. **Send notes** later sends several together, as one message to
   one thread.
 
 ## Editing
 
-Markdown and plain-text files can be edited, rendered or in Source.
+Markdown and plain-text files can be edited in Source. To edit the rendered
+page, **Open in Sidelit** hands the file over (see
+[Plait and Sidelit](#plait-and-sidelit)).
 
 - **Saving is explicit.** **Save** (`Cmd-S`) writes through the host, so it
   works on any machine. Opening, switching modes, or focusing never writes.
-- **Rendered editing keeps what it doesn't understand.** Frontmatter, math,
-  raw HTML, comments and footnotes stay byte-for-byte unchanged when you edit
-  around them. A rendered edit can normalize ordinary Markdown syntax, such as
-  list markers or table padding. Source is for exact control, and the editor
-  says when a document can only be edited in Source.
 - **Agent changes to a clean document** refresh it, and the changed passages
   are marked until you choose **Mark reviewed**. **Previous** and **Next**
   step through the changes.
@@ -103,7 +107,7 @@ Markdown and plain-text files can be edited, rendered or in Source.
 - **Drafts survive.** Unsaved document drafts are kept in the desktop
   journal, like message drafts, so quitting or a crash does not lose them.
   Quitting with unsaved documents asks: **Save**, **Discard** or **Cancel**.
-- Edit requests to the agent use the saved file. If your draft has unsaved
+- Change requests to the agent use the saved file. If your draft has unsaved
   changes, the card asks you to save first, or to attach the draft's changes
   to the request.
 
@@ -136,7 +140,8 @@ Diagrams and math are laid out in the background and cached by their source.
 
 ## Not in this design
 
-- HTML, MDX and live-page previews; a web view.
+- HTML, MDX and live-page previews; a web view. Sidelit has these.
+- Editing the rendered page. Sidelit has this.
 - A general code editor. Source editing is for Markdown and plain text;
   other files keep **Open in Editor**.
 - Agent walkthroughs (Sidelit's `--find` and `--note`). These could come
@@ -146,13 +151,14 @@ Diagrams and math are laid out in the background and cached by their source.
 
 1. Rendered Markdown in Files, Changes and changed files: blocks, tables,
    images through the host, links and anchors, Outline, and Find.
-2. Select and ask: the Explain, Review and Edit card, the attachment chip,
+2. Select and ask: the Explain, Review and Change card, the attachment chip,
    and review notes.
 3. Host `write_file`, then Source editing with explicit save, conflicts,
    Compare, and drafts in the journal.
-4. Rendered editing, and change marks with **Mark reviewed**.
+4. Change marks with **Mark reviewed**.
 5. Math, then Mermaid flowcharts and sequence diagrams.
-6. Inspection in the native macOS app, with the speed targets measured.
+6. **Open in Sidelit**.
+7. Inspection in the native macOS app, with the speed targets measured.
 
 ## Decided later
 
@@ -160,6 +166,35 @@ Diagrams and math are laid out in the background and cached by their source.
   Rendered reading and asking about a passage come first, since they change
   no storage. Editing follows once its host contract is reviewed.
 
-## Open question
+## Plait and Sidelit
 
-Once Plait covers documents, does Sidelit keep its own Pi delivery?
+Decided on 2026-12-03. The two apps are kept as two tools with one design
+language, and they divide documents by where the person is working.
+
+| | Plait | Sidelit |
+| --- | --- | --- |
+| Read rendered Markdown | Yes, on any machine, through the host | Yes, files on this computer |
+| Select a passage and ask | Yes, into a thread | Yes, to an agent running beside it |
+| See what an agent changed; **Mark reviewed** | Yes | Yes |
+| Edit in Source, with explicit save | Yes | Yes |
+| Edit the rendered page | No | Yes |
+| HTML, MDX, and live pages | No | Yes |
+
+- **Plait** is for documents inside a thread: read what the agent wrote, ask
+  about it in that thread, see what a turn changed, and fix the source.
+- **Sidelit** is the place to write and preview, beside any terminal.
+- **Open in Sidelit** is a handoff like **Open in Editor**: this Mac only,
+  for a file in a checkout on this Mac. It is offered for Markdown, and for
+  HTML and MDX in place of **Open in Browser** when Sidelit is installed.
+  It runs no command the person did not configure and reports a failure in
+  plain words.
+- **Sidelit keeps its own Pi delivery**, for people who run agents in a
+  terminal. This answers the question this page left open.
+
+Not agreed, and not built by the steps above:
+
+- **A Sidelit request sent to a Plait thread.** It would let another app add
+  a message to a thread, which changes the host contract and needs its own
+  permission rule.
+- **Sidelit reading and writing through a Plait host**, so that it can open
+  files on another machine.

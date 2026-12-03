@@ -22,6 +22,12 @@ in what order the design is built. Each part carries one of four marks:
 
 Sizes are in points. Example names (`forecast`, `studio`, `main`) are samples.
 
+The rules for drawing, the color roles, the button kinds, the marks, and the
+words Plait shares with Sidelit are also kept in
+[Stillwater for apps](https://github.com/mostlyheath/stillwater/blob/main/APPS.md).
+Change a shared rule there first, then here. Where this page and that one
+differ, [Shared with Sidelit](#shared-with-sidelit) lists the difference.
+
 ## What makes it Plait
 
 Three things hold in every view. A change that breaks one is the wrong change.
@@ -1360,6 +1366,19 @@ siblings, not separate kinds of branch.
 To agree first: the tree's model, how it spans worktrees, and files changed
 since an attempt was recorded.
 
+### Shared with Sidelit
+
+Stillwater for apps asks for two things this page does not do. Changing
+either changes every shipped theme and its tests, so agree it first.
+
+- **The hint floor.** That page asks for hint text at 4.5:1 or more on the
+  background and navigation, with a step of 1.3 between tones. The
+  [bands here](#text-and-surfaces) allow hint from 3.5:1 with a step of
+  1.35. A 4.5:1 floor leaves too little room for 1.35.
+- **Deep's text.** Stillwater Deep here uses `#cdd2df` for text and
+  `#9aa2b8` for secondary. The Stillwater palette has `#c6ccda` and
+  `#9099b1`.
+
 ## Direction
 
 Where the design is heading. Each idea reuses the marks and the record, and
@@ -2011,3 +2030,36 @@ host or the protocol.
 - **Bench:** the sidebar's rows are built no slower than `main` with one
   machine, and thread switching on the window's machine is unchanged with
   three. Not yet measured.
+
+### Steps 37 and 38: the shared language
+
+Agreed on 2026-12-03. Plait and Sidelit keep one design language, held in
+[Stillwater for apps](https://github.com/mostlyheath/stillwater/blob/main/APPS.md).
+
+| # | Decision | Agreed |
+| --- | --- | --- |
+| D12 | Where the shared language lives | In the Stillwater repository; this page keeps what is Plait's alone |
+| D13 | The light default | Stillwater Light, as the dark default is Stillwater Deep. Plait Light stays selectable |
+| D14 | Documents | Plait reads, asks, and edits source; editing the rendered page and web previews stay in Sidelit. See [Documents](docs/DOCUMENTS.md#plait-and-sidelit) |
+
+### 37. Record the decisions
+
+Documentation only: the note at the top of this page,
+[Shared with Sidelit](#shared-with-sidelit), these steps, the roadmap, and
+[Documents](docs/DOCUMENTS.md).
+
+### 38. Stillwater Light by day
+
+Presentation only. Planned.
+
+- `DEFAULT_LIGHT` and `DEFAULT_LIGHT_NAME` in `plait-client/src/theme.rs`
+  become Stillwater Light. A saved choice of theme is kept, Plait Light
+  included.
+- **Tests:** unset preferences draw Stillwater Light by day; a preferences
+  file that names Plait Light still opens in Plait Light; Stillwater Light
+  keeps the [bands](#text-and-surfaces).
+- **Scenes:** the light scenes change. Say so in the pull request and attach
+  a conversation, the sidebar, and Settings → Appearance.
+- **Done when** a new install on a Mac set to light appearance opens in
+  Stillwater Light in the native app, and the [guide](docs/GUIDE.md) names
+  the new default. Add a note to `changes/`.
