@@ -14,6 +14,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from runtime_payload import check_host_binaries, prune_runtime
+import signing_macos as signing
 from third_party_notices import app_notices, host_notices
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +212,10 @@ def stage_host(work, version, revision):
     host = work / "host-tree"
     (host / "bin").mkdir(parents=True)
     shutil.copy2(ROOT / "target/release/plait-host", host / "bin/plait-host")
-    run("codesign", "--force", "--sign", "-", "--timestamp=none", host / "bin/plait-host")
+    if signing.enabled():
+        signing.sign_code(host / "bin/plait-host")
+    else:
+        run("codesign", "--force", "--sign", "-", "--timestamp=none", host / "bin/plait-host")
     verify_macho(host / "bin/plait-host")
     node_version = stage_node(host)
     runtime = host / "runtime"
@@ -221,6 +225,11 @@ def stage_host(work, version, revision):
     environment = {**os.environ, "NPM_CONFIG_USERCONFIG": "/dev/null"}
     run("npm", "ci", "--omit=dev", "--ignore-scripts", cwd=runtime, env=environment)
     prune_runtime(runtime, "darwin", "arm64")
+    if signing.enabled():
+        # Node ships signed by its project; a notarized release needs every binary under our Developer ID.
+        signing.sign_code(host / "bin/node", "node")
+        signing.sign_tree(runtime)
+        verify_macho(host / "bin/node")
     shutil.copy2(ROOT / "LICENSE", host / "LICENSE")
     shutil.copy2(ROOT / "Cargo.lock", host / "Cargo.lock")
     (host / "THIRD_PARTY_NOTICES.txt").write_text(host_notices(ROOT, host, node_version), encoding="utf-8")
@@ -296,6 +305,7 @@ def component_package(root, scripts, component, version, output, work):
         components = work / "host-components.plist"
         components.write_bytes(plistlib.dumps([]))
         args.extend(["--component-plist", components])
+    args.extend(signing.installer_args())
     run(*args, output)
 
 
@@ -342,7 +352,8 @@ def build_installers(bundle, client_version, host_version, revision, work, stage
     description = work / "Distribution.xml"
     description.write_bytes(distribution(client.name, host.name, host_package_id(metadata)))
     combined = work / f"Plait-Installer-{client_version}-{revision}-macos-arm64.pkg"
-    run("productbuild", "--distribution", description, "--resources", resources, "--package-path", work, combined)
+    run("productbuild", "--distribution", description, "--resources", resources, "--package-path", work,
+        *signing.installer_args(), combined)
     for component in [client, host, combined]:
         expanded = work / (component.stem + "-expanded")
         run("pkgutil", "--expand-full", component, expanded)
@@ -360,11 +371,15 @@ def build_installers(bundle, client_version, host_version, revision, work, stage
                 verify_macho(path.parent / "bin/node")
             else:
                 run("codesign", "--verify", "--deep", "--strict", path.parent.parent.parent)
+    # Stapling changes each file, so it happens before any checksum is taken.
+    for component in [client, host, combined]:
+        signing.notarize(component)
     release = work / f"Plait-Release-{revision}.json"
     write_json(release, {
         "schema_version": 1, "revision": revision,
         "client": manifest("client", client_version, revision), "host": metadata,
         "artifacts": [{"name": path.name, "sha256": digest(path)} for path in [client, host, combined]],
-        "signing": "ad-hoc executables; unsigned installers; not notarized",
+        "signing": ("Developer ID executables; signed installers; notarized" if signing.enabled()
+                    else "ad-hoc executables; unsigned installers; not notarized"),
     })
     return [client, host, combined, release]

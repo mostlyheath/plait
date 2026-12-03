@@ -296,13 +296,15 @@ jobs:
             target/aarch64-apple-ios/debug
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-  # The one build of a release: installers, the installer test, and the
-  # package the real-window check and the publish job both use.
+  # The one build of a release: installers and the package the installer
+  # test, the real-window check and the publish job all use. It runs on our
+  # own Mac, which holds the Developer ID keys, and only for a release started
+  # by hand on main; pull requests and merges never reach it.
   package:
     needs: plan
-    if: needs.plan.outputs.release == 'true'
-    runs-on: macos-26
-    timeout-minutes: 65
+    if: needs.plan.outputs.release == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'mostlyheath/plait'
+    runs-on: [self-hosted, macOS, ARM64, m2]
+    timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       PLAIT_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
@@ -328,10 +330,32 @@ jobs:
       - name: Install runtime test dependencies
         working-directory: runtime
         run: npm ci --ignore-scripts --omit=optional
-      - name: Build and verify client and host installers
-        run: bash scripts/build-macos.sh
-      - name: Install and test packaged client and daemon
-        run: python3 scripts/check_test_temp.py bash scripts/smoke-installer-macos.sh
+      - name: Unlock the build keychain
+        env:
+          BUILD_KEYCHAIN_PASSWORD: ${{ secrets.BUILD_KEYCHAIN_PASSWORD }}
+        run: |
+          test -n "$BUILD_KEYCHAIN_PASSWORD"
+          security unlock-keychain -p "$BUILD_KEYCHAIN_PASSWORD" "$HOME/Library/Keychains/build.keychain-db"
+          security find-identity -v | grep -q "Developer ID Application: William Blandford (6CG345X79S)"
+          security find-identity -v | grep -q "Developer ID Installer: William Blandford (6CG345X79S)"
+      - name: Build, sign, notarize and verify client and host installers
+        env:
+          PLAIT_CODESIGN_IDENTITY: 'Developer ID Application: William Blandford (6CG345X79S)'
+          PLAIT_INSTALLER_IDENTITY: 'Developer ID Installer: William Blandford (6CG345X79S)'
+          PLAIT_NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          PLAIT_NOTARY_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          export PLAIT_NOTARY_KEY_PATH="$HOME/.private_keys/AuthKey_${PLAIT_NOTARY_KEY_ID}.p8"
+          test -f "$PLAIT_NOTARY_KEY_PATH"
+          bash scripts/build-macos.sh
+      - name: Check Gatekeeper accepts every installer
+        run: |
+          ditto -x -k dist/Plait-*-macos-arm64.zip "$RUNNER_TEMP/gatekeeper"
+          spctl --assess --type execute -vv "$RUNNER_TEMP/gatekeeper/Plait.app" 2>&1 | tee /dev/stderr | grep -q 'source=Notarized Developer ID'
+          for pkg in dist/*.pkg; do
+            spctl --assess --type install -vv "$pkg" 2>&1 | tee /dev/stderr | grep -q 'source=Notarized Developer ID'
+          done
+          xcrun stapler validate dist/Plait-*-macos-arm64.dmg
       - name: Upload development package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -345,8 +369,6 @@ jobs:
             dist/*.sha256
             dist/*.pkg
             dist/Plait-Release-*.json
-            dist/installed-client*.png
-            dist/installed-client.log
           if-no-files-found: error
           retention-days: 14
       - name: Save native build cache
@@ -360,6 +382,50 @@ jobs:
             target/build-tools
             target/release-inputs
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Lock the build keychain
+        if: always()
+        run: security lock-keychain "$HOME/Library/Keychains/build.keychain-db" || true
+
+  # The installer test installs system packages, so it runs on a disposable
+  # GitHub runner against the signed package the Mac built, never on the Mac.
+  installer-test:
+    needs: package
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ARTIFACT: plait-macos-arm64-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.12.0'
+      - name: Install runtime test dependencies
+        working-directory: runtime
+        run: npm ci --ignore-scripts --omit=optional
+      - name: Download the package this run built
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D dist
+          (cd dist && shasum -a 256 -c ./*.sha256)
+          ditto -x -k dist/Plait-*-macos-arm64.zip dist
+      - name: Install and test packaged client and daemon
+        run: python3 scripts/check_test_temp.py bash scripts/smoke-installer-macos.sh
+      - name: Upload installed-client evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plait-installed-client-${{ github.sha }}
+          path: |
+            dist/installed-client*.png
+            dist/installed-client.log
+          if-no-files-found: warn
+          retention-days: 14
 
   # Packaged on pull requests too, so a broken Linux archive fails before a release.
   linux-host:
@@ -448,7 +514,7 @@ jobs:
   # The preview's number is taken only here, when everything before it passed:
   # a build that fails uses up no number and leaves no tag behind.
   publish:
-    needs: [plan, package, linux-host]
+    needs: [plan, package, installer-test, linux-host]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -465,6 +531,7 @@ jobs:
       - name: Download the tested build and verify every checksum
         run: |
           gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D release
+          gh run download "$GITHUB_RUN_ID" -n "plait-installed-client-$GITHUB_SHA" -D release
           gh run download "$GITHUB_RUN_ID" -n "plait-host-linux-x86_64-$GITHUB_SHA" -D release
           gh run download "$GITHUB_RUN_ID" -n "plait-host-linux-arm64-$GITHUB_SHA" -D release
           (cd release && sha256sum -c ./*.sha256)
@@ -498,12 +565,11 @@ jobs:
             'Download the DMG, open it, and drag **Plait** into **Applications**, then open it from there.' \
             'On first launch Plait sets up its local server for your user account. No Xcode, Rust, Node, or Terminal command is needed.' \
             '' \
-            '**Ad-hoc signed build. Not notarized. Do not disable Gatekeeper.**' \
+            '**Signed with a Developer ID and notarized by Apple.**' \
             'Apple Silicon; macOS 15+ declared, tested on macOS 26.' \
             '' \
             'The host includes Node and the runtime. Model credentials and project build tools are not included.' \
             'Per-user installs update from **Plait → Check for Updates…**; headless hosts run `plait-host update`.' \
-            'The first open needs **System Settings → Privacy & Security → Open Anyway**, once.' \
             'An earlier system-wide package install moves once with the Terminal command in the README; it needs administrator access once. Threads, drafts, and credentials are preserved.' \
             '' \
             'Native code display, copy controls, saved drafts, and safe submission recovery are included.' \

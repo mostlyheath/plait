@@ -103,9 +103,7 @@ for evidence and limits.
   the larger draft recovery format after their safety and compatibility gates.
 - Explore Linux command containment; trusted execution is built. See
   [Linux sandbox](LINUX-SANDBOX.md).
-- Complete installed first-launch and live remote and Linear verification;
-  Developer ID signing and notarization are not planned; releases stay ad-hoc
-  signed.
+- Complete installed first-launch and live remote and Linear verification.
 
 ## Milestones
 

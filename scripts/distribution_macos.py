@@ -7,6 +7,7 @@ import re
 import shutil
 
 from release_macos import digest, run, write_json
+import signing_macos as signing
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -39,7 +40,7 @@ def release_index(component_release, tag, app=None):
         raise ValueError("Invalid host build identity")
     return {
         "schema_version": 1, "tag": tag, "revision": revision,
-        "signing": "unsigned-preview", "host_build_id": build_id, "downloads": downloads,
+        "signing": signing.policy(), "host_build_id": build_id, "downloads": downloads,
     }
 
 
@@ -72,6 +73,8 @@ def build_distribution(installers, version, revision, work, archive, bundle):
     image = work / f"Plait-{version}-{revision}-macos-arm64.dmg"
     run("hdiutil", "create", "-volname", "Plait", "-srcfolder", image_root,
         "-fs", "HFS+", "-format", "UDZO", image)
+    signing.sign_image(image)
+    signing.notarize(image)
     run("hdiutil", "verify", image)
     mount = work / "mounted-image"
     mount.mkdir()
