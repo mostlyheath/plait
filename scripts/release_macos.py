@@ -212,7 +212,10 @@ def stage_host(work, version, revision):
     host = work / "host-tree"
     (host / "bin").mkdir(parents=True)
     shutil.copy2(ROOT / "target/release/plait-host", host / "bin/plait-host")
-    signing.sign_code(host / "bin/plait-host")
+    if signing.enabled():
+        signing.sign_code(host / "bin/plait-host")
+    else:
+        run("codesign", "--force", "--sign", "-", "--timestamp=none", host / "bin/plait-host")
     verify_macho(host / "bin/plait-host")
     node_version = stage_node(host)
     runtime = host / "runtime"
