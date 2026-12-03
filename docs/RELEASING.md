@@ -45,10 +45,11 @@ the selected preview or final release. Nobody tags by hand.
    ```
 
    The workflow refuses a release from any other branch. If `main` holds code
-   that ships and has not been released, it builds it once: the package job
-   builds the installers and runs the installer smoke test, including
-   migration to the prebuilt per-user install. The package job runs the full
-   installed runtime suite with the real macOS command sandbox and installed
+   that ships and has not been released, it builds it once: the package job,
+   on the self-hosted Mac, builds, signs and notarizes the installers. The
+   installer-test job then runs the installer smoke test against that signed
+   build on a disposable GitHub runner, including migration to the prebuilt
+   per-user install. It runs the full installed runtime suite with the real macOS command sandbox and installed
    desktop app, including verification of the desktop’s saved thread state.
    Its 25-minute deadline reports the active tests. The publish job writes
    `update.json`, signs it, and publishes the release with the app archive,
@@ -273,11 +274,16 @@ harness icon licenses. The standalone macOS host carries its own report.
 | `update-host-linux-{x86_64,arm64}.json` and `.sig` | Signed Linux host update manifests |
 | `Plait-Release-….json` and `.sha256` | Component metadata and artifact checksums |
 
-**Signing status:** The client and Rust host are ad-hoc signed, and bundled Node
-keeps its upstream signature. Releases are **not** Developer ID signed or
-notarized, and that is not planned. Update
-manifest signatures cover update verification only; standalone artifact
-checksums detect corruption rather than publisher identity.
+**Signing status:** Releases are built on the maintainer's self-hosted Mac
+(runner label `m2`), which holds the Developer ID Application and Installer
+identities and the notary API key. The client, Rust host, bundled Node and
+native modules are Developer ID signed with the hardened runtime, the packages
+are signed with Developer ID Installer, and the app, packages and DMG are
+notarized and stapled. `release.json` records `developer-id-notarized`.
+Development and pull-request builds stay ad-hoc signed: signing is on only
+when `PLAIT_CODESIGN_IDENTITY` is set ([signing script](../scripts/signing_macos.py)).
+Update manifest signatures cover update verification; standalone artifact
+checksums detect corruption.
 
 Workflow runs upload `plait-macos-arm64-…` artifacts (14-day retention) before
 the publish job creates the immutable GitHub release. Per-user installs place

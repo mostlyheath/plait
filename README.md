@@ -86,12 +86,12 @@ for your account. Or from Terminal:
 ```sh
 curl --proto '=https' -fsSL \
   https://raw.githubusercontent.com/mostlyheath/plait/main/scripts/install.sh |
-  bash -s -- --allow-unsigned
+  bash
 ```
 
-**Plait is ad-hoc signed and not notarized.** The first open needs
-**System Settings → Privacy & Security → Open Anyway**, once. Read the
-[guide](docs/GUIDE.md#install-and-updates) first, and do not disable Gatekeeper.
+**Plait is signed with a Developer ID and notarized by Apple,** so it opens
+without a Gatekeeper prompt. Read the [guide](docs/GUIDE.md#install-and-updates)
+first; earlier ad-hoc signed previews still need **Open Anyway** once.
 Updates come from **Plait → Check for Updates…** and are checked against signed
 manifests. To run a host on Linux, see [Remote hosts](docs/REMOTE.md).
 

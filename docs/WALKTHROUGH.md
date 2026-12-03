@@ -628,19 +628,21 @@ reaches `main`. Publishing a preview is a separate decision.
    paths changed since the last preview, there is nothing to publish.
    The release run relies on the tested `main` and does not rerun `check`.
    [Release plan](../scripts/release_plan.py) · [Maintainer procedure](RELEASING.md#how-a-change-reaches-a-release)
-4. **Build and install.** `package` builds the Mac app, host and installers
-   and runs `smoke-installer-macos.sh` against that build. The Linux matrix
+4. **Build and install.** `package` builds, signs and notarizes the Mac app,
+   host and installers on the self-hosted Mac. `installer-test` runs
+   `smoke-installer-macos.sh` against that signed build on a disposable
+   GitHub runner. The Linux matrix
    tests its packaged hosts. The advisory `acceptance` job uses the Mac
    package from this run. Publication does not wait for native acceptance.
-   [Mac packaging](../scripts/build-macos.sh) · [Installer smoke test](../scripts/smoke-installer-macos.sh) ·
+   [Mac packaging](../scripts/build-macos.sh) · [Signing](../scripts/signing_macos.py) · [Installer smoke test](../scripts/smoke-installer-macos.sh) ·
    [Linux archive smoke test](../scripts/smoke_linux_host.py)
-5. **Publish.** `publish` depends on `plan`, `package` and `linux-host`.
+5. **Publish.** `publish` depends on `plan`, `package`, `installer-test` and `linux-host`.
    It verifies the uploaded checksums, creates and signs update manifests,
    and publishes a GitHub prerelease at the built revision. A combined
    release includes the legacy `update.json`, component manifests and
    Linux host manifests. The Mac in-app installer still checks the bundled
-   host against the signed release. Preview apps are ad-hoc signed and
-   lack Developer ID signing and notarization.
+   host against the signed release. Release apps are Developer ID signed and
+   notarized; development builds are ad-hoc signed.
    [Publish job](../.github/workflows/macos.yml) · [Manifests](../scripts/update_manifest.py) ·
    [Mac update installation](../crates/plait/src/update/install.rs)
 

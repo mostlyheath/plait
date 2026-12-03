@@ -11,12 +11,12 @@ For a command-line install or update (run as your normal user, never under `sudo
 ```sh
 curl --proto '=https' -fsSL \
   https://raw.githubusercontent.com/mostlyheath/plait/main/scripts/install.sh |
-  bash -s -- --allow-unsigned
+  bash
 ```
 
 Use `--version <tag>` to pin a release or `--download <dir>` to verify and save the archive without installing. Initial script downloads verify SHA-256 checksums over HTTPS (detecting corruption, not publisher identity).
 
-**Unsigned releases:** Plait is ad-hoc signed and not notarized; Developer ID signing is not planned. The first time you open it, macOS blocks it: open **System Settings → Privacy & Security** and choose **Open Anyway**, once. Do not disable Gatekeeper. An earlier root-owned system-wide package install (`.pkg`) migrates once with the Terminal command above, which asks for administrator access once; threads, drafts, and credentials are preserved.
+**Signing:** Plait releases are signed with a Developer ID and notarized by Apple, so they open without a Gatekeeper prompt, and the install script has Gatekeeper check what it downloads. Earlier previews were ad-hoc signed: the script installs one of those only with `--allow-unsigned`, and its first open needs **System Settings → Privacy & Security → Open Anyway**, once. Do not disable Gatekeeper. An earlier root-owned system-wide package install (`.pkg`) migrates once with the Terminal command above, which asks for administrator access once; threads, drafts, and credentials are preserved.
 
 ### In-app and headless updates
 
