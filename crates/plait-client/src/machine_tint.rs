@@ -60,7 +60,8 @@ impl Tint {
             Self::Clay => (0xbf8f7d, 0x84513e),
             Self::Olive => (0xbab86d, 0x6a671b),
             Self::Lime => (0x95ce64, 0x44741b),
-            Self::Teal => (0x51b8aa, 0x107070),
+            // The deep teal leans green: Stillwater Light's running blue is a teal.
+            Self::Teal => (0x51b8aa, 0x0c7a5e),
             Self::Slate => (0x95a3bb, 0x506a7c),
             Self::Purple => (0xc594f0, 0x98389f),
             Self::Stone => (0xb1aaa0, 0x70685c),
