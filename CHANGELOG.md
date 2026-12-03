@@ -3,6 +3,12 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.89
+
+### Changed
+
+- Stillwater Light is the default light theme. Plait keeps your saved theme, and Plait Light remains available in Appearance. The Teal machine tint is a little greener in light themes, so it is not mistaken for the blue that means running.
+
 ## v0.1.0-preview.88
 
 ### Added
