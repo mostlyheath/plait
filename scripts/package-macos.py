@@ -14,6 +14,7 @@ import tempfile
 
 from release_macos import build_installers, embed_host, manifest, stage_font_notices, stage_host, write_json
 from distribution_macos import build_distribution
+import signing_macos as signing
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_ID = "dev.plait.desktop"
@@ -113,9 +114,16 @@ def main():
         embed_host(resources, staged[0], staged[2])
         with (contents / "Info.plist").open("wb") as file:
             plistlib.dump(info, file)
-        # Ad-hoc signing permits local use; it is not a notarized Developer ID release.
-        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)], check=True)
+        # Ad-hoc unless a release sets PLAIT_CODESIGN_IDENTITY (see signing_macos.py).
+        signing.sign_code(bundle, "app")
         verify_bundle(bundle)
+        if signing.enabled():
+            # Notarize the app itself and staple it, so every installer and image carries the ticket.
+            submission = work / "notarize-app.zip"
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", str(bundle), str(submission)], check=True)
+            signing.notarize(submission, staple=bundle)
+            submission.unlink()
+            verify_bundle(bundle)
         archive = work / archive_name
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(bundle), str(archive)], check=True)
         unpacked = work / "unpacked"
@@ -143,7 +151,10 @@ def main():
             print(f"Installer/release artifact: {dist / name}")
     print(f"Development app: {dist / 'Plait.app'}")
     print(f"Archive: {dist / archive_name}")
-    print("Ad-hoc app/host; unsigned installers. Not notarized. Use component packages for manual independent updates.")
+    if signing.enabled():
+        print("Developer ID app/host; signed installers; notarized and stapled.")
+    else:
+        print("Ad-hoc app/host; unsigned installers. Not notarized. Use component packages for manual independent updates.")
 
 
 if __name__ == "__main__":

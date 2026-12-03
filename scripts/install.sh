@@ -189,9 +189,10 @@ main() {
     [[ $(field tag "$work/release.json") == "$version" ]] || fail 'Release metadata does not match the requested version.'
     local signing build_id
     signing=$(field signing "$work/release.json")
-    # Signing is not yet configured. Never treat an unknown policy as trusted.
-    [[ $signing == unsigned-preview ]] || fail 'Unsupported signing policy; use the release instructions.'
-    if ! "$unsigned" && [[ -z $destination ]]; then
+    # Never treat an unknown policy as trusted. A notarized release is checked
+    # by Gatekeeper below; an unsigned preview needs --allow-unsigned.
+    [[ $signing == unsigned-preview || $signing == developer-id-notarized ]] || fail 'Unsupported signing policy; use the release instructions.'
+    if [[ $signing == unsigned-preview ]] && ! "$unsigned" && [[ -z $destination ]]; then
         fail 'This release is unsigned. Read the release notes, then pass --allow-unsigned to install, or --download DIRECTORY to inspect it first. Gatekeeper settings are not changed.'
     fi
     build_id=$(field host_build_id "$work/release.json")
@@ -223,20 +224,28 @@ main() {
         /bin/mkdir -p -- "$destination"
         [[ ! -e "$destination/$name" && ! -L "$destination/$name" ]] || fail 'The download destination already contains this filename.'
         /bin/cp -n "$package" "$destination/$name"
-        printf 'Verified download: %s/%s\nUnsigned release; see https://github.com/%s/releases/tag/%s\n' "$destination" "$name" "$repository" "$version"
+        printf 'Verified download: %s/%s\nSigning: %s; see https://github.com/%s/releases/tag/%s\n' "$destination" "$name" "$signing" "$repository" "$version"
         return
     fi
     if [[ $component == app ]]; then
         /usr/bin/ditto -x -k "$package" "$work/unpacked"
         local bundle="$work/unpacked/Plait.app"
         /usr/bin/codesign --verify --deep --strict "$bundle" || fail 'The app failed its signature check.'
+        if [[ $signing == developer-id-notarized ]]; then
+            /usr/sbin/spctl --assess --type execute "$bundle" || fail 'Gatekeeper rejected the app; this release claims to be notarized.'
+        fi
         [[ $(field CFBundleIdentifier "$bundle/Contents/Info.plist") == dev.plait.desktop ]] || fail 'The archive is not Plait.'
         [[ $(field build_id "$bundle/Contents/Resources/host.json") == "$build_id" ]] || fail 'The bundled host does not match the release.'
         /bin/bash "$bundle/Contents/Resources/install-user.sh" --app "$bundle"
         printf '\nInstalled Plait %s. Future updates: Plait → Check for Updates…\n' "$version"
         return
     fi
-    printf '\nUnsigned release. No macOS security setting will be changed.\nQuit Plait before installing the client. Active host work will not be stopped.\n\n'
+    if [[ $signing == developer-id-notarized ]]; then
+        /usr/sbin/spctl --assess --type install "$package" || fail 'Gatekeeper rejected the installer; this release claims to be notarized.'
+        printf '\nNotarized release.\nQuit Plait before installing the client. Active host work will not be stopped.\n\n'
+    else
+        printf '\nUnsigned release. No macOS security setting will be changed.\nQuit Plait before installing the client. Active host work will not be stopped.\n\n'
+    fi
     /usr/bin/sudo /usr/sbin/installer -pkg "$package" -target /
     printf '\nInstalled Plait %s. Open Plait from Applications.\n' "$version"
     if [[ $component != client ]]; then
