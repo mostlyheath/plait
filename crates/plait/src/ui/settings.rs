@@ -129,6 +129,81 @@ pub(super) fn section(title: &'static str) -> Div {
         )
 }
 
+type MenuAction = std::rc::Rc<dyn Fn(&mut Plait, &mut Window, &mut Context<Plait>)>;
+
+/// One entry in a Settings row's `⋯` menu.
+pub(super) struct MenuEntry {
+    label: SharedString,
+    aria: Option<String>,
+    swatch: Option<u32>,
+    selected: bool,
+    enabled: bool,
+    run: MenuAction,
+}
+
+impl MenuEntry {
+    pub(super) fn new(
+        label: impl Into<SharedString>,
+        run: impl Fn(&mut Plait, &mut Window, &mut Context<Plait>) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            aria: None,
+            swatch: None,
+            selected: false,
+            enabled: true,
+            run: std::rc::Rc::new(run),
+        }
+    }
+
+    pub(super) fn aria(mut self, name: impl Into<String>) -> Self {
+        self.aria = Some(name.into());
+        self
+    }
+
+    pub(super) fn swatch(mut self, color: u32) -> Self {
+        self.swatch = Some(color);
+        self
+    }
+
+    pub(super) fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub(super) fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+/// The `⋯` button of a Settings row. It keeps its place always; it is only
+/// invisible until the row (its `group`) is hovered, the button has keyboard
+/// focus, or its menu is open.
+pub(super) fn row_actions_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    group: &'static str,
+    open: bool,
+) -> Control {
+    icon_button(id, "more", name)
+        .size(px(22.))
+        .opacity(if open { 1. } else { 0. })
+        .group_hover(group, |s| s.opacity(1.))
+        .focus_visible(|s| focused_control(s).opacity(1.))
+}
+
+/// Where a row's menu hangs: under the `⋯` button, right edges aligned. The
+/// row must be `relative`.
+pub(super) fn menu_anchor(menu: AnyElement) -> Div {
+    div().absolute().top(px(26.)).right_0().child(menu)
+}
+
+/// Whether the open row menu belongs to Settings.
+pub(super) fn settings_menu_open(open: Option<&str>) -> bool {
+    open.is_some_and(|owner| owner.starts_with("settings:"))
+}
+
 /// A setting: what it is and what it means on the left, its control on the right.
 pub(super) fn setting(
     label: &'static str,
@@ -171,6 +246,75 @@ fn state_line(id: impl Into<ElementId>, text: impl Into<SharedString>, tint: u32
 }
 
 impl Plait {
+    /// Opens a Settings row's menu. A shortcut being recorded would swallow
+    /// the menu's keys, so it stops first.
+    pub(super) fn open_settings_menu(
+        &mut self,
+        owner: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_recording(cx);
+        self.open_row_menu(owner, window, cx);
+    }
+
+    /// A Settings row's menu, built from the sidebar's row menu. Choosing an
+    /// entry closes it and returns focus to the `⋯` button first, so an entry
+    /// that moves focus (a field, a sheet) has the last word.
+    pub(super) fn settings_menu(
+        &self,
+        owner: String,
+        title: Option<String>,
+        entries: Vec<MenuEntry>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Focus lands on the first entry that can be used.
+        let first = entries.iter().position(|entry| entry.enabled).unwrap_or(0);
+        let mut panel = self.row_menu_panel(owner, false, cx);
+        if let Some(title) = title {
+            panel = panel.child(tag("settings-menu-title", title, colors().strong).truncate());
+        }
+        for (index, entry) in entries.into_iter().enumerate() {
+            let name = entry.aria.unwrap_or_else(|| entry.label.to_string());
+            let mut item = toned_button(
+                ("settings-menu-item", index),
+                "",
+                if entry.selected {
+                    Tone::Selected
+                } else {
+                    Tone::Ghost
+                },
+            )
+            .aria_label(name)
+            .gap(px(8.))
+            .when(index == first, |el| {
+                el.when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
+                    el.track_focus(focus)
+                })
+            })
+            .when_some(entry.swatch, |el, color| {
+                el.child(
+                    div()
+                        .size(px(12.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(color)),
+                )
+            })
+            .child(entry.label)
+            .disabled(!entry.enabled);
+            if entry.enabled {
+                let run = entry.run;
+                item = item.on_activate(cx, move |this, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    run(this, window, cx);
+                });
+            }
+            panel = panel.child(item);
+        }
+        super::navigation::anchored_row_menu(panel)
+    }
+
     /// The connection line. A connected host is the normal state and says
     /// nothing here; the protocol number is in the foot line.
     fn host_status(&self, cx: &mut Context<Self>) -> Option<Div> {

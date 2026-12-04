@@ -77,6 +77,7 @@ mod pickers;
 mod quote_selection;
 mod running_mark;
 mod saved_work;
+mod settings_lists;
 mod settings_modal;
 mod settings_pages;
 mod sheet;
@@ -2333,8 +2334,9 @@ fn keys_drive_the_palette_and_picker() {
             .count()
             + 1
             + 5
+            + 1
             + 1,
-        "threads, commands, projects, models, and the saved local machine"
+        "threads, commands, projects, models, the saved local machine, and Reload providers"
     );
     assert!(shown(&mut harness).contains(&"Switch to This Mac".to_owned()));
     press(&mut harness, "escape");
@@ -2614,6 +2616,7 @@ fn walk(output: Option<&Path>) {
         toasts::walk(&repository, output, suffix, width, height);
         linear_settings::walk(&repository, output, suffix, width, height);
         machines::walk(&repository, output, suffix, width, height);
+        settings_lists::walk(&repository, output, suffix, width, height);
         linear_settings::walk_project(&repository, output, suffix, width, height);
         issues::walk(&repository, output, suffix, width, height);
         graph::walk(&repository, output, suffix, width, height);

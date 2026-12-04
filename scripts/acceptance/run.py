@@ -592,7 +592,7 @@ class Acceptance:
         self.find('Settings', 'AXWindow')
         if tab:
             self.ax('select', '--name', tab, '--role', 'control')
-            markers = {'New threads': 'Agent harnesses', 'Providers': 'Find provider', 'Keyboard': 'Find shortcut', 'Editor': 'Open files with', 'Appearance': 'Show reasoning traces'}
+            markers = {'New threads': 'Agent harnesses', 'Providers': 'Add endpoint', 'Keyboard': 'Find shortcut', 'Editor': 'Open files with', 'Appearance': 'Show reasoning traces'}
             self.find(markers[tab])
         return f'{tab or "Settings"} is open; expected controls present'
 

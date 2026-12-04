@@ -42,6 +42,8 @@ pub(super) enum Command {
     HarnessSettings,
     /// Check each harness again.
     RefreshHarnesses,
+    /// Read the host's providers and keys again.
+    ReloadProviders,
     /// Open Settings → New threads and set up a harness there, where its progress
     /// and any failure are shown.
     SetUpHarness(HarnessId),
@@ -124,6 +126,7 @@ impl Clone for Command {
             Self::HarnessModel(id, choice) => Self::HarnessModel(*id, choice.clone()),
             Self::HarnessSettings => Self::HarnessSettings,
             Self::RefreshHarnesses => Self::RefreshHarnesses,
+            Self::ReloadProviders => Self::ReloadProviders,
             Self::SetUpHarness(id) => Self::SetUpHarness(*id),
             Self::Thinking {
                 thread_id,
@@ -463,6 +466,19 @@ impl Plait {
                     .section("Providers")
                 }),
         );
+        // Settings → Providers has no Reload button unless the list failed to load.
+        if self.host.connection.connected && !self.providers.unsupported {
+            items.push(
+                Item::new(
+                    "providers-reload",
+                    "Reload providers",
+                    Command::ReloadProviders,
+                )
+                .enabled(!self.providers.busy)
+                .detail("Read the host's providers and keys again")
+                .section("Providers"),
+            );
+        }
         items.extend(super::harnesses::setup_items(self.harness_rows()));
         if self.host.connection.connected && self.host.protocol() >= 4 {
             items.push(super::harnesses::refresh_item());
@@ -672,6 +688,11 @@ impl Plait {
                 self.settings_scroll.scroll_to_top_of_item(1);
             }
             Command::RefreshHarnesses => self.refresh_harnesses(cx),
+            Command::ReloadProviders => {
+                if !self.providers.busy {
+                    self.load_providers(true, cx)
+                }
+            }
             Command::SetUpHarness(id) => {
                 // Set up first: opening Settings checks the list, and one
                 // request runs at a time.
