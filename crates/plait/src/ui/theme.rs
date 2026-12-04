@@ -344,6 +344,9 @@ pub enum Tone {
     Filled,
     /// The one affirmative action in a view.
     Primary,
+    /// Plain text like `Ghost`, and red only under the pointer or keyboard
+    /// focus: an action that throws something away.
+    Danger,
 }
 
 pub(super) fn hovered<E: Styled>(style: E, tone: Tone) -> E {
@@ -351,6 +354,7 @@ pub(super) fn hovered<E: Styled>(style: E, tone: Tone) -> E {
         Tone::Ghost => style
             .bg(rgba(colors().hover))
             .text_color(rgb(colors().text)),
+        Tone::Danger => style.bg(rgba(colors().hover)).text_color(rgb(colors().red)),
         Tone::Filled => style
             .bg(rgb(colors().selected))
             .border_color(rgb(colors().faint)),
@@ -361,7 +365,7 @@ pub(super) fn hovered<E: Styled>(style: E, tone: Tone) -> E {
 
 pub(super) fn pressed<E: Styled>(style: E, tone: Tone) -> E {
     match tone {
-        Tone::Ghost => style.opacity(0.6),
+        Tone::Ghost | Tone::Danger => style.opacity(0.6),
         Tone::Filled | Tone::Primary => style.opacity(0.7),
         Tone::Selected => style,
     }
@@ -388,14 +392,21 @@ fn control(id: impl Into<ElementId>, name: SharedString, tone: Tone) -> Control 
         .rounded(px(CONTROL_CORNER))
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(focused_control)
+        .focus_visible(move |style| {
+            let style = focused_control(style);
+            if tone == Tone::Danger {
+                style.text_color(rgb(colors().red))
+            } else {
+                style
+            }
+        })
         .when(tone != Tone::Selected, |el| {
             el.hover(move |s| hovered(s, tone))
                 .active(move |s| pressed(s, tone))
         })
         .audited();
     match tone {
-        Tone::Ghost => base.text_color(rgb(colors().muted)),
+        Tone::Ghost | Tone::Danger => base.text_color(rgb(colors().muted)),
         Tone::Selected => base
             .bg(rgb(colors().selected))
             .text_color(rgb(colors().text)),
@@ -461,7 +472,7 @@ pub fn toned_icon_button(
 ) -> Control {
     // GPUI tints a glyph with its own color, not the control's text color.
     let tint = match tone {
-        Tone::Ghost => colors().muted,
+        Tone::Ghost | Tone::Danger => colors().muted,
         Tone::Selected | Tone::Filled => colors().text,
         Tone::Primary => colors().bg,
     };

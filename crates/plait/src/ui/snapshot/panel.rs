@@ -260,8 +260,8 @@ fn changes_find_returns_with_its_tab() {
 
 #[cfg(debug_assertions)]
 #[core::prelude::v1::test]
-fn panel_changes_handoff_stays_on_the_scope_row() {
-    if !isolated("panel::panel_changes_handoff_stays_on_the_scope_row") {
+fn panel_changes_leaves_the_editor_handoff_to_its_key() {
+    if !isolated("panel::panel_changes_leaves_the_editor_handoff_to_its_key") {
         return;
     }
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
@@ -278,20 +278,20 @@ fn panel_changes_handoff_stays_on_the_scope_row() {
     });
     h.draw();
     let frame = h.draw_a11y();
-    let bounds = |id: &str| {
+    // Open in Editor is the key and the palette here, not a button.
+    assert!(
+        !frame
+            .nodes
+            .iter()
+            .any(|node| node.path.ends_with("panel-editor")),
+        "the panel repeats the Editor handoff"
+    );
+    assert!(
         frame
             .nodes
             .iter()
-            .find(|node| node.path.ends_with(id))
-            .unwrap_or_else(|| panic!("missing {id}"))
-            .bounds
-    };
-    let scope = bounds("panel-recorded");
-    let editor = bounds("panel-editor");
-    assert!(editor.center().y <= scope.bottom(), "the handoff wrapped");
-    assert!(
-        bounds("review-panel").right() - editor.right() <= px(12.),
-        "the handoff is not at the right edge"
+            .any(|node| node.path.ends_with("panel-recorded")),
+        "the scope row is drawn"
     );
 }
 

@@ -13,6 +13,9 @@ use plait_client::{
 };
 use std::path::PathBuf;
 
+/// How long a result such as `Staged 1 file` stays under the commit box.
+const NOTE_SECONDS: u64 = 5;
+
 pub(super) struct CommitAttempt {
     pub(super) thread: Option<plait_client::ownership::ThreadKey>,
     pub(super) revision: u64,
@@ -149,6 +152,7 @@ impl Plait {
         if owner == self.state.checkout_id() {
             self.refresh_cleanup(cx);
         }
+        self.expire_note_later(owner, cx);
         let committed = self
             .state
             .write_for(owner)
@@ -167,6 +171,38 @@ impl Plait {
                 .commit_message
                 .update(cx, |field, cx| field.set_text("", cx));
         }
+    }
+
+    /// A plain success note leaves five seconds after it arrived. The wait is
+    /// a background timer; when it ends, a newer result or a failure is left.
+    pub(super) fn expire_note_later(
+        &mut self,
+        owner: plait_client::state::CheckoutId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(write) = self.state.write_for(owner) else {
+            return;
+        };
+        if !write.note_is_transient() {
+            return;
+        }
+        let seq = write.note_seq;
+        let wait = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(NOTE_SECONDS));
+        cx.spawn(async move |this, cx| {
+            wait.await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .state
+                    .write_for(owner)
+                    .is_some_and(|write| write.expire_note(seq))
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Ask in a native alert, then discard. Undo stays offered afterwards.
@@ -288,7 +324,7 @@ impl Plait {
                         .min_w_0()
                         .truncate()
                         .text_size(px(12.))
-                        .text_color(rgb(colors().muted))
+                        .text_color(rgb(colors().subtle))
                         .when_some(sync.upstream, |el, up| {
                             el.aria_description(format!("Upstream {up}"))
                         })
@@ -341,12 +377,7 @@ impl Plait {
         let write = self.state.repository.write();
         let busy = write.busy();
         let staged = self.staged_count();
-        let changed = self
-            .state
-            .repository
-            .snapshot()
-            .ready()
-            .map_or(0, |snapshot| snapshot.changes.len());
+        let unstaged = self.state.repository.unstaged();
         let blocker = self.commit_blocker(cx);
         let note = write.note.clone();
         column()
@@ -364,24 +395,36 @@ impl Plait {
             .when(
                 self.workspace.turn_review.target.is_none() || self.workspace.turn_review.current,
                 |el| {
-                    el.child(
-                        row()
-                            .gap_1()
-                            .child(
-                                button("stage-all", "Stage all")
-                                    .disabled(busy || changed == staged)
-                                    .on_activate(cx, |this, _, cx| {
-                                        this.git_write(WriteOp::StageAll, cx)
-                                    }),
-                            )
-                            .child(
-                                button("unstage-all", "Unstage all")
-                                    .disabled(busy || staged == 0)
-                                    .on_activate(cx, |this, _, cx| {
-                                        this.git_write(WriteOp::UnstageAll, cx)
-                                    }),
-                            ),
-                    )
+                    let stage = unstaged > 0;
+                    let unstage = staged > 0;
+                    el.when(stage || unstage, |el| {
+                        el.child(
+                            row()
+                                .w_full()
+                                .gap_1()
+                                // Stage all sits at the left and Unstage all at the
+                                // right, so neither moves when the other goes.
+                                .when(stage, |el| {
+                                    el.child(
+                                        button("stage-all", "Stage all")
+                                            .disabled(busy)
+                                            .on_activate(cx, |this, _, cx| {
+                                                this.git_write(WriteOp::StageAll, cx)
+                                            }),
+                                    )
+                                })
+                                .when(unstage, |el| {
+                                    el.child(
+                                        button("unstage-all", "Unstage all")
+                                            .ml_auto()
+                                            .disabled(busy)
+                                            .on_activate(cx, |this, _, cx| {
+                                                this.git_write(WriteOp::UnstageAll, cx)
+                                            }),
+                                    )
+                                }),
+                        )
+                    })
                 },
             )
             .child(
@@ -448,9 +491,13 @@ impl Plait {
                 ))
             })
             .when_some(note.filter(|_| !busy), |el, (note, failed)| {
+                // Once it has been up for five seconds a plain success keeps its
+                // row but stops drawing, so nothing near it moves.
+                let gone = write.note_expired && write.note_is_transient();
                 el.child(
                     row()
                         .gap_1()
+                        .when(gone, |el| el.invisible())
                         .child(
                             div()
                                 .flex_1()

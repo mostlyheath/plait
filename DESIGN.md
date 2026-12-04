@@ -517,9 +517,12 @@ switcher, and Work view.
   selection fill and a 1-point outline. At the right, the close control.
   List no tab that is not built.
 - **Changes.**
-  - A bar, 40 high: the `This turn │ Uncommitted` switch; `N files` and the
-    totals; at the right, the editor handoff. On `This turn`, the bar also
-    says which turn (`This turn` or `Earlier turn`, its age, its state word)
+  - A bar, 40 high: the `This turn │ Uncommitted` switch. The uncommitted
+    file count is the tab's number and the `+A −R` totals are the header
+    toggle's (the bar says the totals itself only when no thread is selected,
+    so there is no toggle); the editor handoff is the key and the palette
+    ([step 47](#47-changes-panel-and-commit-box)). On `This turn`, the bar
+    also says the turn's own count and totals, and which turn (`This turn` or `Earlier turn`, its age, its state word)
     and holds `Undo` or `Redo` and, for an earlier turn, `Latest`: the
     record This turn shows today.
   - A row of file chips (name and counts; the selected chip uses the
@@ -530,8 +533,9 @@ switcher, and Work view.
     loading, unavailable, limited, binary, and older-host states stay as
     built.
   - On `Uncommitted` only: a row 32 high with the `Unstaged │ Staged`
-    switch at the left and, at the right, `Stage file` or `Unstage file` as
-    a standard button and `Discard…` as a quiet button in coral; hunk
+    switch at the left (only for a file with both sides) and, at the right,
+    `Stage file` or `Unstage file` as a standard button and `Discard…` as
+    plain text that turns coral under the pointer or focus; hunk
     actions on the diff as built; and the commit bar fixed at the bottom
     (the sync row, the message, and `Commit`, which is the primary button
     when a commit is possible).
@@ -2347,18 +2351,26 @@ Views: Changes panel, Commit box, Turn review.
   once, in the header toggle.
 - `Open in editor` is said once, by the Files header, the key, and the
   palette.
-- `Unstaged · Staged` shows only when a file has both. Hunk headers show on
-  hover or focus.
+- `Unstaged · Staged` shows only when a file has both. Hunk headers are
+  drawn in the hint tone and brighten under the pointer: a header is also the
+  line that parts the hunks, and a row of a virtualized list cannot show on
+  keyboard focus, so it is not hidden.
 - The line-number hint is under Counts and Hints, and otherwise shows the
   first time the panel opens in a run of the app.
 - The commit box offers `Stage all` when something is unstaged and `Unstage
-  all` when something is staged. `Fetch` and the sync note draw quietly. The
-  result note leaves after five seconds, without animation.
-- Turn review: `Refresh` goes to `Cmd-R` and the palette.
+  all` when something is staged, the first at the left of its row and the
+  second at the right, so neither moves when the other goes. `Fetch` and the
+  sync note draw quietly. The
+  result note leaves after five seconds, without animation, and keeps its row
+  so nothing moves. A failure stays, and so does the note after a discard,
+  which carries `Undo`: that button is the only way back, so it stays until
+  the next Git action.
+- Turn review: `Refresh` goes to `Cmd-R` and the palette. (Built before this
+  step: the recorded view has no Refresh button, and `Cmd-R` rereads it.)
 - **Done when** a file with only unstaged changes shows no staging switch and
   one `Stage all`, a file with both shows both; the hint shows on the first
-  open in a run and not again until Counts and Hints is on; the result note
-  is gone after five seconds.
+  open in a run and not again until Counts and Hints is on; a plain result
+  note is gone after five seconds, and a failure or an `Undo` is not.
 
 ### 48. Automations, Linear issues, machines, and updates
 
