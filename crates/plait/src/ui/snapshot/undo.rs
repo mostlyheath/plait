@@ -797,6 +797,18 @@ fn stale_record_replies_cannot_cross_thread_revision_or_epoch() {
 pub(super) fn undo_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     prepare(harness, repository);
     capture_both(harness, &format!("undo-finished-{suffix}"));
+    // An earlier turn's Undo is drawn only on hover or focus, but it is in the
+    // tree at rest, so Tab and assistive technology reach it on every turn.
+    #[cfg(debug_assertions)]
+    {
+        let frame = harness.draw_a11y();
+        let undos = frame
+            .nodes
+            .iter()
+            .filter(|node| node.role == Role::Button && node.label.as_deref() == Some("Undo"))
+            .count();
+        assert_eq!(undos, 2, "Undo on the earlier turn and on the latest");
+    }
     harness.draw();
     let position = harness
         .window

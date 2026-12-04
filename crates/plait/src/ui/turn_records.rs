@@ -514,15 +514,39 @@ impl Plait {
             .then(|| self.host.thread.snapshot.as_ref().map(|s| s.status))
             .flatten();
         let (glyph, word, tint) = closing_state(line, live);
+        let counts = self.preferences.value.shown().counts_and_hints;
         let steps = line
             .steps
             .filter(|_| self.conversation_snapshot().is_some_and(|s| !s.truncated))
             .map(|n| format!("{n} {}", if n == 1 { "step" } else { "steps" }));
-        let name = steps
+        // What the state line said when the turn ended and the record does not
+        // carry: a failure's message, or that a restart interrupted the turn.
+        let ending = latest
+            .then(|| self.ending_note())
+            .flatten()
+            .filter(|(outcome, _)| *outcome == word)
+            .map(|(_, note)| note);
+        let mut name = steps
             .as_ref()
             .map_or_else(|| word.to_owned(), |steps| format!("{word} · {steps}"));
-        let tip = line.detail.clone();
+        if let Some(note) = &ending {
+            name = format!("{name} · {note}");
+        }
+        // The step count is always in the hover text and the name; the line
+        // draws it only under Counts and Hints.
+        let tip = match steps.as_ref().filter(|_| !counts) {
+            Some(steps) => format!("{steps}\n{}", line.detail),
+            None => line.detail.clone(),
+        };
+        let group = SharedString::from(format!("record-{run}"));
+        // Undo stays drawn on the latest turn, and on any turn it is working on.
+        let engaged = latest
+            || state.pending.as_ref().is_some_and(|a| a.run == *run)
+            || state.retry.as_ref().is_some_and(|a| a.run == *run)
+            || state.note.as_ref().is_some_and(|(id, ..)| id == run)
+            || state.blocked.as_ref().is_some_and(|b| b.run == *run);
         let content = row()
+            .group(group.clone())
             .id(SharedString::from(format!("run-record-{run}")))
             .role(Role::Group)
             .aria_label(name)
@@ -551,12 +575,28 @@ impl Plait {
                             .child(word),
                     ),
             )
-            .when_some(steps, |el, steps| el.child(format!("· {steps}")))
+            .when_some(ending, |el, note| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .text_color(rgb(tint))
+                        .child(format!("· {note}")),
+                )
+            })
+            .when_some(steps.filter(|_| counts), |el, steps| {
+                el.child(a11y_text(
+                    SharedString::from(format!("record-steps-{run}")),
+                    format!("· {steps}"),
+                ))
+            })
             .when(line.paths_total > 0, |el| {
                 el.child(self.record_file_count(line, open, cx))
             })
-            .when(line.paths_total == 0 && available, |el| {
-                el.child("no files changed")
+            .when(counts && line.paths_total == 0 && available, |el| {
+                el.child(a11y_text(
+                    SharedString::from(format!("record-no-files-{run}")),
+                    "no files changed",
+                ))
             })
             .when(line.after_restart, |el| {
                 el.child(div().text_color(rgb(colors().amber)).child("After restart"))
@@ -569,7 +609,7 @@ impl Plait {
                     .child(self.record_undo_button(
                         line,
                         self.undo_context().action(line),
-                        None,
+                        (!engaged).then_some(group),
                         cx,
                     ))
                     .child(self.review_button(line, target.clone(), latest, cx)),
@@ -843,6 +883,42 @@ impl Plait {
                 .child(button("undo-cancel", "Cancel").on_activate(cx, |this, _, cx| this.cancel_undo_panel(cx))))
             .into_any_element())
     }
+    /// Words of the live state that the closing line's outcome word leaves out.
+    fn ending_note(&self) -> Option<(&'static str, String)> {
+        use host::ThreadStatus;
+        let snapshot = self.host.thread.snapshot.as_deref()?;
+        let (text, _) = plait_client::history::run_state(snapshot, self.workspace.history.now)?;
+        match snapshot.status {
+            ThreadStatus::Error => Some((
+                "Failed",
+                text.strip_prefix("Run failed · ")
+                    .map_or(text.clone(), str::to_owned),
+            )),
+            ThreadStatus::Interrupted => Some(("Interrupted", "when the host restarted".into())),
+            _ => None,
+        }
+    }
+
+    /// Measure the conversation again after a switch changes what records draw.
+    pub(super) fn remeasure_conversation(&self) {
+        let rows = self.workspace.live_layout.rows.len();
+        self.workspace.live_scroll.remeasure_items(0..rows);
+    }
+
+    /// The older record's hover text, with the step count it draws only under
+    /// Counts and Hints.
+    pub(super) fn legacy_record_tip_for(
+        &self,
+        summary: &plait_client::history::TurnSummary,
+    ) -> String {
+        let tip = self.legacy_record_tip();
+        if summary.steps == 0 || self.preferences.value.shown().counts_and_hints {
+            tip
+        } else {
+            format!("{}\n{tip}", summary.steps_label())
+        }
+    }
+
     pub(super) fn legacy_record_tip(&self) -> String {
         if self.host.protocol() < 5 {
             "Undo needs a newer host (version 5 or later).".into()

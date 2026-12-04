@@ -378,15 +378,18 @@ wraps when the column is narrow:
 1. A check glyph in mint and `Finished` in medium emphasis text; or `Failed`
    (alert glyph, coral), `Stopped` or `Interrupted` (sand), `Undone` (hint).
    The word comes from the record's outcome and state, on every closed turn.
-2. The host-reported steps in hint text.
+2. The host-reported steps in hint text, drawn under Counts and Hints; they
+   are always in the line's hover text and accessible name.
 3. `N files` with the record's totals, a quiet control that opens the list
    of paths under the line: one row per path, 28 high, with the change
    letter (`A` mint, `M` blue, `D` coral, the word in the accessible name),
    the file name in the code font, its folder in hint text, and `+N −N` when
    the record has them. Activating a row opens that file's recorded diff in
    the panel. When the record lists more paths than are loaded, say how many
-   more. With no paths: `no files changed`.
-4. At the right, `Undo` or `Redo` as a quiet button, with the availability,
+   more. With no paths: `no files changed`, drawn under Counts and Hints.
+4. At the right, `Undo` or `Redo` as a quiet button, drawn at rest on the
+   latest turn and, on an earlier turn, on hover or focus of the line (its
+   place is kept, and it is in the Tab order either way), with the availability,
    refusal words, and conflict steps built today; then `Review`, a standard
    button that opens the panel on Changes for this turn.
 
@@ -2317,12 +2320,15 @@ Views: Conversation, Turn record, Conversation banners.
 - Where a turn record is drawn, the state line under the last message does
   not repeat it: the line shows while a turn runs, and the record says how it
   ended, so `Finished` is said once.
-- The running mark is drawn once in the conversation, not in each of the
-  four places that show it today.
+- The running mark stays where it is: the state line's marks the turn and a
+  running tool row's marks that call, one among several, so they are not the
+  same fact. The header pill and the sidebar row are other surfaces.
 - A history heading shows only while loading, failed, or reading older pages.
 - Turn record: `· N steps` and `no files changed` go under Counts and Hints,
   and the steps are in the record's tooltip. The older style of record, `N steps · edited …`,
-  is merged into the newer one. `Undo` on an earlier turn shows on hover or
+  stays as the line for a turn the host has no record for (an older host, or a
+  turn with no record), reading as the newer one does: no step count unless
+  Counts and Hints is on, with the count in its hover text. `Undo` on an earlier turn shows on hover or
   focus of the record; on the latest turn it stays on
   the closing line, as [What makes it Plait](#what-makes-it-plait) says.
 - The author line, the reasoning toggle, a folded turn's counts, and the

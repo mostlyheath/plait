@@ -106,7 +106,7 @@ fn message_author(style: Turns, author: &'static str) -> Option<Div> {
             .items_center()
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(colors().muted))
+            .text_color(rgb(colors().subtle))
             .child(author),
     )
 }
@@ -555,13 +555,14 @@ impl Plait {
         &self,
         id: &str,
         summary: &history::TurnSummary,
+        height: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         /// Files named before the rest are counted.
         const NAMED: usize = 3;
         let word = |text: String, color: u32| {
             div()
-                .h(px(RECORD_LINE))
+                .h(px(height))
                 .flex()
                 .items_center()
                 .text_color(rgb(color))
@@ -576,11 +577,19 @@ impl Plait {
             .conversation_snapshot()
             .map(|snapshot| snapshot.checkout.clone())
             .unwrap_or_default();
-        let mut parts = vec![word(summary.steps_label(), colors().muted)];
+        // The count is in the hover text and name; the line draws it only
+        // under Counts and Hints, as a turn's record does.
+        let counts = self.preferences.value.shown().counts_and_hints;
+        let mut parts = Vec::new();
+        if counts {
+            parts.push(word(summary.steps_label(), colors().muted));
+        }
         if summary.files.is_empty() {
             return parts;
         }
-        parts.push(word("·".into(), colors().subtle));
+        if counts {
+            parts.push(word("·".into(), colors().subtle));
+        }
         parts.push(word("edited".into(), colors().subtle));
         parts.extend(summary.files.iter().take(NAMED).map(|path| {
             let target = checkout_relative(&checkout, path);
@@ -594,7 +603,7 @@ impl Plait {
                 ),
                 "",
             )
-            .h(px(RECORD_LINE))
+            .h(px(height))
             .px_1()
             .aria_label(format!("Show {} in Changes", target.display()))
             // A name opens the file in Changes, so it is drawn as links are:
@@ -630,7 +639,7 @@ impl Plait {
     ) -> AnyElement {
         /// Height of the row that holds a node and no words.
         const BARE: f32 = 12.;
-        let parts = self.record_parts(id, summary, cx);
+        let parts = self.record_parts(id, summary, RECORD_LINE, cx);
         let line = if parts.is_empty() { BARE } else { RECORD_LINE };
         row()
             .id(SharedString::from(format!("turn-record-{id}")))
@@ -641,7 +650,7 @@ impl Plait {
             .overflow_x_hidden()
             .gap_x(px(6.))
             .tooltip({
-                let tip = self.legacy_record_tip();
+                let tip = self.legacy_record_tip_for(summary);
                 move |_, cx| {
                     cx.new(|_| super::thread_controls::TextTooltip(tip.clone()))
                         .into()
@@ -764,6 +773,7 @@ impl Plait {
                 button(SharedString::from(format!("reasoning-{id}")), "")
                     .px_1()
                     .ml(px(-TOOL_INSET))
+                    .text_color(rgb(colors().subtle))
                     .aria_label(caption)
                     .aria_expanded(open)
                     .child(icon(if open { "down" } else { "right" }))
@@ -1909,16 +1919,20 @@ Tone::Filled,
                 };
                 // The turn line ends here, at the state of its latest turn
                 // and, once that turn has finished, its record.
-                let center = LEAD + RECORD_LINE / 2.;
+                // The line is as tall as the closing line that replaces it, so a
+                // turn ending does not move what is below or above it.
+                let center = LEAD + CLOSING_LINE / 2.;
                 let record = self.latest_record().map(|(id, summary)| {
                     (
                         format!("{state} · {}", summary.label()),
-                        self.record_parts(id, summary, cx),
+                        self.record_parts(id, summary, CLOSING_LINE, cx),
+                        self.legacy_record_tip_for(summary),
                     )
                 });
                 let legacy_line =
                     record.is_some() && self.preferences.value.turns == Turns::Bubbles;
-                let (name, parts) = record.unwrap_or_else(|| (state.clone(), Vec::new()));
+                let (name, parts, tip) =
+                    record.unwrap_or_else(|| (state.clone(), Vec::new(), self.legacy_record_tip()));
                 main = main.child(
                     div().px(px(CONVERSATION_PADDING)).child(
                         row()
@@ -1929,8 +1943,17 @@ Tone::Filled,
                             .role(Role::Group)
                             .aria_label(name)
                             .audited()
+                            // The closing line that replaces this has a hairline
+                            // in Bubbles, so leave room for it there too.
+                            .min_h(px(LEAD
+                                + CLOSING_LINE
+                                + 6.
+                                + if self.preferences.value.turns == Turns::Bubbles {
+                                    1.
+                                } else {
+                                    0.
+                                }))
                             .tooltip({
-                                let tip = self.legacy_record_tip();
                                 move |_, cx| {
                                     cx.new(|_| super::thread_controls::TextTooltip(tip.clone()))
                                         .into()
@@ -1962,7 +1985,7 @@ Tone::Filled,
                                             el.child(strand_mark_ground(center, 13.).child(mark))
                                         }
                                         Turns::Bubbles => el.child(
-                                            div().pt(px((RECORD_LINE - 13.) / 2.)).child(mark),
+                                            div().pt(px((CLOSING_LINE - 13.) / 2.)).child(mark),
                                         ),
                                     }
                                 } else {
@@ -1972,7 +1995,7 @@ Tone::Filled,
                             .child(
                                 div()
                                     .min_w_0()
-                                    .line_height(px(RECORD_LINE))
+                                    .line_height(px(CLOSING_LINE))
                                     .text_color(rgb(if failed {
                                         colors().red
                                     } else {
@@ -1983,7 +2006,7 @@ Tone::Filled,
                             .when(!parts.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .h(px(RECORD_LINE))
+                                        .h(px(CLOSING_LINE))
                                         .flex()
                                         .items_center()
                                         .text_color(rgb(colors().subtle))
