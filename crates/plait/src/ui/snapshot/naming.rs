@@ -19,6 +19,8 @@ pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
             enabled: true,
             model: Some(model),
         });
+        // The naming model is under Advanced.
+        p.settings_advanced.insert(SettingsTab::NewThreads);
     });
     harness.capture(&format!("naming-enabled-{suffix}"));
     harness.update(|p, _, cx| {

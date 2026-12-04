@@ -306,7 +306,7 @@ impl ProjectTeam {
 fn team_message(pending: TeamPending, error: Rejection) -> String {
     match (pending, error) {
         (_, Rejection::SignedOut | Rejection::KeyRejected) => {
-            "Sign in to Linear again in Settings → Linear.".into()
+            "Sign in to Linear again in Settings → Providers.".into()
         }
         (TeamPending::Saving, Rejection::Offline) => {
             "Linear could not be reached, so the link was not changed.".into()

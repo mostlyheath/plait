@@ -1102,7 +1102,7 @@ impl IssuesView {
                 failed(
                     &match error {
                         Rejection::SignedOut | Rejection::KeyRejected => {
-                            "Linear did not accept the key. Sign in again in Settings → Linear."
+                            "Linear did not accept the key. Sign in again in Settings → Providers."
                                 .into()
                         }
                         Rejection::NotFound => "Linear no longer has this issue or team.".into(),
@@ -1167,7 +1167,7 @@ fn request_slot(request: &FormRequest) -> FormSlot {
 fn state_message(error: Rejection) -> String {
     match error {
         Rejection::SignedOut | Rejection::KeyRejected => {
-            "Linear did not accept the key. Sign in again in Settings → Linear.".into()
+            "Linear did not accept the key. Sign in again in Settings → Providers.".into()
         }
         Rejection::NotFound => "Linear no longer has this issue or state.".into(),
         Rejection::Conflict => {

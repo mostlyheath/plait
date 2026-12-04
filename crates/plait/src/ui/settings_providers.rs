@@ -296,7 +296,7 @@ impl Plait {
     }
 
     /// Start Codex's or Claude Code's own sign-in on the host. It runs as a
-    /// provider sign-in named `harness:<id>`, drawn under the harness in Settings → Agents.
+    /// provider sign-in named `harness:<id>`, drawn under the harness in Settings → New threads.
     pub(super) fn start_harness_sign_in(&mut self, harness: HarnessId, cx: &mut Context<Self>) {
         self.close_provider_form(cx);
         self.start_provider_sign_in(harness_provider(harness), cx);
@@ -772,7 +772,7 @@ impl Plait {
     }
 
     pub(super) fn provider_settings(&self, cx: &mut Context<Self>) -> Div {
-        // A harness sign-in is drawn in Settings → Agents.
+        // A harness sign-in is drawn in Settings → New threads.
         if self.providers.form.is_some() && self.harness_flow().is_none() {
             return settings::section("Providers")
                 .when(self.providers.busy, |el| {
@@ -788,9 +788,10 @@ impl Plait {
                 .child(self.provider_form(cx));
         }
         let mut section = settings::section("Providers")
+            .children(self.catalog_settings())
             .child(tag(
                 "providers-intro",
-                "Sign in with a subscription, use an API key, or connect your own model server. Credentials are stored by the host.",
+                "Sign in with a subscription, use an API key, or connect your own model server. The host keeps the credentials; keys and sign-in answers entered here are sent once and never saved on this desktop.",
                 colors().muted,
             ))
             .when_some(self.providers.search.clone(), |el, search| el.child(search));

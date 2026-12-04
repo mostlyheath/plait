@@ -508,7 +508,7 @@ impl Plait {
         let note = if self.host.connection.connected && self.host.protocol() < 4 {
             "This host runs every thread in Pi. Update the host to choose another harness."
         } else {
-            "A thread stays in the harness it starts in. Settings → Agents lists each one."
+            "A thread stays in the harness it starts in. Settings → New threads lists each one."
         };
         let options = Options {
             name: "Harness for the new thread".into(),

@@ -366,7 +366,7 @@ When a turn finished, everything between its request and its final reply
 - Opening the work shows the latest five calls per request. Open the earlier
   steps to see the rest. [Folded earlier turns](#earlier-turns-fold--built)
   fold a whole turn.
-- Settings → Appearance has `Fold finished work`, on by default.
+- Settings → Appearance → Advanced has `Fold finished work`, on by default.
 
 ### Closing line — Planned (step 20)
 
@@ -407,7 +407,7 @@ running, failed, stopped, interrupted, or waiting for approval, a turn
 holding the current Find match, or a turn the person opened. In Bubbles the
 folded turn is one row, 32 high, 7 corners, 12-point hint text: a chevron,
 the first line of the request, and at the right `N files +a −r`. On the line
-it is drawn as built. `Fold earlier turns` stays in Settings → Appearance.
+it is drawn as built. `Fold earlier turns` stays in Settings → Appearance → Advanced.
 
 ## Message box
 
@@ -1326,10 +1326,10 @@ in View → Show and in the palette. There is no switch for everything.
 | Counts and Hints | Step counts on a turn record, `no files changed`, the graph's node count, and the line-number hint in the Changes panel | Each is true but needed once, if at all |
 
 The changed-files strip above the message box is not a fifth switch,
-because it stays on by default. It has a toggle in two places today: View →
+because it stays on by default. It had a toggle in two places: View →
 Toggle Changed Files, and a Show or Hide row in Settings → Appearance. Both
-write the same preference. The View item and its palette entry stay; the
-Settings row goes (step 49), so the toggle is named in one place that
+wrote the same preference. The View item and its palette entry stay; the
+Settings row went (step 49), so the toggle is named in one place that
 Settings does not repeat.
 
 ### Calm
@@ -1852,7 +1852,7 @@ none of their content.
   summary `summary()` writes today. Tests for each rule, for a turn with no
   work, for a turn whose final reply is not loaded, and for steered turns.
 - **Preference:** `fold_finished_work`, optional, default on, with `Fold
-  finished work` in Settings → Appearance.
+  finished work` in Settings → Appearance → Advanced.
 - **Drawing** (`live_conversation.rs`, `tool_card.rs`): the fold row and
   its opened body. Folded rows keep their list entries at zero height, as
   folded tools do, and opening keeps the activated row in place, as opening
@@ -2514,6 +2514,65 @@ About.
   Defaults.
 - The changed-files row goes from Appearance; View → Toggle Changed Files
   stays and writes the same preference.
+- **Built.**
+  - **Pages.** New threads, Providers, Machines, Keyboard, Editor,
+    Appearance. The agents are a section of New threads, below Defaults; the
+    Linear key is a section of Providers, below the providers. A route that
+    named the Agents or Linear page lands on New threads or Providers, and
+    the Linear routes (the Linear issues view, Project settings) scroll to the
+    Linear section. Settings no longer opens on a tab named in a route to
+    About: `Check for Updates` and the sidebar's `Update` open Settings on the
+    page it was last on, and the foot line shows the result.
+  - **Foot line.** One line under every page: `Desktop <version> · <revision>
+    · built <time> · protocol N` (no protocol while disconnected), `Third-party
+    notices`, and `Check for Updates`. Nothing else shows until a check ran
+    or a release was found: `No newer signed release is published` appears
+    only after the person's own check (a launch check that finds nothing
+    stays silent), and an offer or a failed check shows its sentence and
+    `Install <version> and Restart` beside the buttons. The check button
+    stays in place and reads `Checking…` while it runs.
+  - **Connection line.** Drawn only when connecting or disconnected, with
+    `Reconnect` and the recovery guide, the red error, and one sentence:
+    `The installed host normally starts at login; Reconnect does not restart
+    it.` `Closing Plait does not stop accepted work` is gone from here; the
+    thread view says it when the host is down.
+  - **Advanced.** One section at the foot of New threads, Machines, and
+    Appearance, closed every time Settings opens and not saved. It is
+    absent where it would be empty: Machines has it only on a connected host
+    that keeps build caches, and Providers, Keyboard, and Editor have none.
+    Under it: on New threads, the naming model and each agent's `Choose…`,
+    `Enter path…`, and `Use PATH`; on Machines, build caches; on Appearance,
+    the theme files (the Base16 note, `Open themes folder`, `Reload`), the
+    interface font, the code font, the code size, `Fold earlier turns`, and
+    `Fold finished work`. Closing it cancels a path being typed and a
+    pending `Clear idle caches`; an open path editor keeps it open.
+  - **Agents.** The list asks the host when Settings opens (not on a
+    palette-opened setup, which already returns the list); the palette entry
+    `Refresh agent harnesses` replaces the button. A row's version, install
+    path, and protection are the hover text of its state and its accessible
+    description. The install line is one sentence and `Terms` stays beside
+    `Install`. The row has no description of its own.
+  - **Help.** `Each thread can change these under its message box` is once,
+    at the top of Defaults; the default model says `Existing threads keep
+    their own`; the model's `provider/id` is the button's hover text and
+    description in place of a second line. What naming sends is the toggle's
+    hover text and description. Authentication is said once, in the Providers
+    intro, under a line counting signed-in models.
+  - **Changed files.** The Appearance row is gone. View → Toggle Changed
+    Files reads and writes `hide_changed_files`, as before.
+  - **Exception: the theme lists.** The light and dark lists stay visible in
+    Appearance. The step wanted one theme control per mode with the lists
+    under Advanced, but the app has no light picker to reuse: the only
+    candidate is the command picker, which would be heavier than two short
+    lists. A scheme file that would not load stays visible too, since it is a
+    diagnostic.
+  - **Exception: Editor.** Its two help lines were already one line each, so
+    the page is unchanged.
+  - **Exception: Linear's `Reveal`, `Hide`, and `Replace key`.** Left as
+    they are; moving them would add a menu for one control each.
+  - **Exception: the default permissions rows.** Each harness's default mode
+    keeps the mode's own sentence as its help, since it is the only place a
+    mode is explained before a thread uses it.
 - **Done when** Settings opens on six pages with a green line on none; each
   setting that moved is under Advanced and still works; `hide_changed_files`
   is still read and written by the View item, and Advanced starts closed.

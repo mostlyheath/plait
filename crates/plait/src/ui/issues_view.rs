@@ -8,7 +8,6 @@ use super::{
     Plait,
     composer::{Composer, ComposerEvent},
     issue_text::{self, IssueText, Picture, READING_WIDTH},
-    settings,
     tab_lifecycle::Intent,
     text_field::TextField,
     text_field::TextFieldEvent,
@@ -1579,12 +1578,7 @@ impl Plait {
                         cx,
                         move |this, window, cx| {
                             if account {
-                                this.open_page(
-                                    Some(settings::SettingsPage::Application),
-                                    window,
-                                    cx,
-                                );
-                                this.settings_tab = settings::SettingsTab::Linear;
+                                this.open_linear_account(window, cx);
                             } else {
                                 this.show_settings_for_project(checkout.clone(), window, cx);
                             }

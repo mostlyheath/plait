@@ -13,6 +13,7 @@ use super::{
     settings,
     text_field::TextField,
     theme::*,
+    thread_controls::TextTooltip,
 };
 use gpui::{prelude::*, *};
 use plait_client::{
@@ -107,11 +108,11 @@ pub(super) struct HarnessRow {
     /// The harness's own permission modes; empty for Pi, which uses Plait's approvals.
     pub(super) modes: Vec<ModeRow>,
     pub(super) default_mode: Option<String>,
-    /// Settings → Agents: what the default mode lets the harness do.
+    /// Settings → New threads: what the default mode lets the harness do.
     pub(super) default_detail: SharedString,
-    /// Settings → Agents: why the harness cannot be the default now, as hover text.
+    /// Settings → New threads: why the harness cannot be the default now, as hover text.
     pub(super) unstartable: Option<SharedString>,
-    /// The harness needs a download the person starts: from Settings → Agents,
+    /// The harness needs a download the person starts: from Settings → New threads,
     /// the new thread's harness list, or the command palette.
     pub(super) setup: bool,
     /// The version the host can install, offered while the harness is not installed.
@@ -142,7 +143,7 @@ fn version_line(harness: &Harness) -> String {
         parts.push(format!("tested with {}", supported.tested));
     }
     if parts.is_empty() {
-        return "Built into the host".into();
+        return BUILT_IN.into();
     }
     let line = parts.join(" · ");
     // "needs" leads only when no version is known.
@@ -151,6 +152,29 @@ fn version_line(harness: &Harness) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// What a harness with nothing to report says about its version.
+const BUILT_IN: &str = "Built into the host";
+
+/// What a row's state says on hover, and to assistive technology as its
+/// description: the version, where it runs from, and what protects the checkout.
+fn harness_detail(harness: &HarnessRow) -> Option<SharedString> {
+    let mut lines: Vec<String> = Vec::new();
+    if harness.version != BUILT_IN {
+        lines.push(harness.version.to_string());
+    }
+    if let Some(path) = &harness.path {
+        lines.push(if harness.managed {
+            format!("Installed by Plait · {path}")
+        } else {
+            path.to_string()
+        });
+    }
+    if !harness.protection.is_empty() {
+        lines.push(harness.protection.to_string());
+    }
+    (!lines.is_empty()).then(|| lines.join("\n").into())
 }
 
 impl HarnessRow {
@@ -175,7 +199,7 @@ impl HarnessRow {
             .map(|mode| mode.detail.clone())
             .unwrap_or_default();
         let blocked = (!ready).then(|| {
-            let fix = note.as_deref().unwrap_or("See Settings → Agents.");
+            let fix = note.as_deref().unwrap_or("See Settings → New threads.");
             SharedString::from(format!("{}: {}. {fix}", harness.name, state.to_lowercase()))
         });
         let models = harness.models.unwrap_or_default();
@@ -307,7 +331,7 @@ pub(super) fn harness_items_for(
         let pi = item(
             HarnessId::Pi,
             "Pi".into(),
-            "Built into the host".into(),
+            BUILT_IN.into(),
             on_pick(HarnessId::Pi),
         );
         let mut items = vec![current_badge(pi, HarnessId::Pi)];
@@ -371,6 +395,18 @@ pub(super) fn setup_items(rows: &[HarnessRow]) -> Vec<Item> {
             }
         })
         .collect()
+}
+
+/// The palette row that reads the harness list again. Settings no longer
+/// has a Refresh button; the page checks when it opens.
+pub(super) fn refresh_item() -> Item {
+    Item::new(
+        "harness-refresh",
+        "Refresh agent harnesses",
+        Command::RefreshHarnesses,
+    )
+    .detail("Check Codex and Claude Code again")
+    .section("Agent harnesses")
 }
 
 /// The harness a snapshot's thread runs in. Hosts before version 4 run only Pi.
@@ -463,7 +499,7 @@ fn install_terms(id: HarnessId, version: &str) -> String {
         _ => "its vendor's software under the vendor's terms",
     };
     format!(
-        "Not installed on this machine. Plait can install {} {version}, the version it is tested with, into the host's own folder; a copy you install yourself is used first. It stays {owner}.",
+        "Install {} {version}, the tested version; a copy you install yourself is used first. It stays {owner}.",
         id.label()
     )
 }
@@ -586,7 +622,7 @@ impl Plait {
         match self.harness_row(id) {
             Some(row) => row.blocked.as_ref().map(ToString::to_string),
             None if self.harnesses.note.is_some() => {
-                Some("Agent harnesses could not be checked · see Settings → Agents.".into())
+                Some("Agent harnesses could not be checked · see Settings → New threads.".into())
             }
             None => Some(format!("Checking {}…", id.label())),
         }
@@ -649,7 +685,7 @@ impl Plait {
         self.send_harnesses(Request::install_harness(id), cx);
     }
 
-    /// Whether harness `id` is being set up or installed now, for Settings → Agents.
+    /// Whether harness `id` is being set up or installed now, for Settings → New threads.
     pub(super) fn harness_setting_up(&self, id: HarnessId) -> bool {
         self.harnesses.busy && self.harnesses.setting_up == Some(id)
     }
@@ -883,25 +919,14 @@ impl Plait {
         (snapshot.harness.as_ref() == Some(key)).then_some(line)
     }
 
-    /// Settings → Agents: each harness, its state and version, and what protects the checkout.
+    /// Settings → New threads, Agents: each harness and its state. Version,
+    /// install path, and protection are on hover.
     pub(super) fn harness_settings(&self, cx: &mut Context<Self>) -> Div {
-        let usable = self.host.connection.connected && self.host.protocol() >= 4;
         let busy = self.harnesses.busy;
-        // A setup says so on its own row; Refresh just waits.
-        let checking = busy && self.harnesses.setting_up.is_none();
-        let refresh = toned_button(
-            "harness-refresh",
-            if checking { "Checking…" } else { "Refresh" },
-            Tone::Filled,
-        )
-        .disabled(busy || !usable)
-        .when(usable && !busy, |el| {
-            el.on_activate(cx, |this, _, cx| this.refresh_harnesses(cx))
-        });
-        let mut page = settings::section("Agent harnesses").child(settings::setting(
-            "What can run a thread",
-            "Pi is built in. Codex and Claude Code run through your own installs, or ones Plait installs on this machine, with their own sign-in and settings. A new thread starts in the default from New threads; choose another under its message box, and the thread stays in it.",
-            refresh,
+        let mut page = settings::section("Agent harnesses").child(tag(
+            "harnesses-intro",
+            "Pi is built in. Codex and Claude Code use their own installs and sign-ins.",
+            colors().muted,
         ));
         if !self.host.connection.connected {
             return page.child(tag(
@@ -953,41 +978,35 @@ impl Plait {
         } else {
             colors().amber
         };
-        let mut text = column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(2.))
-            .child(
-                row()
-                    .gap_2()
-                    .children(
-                        harness_logo(harness.id).map(|logo| logo.text_color(rgb(colors().text))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(colors().text))
-                            .child(a11y_text(("harness-name", index), harness.name.clone())),
-                    )
-                    .child(row().child(dot(tint)).child(tag(
-                        ("harness-state", index),
-                        harness.state.clone(),
-                        tint,
-                    ))),
-            )
-            .child(tag(
-                ("harness-version", index),
-                harness.version.clone(),
-                colors().muted,
-            ));
-        if let Some(path) = &harness.path {
-            let path: SharedString = if harness.managed {
-                format!("Installed by Plait · {path}").into()
-            } else {
-                path.clone()
-            };
-            text = text.child(tag(("harness-path-text", index), path, colors().subtle).truncate());
-        }
+        // Version, install path, and protection are said on hover, and to
+        // assistive technology as the state's description.
+        let detail = harness_detail(harness);
+        let state = row()
+            .id(("harness-state-row", index))
+            .child(dot(tint))
+            .child(tag(("harness-state", index), harness.state.clone(), tint));
+        let state = match detail {
+            Some(detail) => state
+                .role(Role::Group)
+                .aria_label(format!("{}: {}", harness.name, harness.state))
+                .aria_description(detail.clone())
+                .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.to_string())).into())
+                .audited()
+                .into_any_element(),
+            None => state.into_any_element(),
+        };
+        let mut text = column().flex_1().min_w_0().gap(px(2.)).child(
+            row()
+                .gap_2()
+                .children(harness_logo(harness.id).map(|logo| logo.text_color(rgb(colors().text))))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(colors().text))
+                        .child(a11y_text(("harness-name", index), harness.name.clone())),
+                )
+                .child(state),
+        );
         if let Some(version) = &harness.installable {
             text = text.child(
                 tag(
@@ -1008,16 +1027,6 @@ impl Plait {
                     } else {
                         colors().amber
                     },
-                )
-                .line_height(px(16.)),
-            );
-        }
-        if !harness.protection.is_empty() {
-            text = text.child(
-                tag(
-                    ("harness-protection", index),
-                    harness.protection.clone(),
-                    colors().subtle,
                 )
                 .line_height(px(16.)),
             );
@@ -1090,43 +1099,6 @@ impl Plait {
                     }),
             );
         }
-        if harness.has_path() {
-            let (id, name) = (harness.id, harness.name.clone());
-            entry = entry.child(
-                row()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .child(
-                        toned_button(
-                            ("harness-choose", index),
-                            if self.host_is_local() {
-                                "Choose…"
-                            } else {
-                                "Enter path…"
-                            },
-                            Tone::Ghost,
-                        )
-                        .aria_label(format!("Choose the {} executable", harness.name))
-                        .disabled(busy)
-                        .when(!busy, |el| {
-                            el.on_activate(cx, move |this, window, cx| {
-                                this.choose_harness_path(id, name.clone(), window, cx)
-                            })
-                        }),
-                    )
-                    .child(
-                        toned_button(("harness-path", index), "Use PATH", Tone::Ghost)
-                            .aria_label(format!("Find {} on the login shell's PATH", harness.name))
-                            .disabled(busy)
-                            .when(!busy, |el| {
-                                el.on_activate(cx, move |this, _, cx| {
-                                    this.cancel_harness_path();
-                                    this.set_harness_path(id, None, cx)
-                                })
-                            }),
-                    ),
-            );
-        }
         let flow = (self.harness_flow() == Some(harness.id)).then(|| {
             column()
                 .gap_2()
@@ -1139,62 +1111,133 @@ impl Plait {
             Some(modes) => column().gap_3().child(entry).child(modes),
             None => column().child(entry),
         };
-        let editor = self
-            .harnesses
-            .path_editor
-            .as_ref()
-            .filter(|editor| editor.id == harness.id)
-            .map(|editor| {
-                let field = editor.field.clone();
-                let error = editor.error.clone();
+        entry.when_some(flow, |el, flow| el.gap_3().child(flow))
+    }
+
+    /// Advanced, in New threads: which executable each installed harness runs.
+    /// `None` when the host lists no harness that can be pointed elsewhere.
+    pub(super) fn harness_path_settings(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.host.connection.connected || self.host.protocol() < 4 {
+            return None;
+        }
+        let busy = self.harnesses.busy;
+        let mut list = column().gap_3();
+        let mut any = false;
+        for (index, harness) in self.harness_rows().iter().enumerate() {
+            if !harness.has_path() {
+                continue;
+            }
+            any = true;
+            let (id, name) = (harness.id, harness.name.clone());
+            let buttons = row()
+                .flex_shrink_0()
+                .gap_1()
+                .child(
+                    toned_button(
+                        ("harness-choose", index),
+                        if self.host_is_local() {
+                            "Choose…"
+                        } else {
+                            "Enter path…"
+                        },
+                        Tone::Ghost,
+                    )
+                    .aria_label(format!("Choose the {} executable", harness.name))
+                    .disabled(busy)
+                    .when(!busy, |el| {
+                        el.on_activate(cx, move |this, window, cx| {
+                            this.choose_harness_path(id, name.clone(), window, cx)
+                        })
+                    }),
+                )
+                .child(
+                    toned_button(("harness-path", index), "Use PATH", Tone::Ghost)
+                        .aria_label(format!("Find {} on the login shell's PATH", harness.name))
+                        .disabled(busy)
+                        .when(!busy, |el| {
+                            el.on_activate(cx, move |this, _, cx| {
+                                this.cancel_harness_path();
+                                this.set_harness_path(id, None, cx)
+                            })
+                        }),
+                );
+            let editor = self
+                .harnesses
+                .path_editor
+                .as_ref()
+                .filter(|editor| editor.id == harness.id)
+                .map(|editor| self.harness_path_editor(index, editor, busy, cx));
+            list = list.child(
                 column()
                     .gap_2()
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "enter"
-                            && this
-                                .harnesses
-                                .path_editor
-                                .as_ref()
-                                .is_some_and(|editor| !editor.field.read(cx).is_composing())
-                        {
-                            this.save_harness_editor(cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(field.clone())
-                    .when_some(error, |el, note| {
-                        el.child(tag(("harness-path-error", index), note, colors().amber))
-                    })
                     .child(
                         row()
-                            .gap_2()
+                            .justify_between()
+                            .gap_4()
                             .child(
-                                toned_button(
-                                    ("harness-path-save", index),
-                                    "Save path",
-                                    Tone::Primary,
-                                )
-                                .disabled(busy)
-                                .when(!busy, |el| {
-                                    el.on_activate(cx, move |this, _, cx| {
-                                        this.save_harness_editor(cx);
-                                    })
-                                }),
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(TYPE_CONTROL_SIZE))
+                                    .text_color(rgb(colors().muted))
+                                    .child(format!("{} executable", harness.name)),
                             )
-                            .child(
-                                button(("harness-path-cancel", index), "Cancel").on_activate(
-                                    cx,
-                                    |this, _, cx| {
-                                        this.cancel_harness_path();
-                                        cx.notify();
-                                    },
-                                ),
-                            ),
+                            .child(buttons),
                     )
-            });
-        entry
-            .when_some(editor, |el, editor| el.gap_3().child(editor))
-            .when_some(flow, |el, flow| el.gap_3().child(flow))
+                    .children(editor),
+            );
+        }
+        any.then_some(list)
+    }
+
+    fn harness_path_editor(
+        &self,
+        index: usize,
+        editor: &PathEditor,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let field = editor.field.clone();
+        let error = editor.error.clone();
+        column()
+            .gap_2()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter"
+                    && this
+                        .harnesses
+                        .path_editor
+                        .as_ref()
+                        .is_some_and(|editor| !editor.field.read(cx).is_composing())
+                {
+                    this.save_harness_editor(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(field)
+            .when_some(error, |el, note| {
+                el.child(tag(("harness-path-error", index), note, colors().amber))
+            })
+            .child(
+                row()
+                    .gap_2()
+                    .child(
+                        toned_button(("harness-path-save", index), "Save path", Tone::Primary)
+                            .disabled(busy)
+                            .when(!busy, |el| {
+                                el.on_activate(cx, move |this, _, cx| {
+                                    this.save_harness_editor(cx);
+                                })
+                            }),
+                    )
+                    .child(
+                        button(("harness-path-cancel", index), "Cancel").on_activate(
+                            cx,
+                            |this, _, cx| {
+                                this.cancel_harness_path();
+                                cx.notify();
+                            },
+                        ),
+                    ),
+            )
     }
 
     /// Settings → New threads: the harness a new thread's draft starts in: Pi,
@@ -1265,7 +1308,7 @@ impl Plait {
         }
         settings::setting(
             "Default harness for new threads",
-            "New threads start here when it is ready, otherwise in Pi, with its default model and permissions.",
+            "Used when it is ready; otherwise Pi.",
             choices,
         )
     }

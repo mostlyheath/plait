@@ -592,7 +592,7 @@ class Acceptance:
         self.find('Settings', 'AXWindow')
         if tab:
             self.ax('select', '--name', tab, '--role', 'control')
-            markers = {'New threads': 'Models', 'Providers': 'Find provider', 'Agents': 'Agent harnesses', 'Keyboard': 'Find shortcut', 'Editor': 'Open files with', 'Appearance': 'Code font', 'About': 'About and updates'}
+            markers = {'New threads': 'Agent harnesses', 'Providers': 'Find provider', 'Keyboard': 'Find shortcut', 'Editor': 'Open files with', 'Appearance': 'Show reasoning traces'}
             self.find(markers[tab])
         return f'{tab or "Settings"} is open; expected controls present'
 
@@ -839,7 +839,7 @@ class Acceptance:
         ]
         checks += [(f'tab-{name.lower()}', lambda name=name: self.workspace(name)) for name in ['Conversation', 'Changes', 'History', 'Files']]
         checks += [('settings-open', self.settings)]
-        checks += [(f'settings-{name.lower().replace(" ", "-")}', lambda name=name: self.settings(name)) for name in ['New threads', 'Providers', 'Agents', 'Keyboard', 'Editor', 'Appearance', 'About']]
+        checks += [(f'settings-{name.lower().replace(" ", "-")}', lambda name=name: self.settings(name)) for name in ['New threads', 'Providers', 'Keyboard', 'Editor', 'Appearance']]
         checks += [
             ('project-settings-sidebar-menu', self.project_settings),
             ('command-palette', self.palette),

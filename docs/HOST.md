@@ -2596,7 +2596,7 @@ state, and creating and editing issues. No harness or agent receives a Linear to
 [Recorded turn review](#recorded-turn-review), they omit `protocol_version`:
 versions 1–6 retain their existing request, `ThreadSummary`, and `Snapshot`
 shapes unchanged. New result fields and typed error fields apply only to Linear
-operations, which the desktop calls only from Settings → Linear for sign-in;
+operations, which the desktop calls only from Settings → Providers for sign-in;
 existing desktop reply
 shapes remain unchanged, so no protocol version bump is required. An older host rejects these operation names with
 `invalid_request`. Unknown fields (including `protocol_version`) are refused.

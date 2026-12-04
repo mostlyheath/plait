@@ -15,13 +15,27 @@ pub enum UpdateState {
     Failed(String),
 }
 
+/// What a finished check leaves. A launch check that finds nothing, or fails,
+/// has nothing to say; only a person's own check reports either.
+fn checked(result: Result<Option<Offer>, update::Error>, quiet: bool) -> UpdateState {
+    match result {
+        Ok(Some(offer)) => UpdateState::Available(Arc::new(offer)),
+        Ok(None) if quiet => UpdateState::Idle,
+        Ok(None) => UpdateState::Current,
+        Err(_) if quiet => UpdateState::Idle,
+        Err(error) => UpdateState::Failed(error.to_string()),
+    }
+}
+
 impl Plait {
     /// `quiet` checks run at launch: failures stay out of the way until asked.
     pub(super) fn check_for_updates(&mut self, quiet: bool, cx: &mut Context<Self>) {
-        if matches!(
-            self.updates,
-            UpdateState::Checking | UpdateState::Installing(_)
-        ) {
+        // A person's check during the launch check makes it theirs to report.
+        if matches!(self.updates, UpdateState::Installing(_)) {
+            return;
+        }
+        self.update_asked |= !quiet;
+        if matches!(self.updates, UpdateState::Checking) {
             return;
         }
         self.updates = UpdateState::Checking;
@@ -32,12 +46,8 @@ impl Plait {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.updates = match result {
-                    Ok(Some(offer)) => UpdateState::Available(Arc::new(offer)),
-                    Ok(None) => UpdateState::Current,
-                    Err(_) if quiet => UpdateState::Idle,
-                    Err(error) => UpdateState::Failed(error.to_string()),
-                };
+                let asked = std::mem::take(&mut this.update_asked);
+                this.updates = checked(result, quiet && !asked);
                 cx.notify();
             });
         })
@@ -79,6 +89,8 @@ impl Plait {
         matches!(self.updates, UpdateState::Available(_))
     }
 
+    /// The update part of the foot line. It says nothing until a check ran or
+    /// a release was found; "no newer release" appears only after a click.
     pub(super) fn update_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self
             .host
@@ -87,16 +99,12 @@ impl Plait {
             .iter()
             .filter(|thread| thread.status.busy())
             .count();
-        let (note, color) = match &self.updates {
-            UpdateState::Idle => (
-                "Updates install from signed GitHub releases.".to_owned(),
-                colors().subtle,
-            ),
-            UpdateState::Checking => ("Checking for updates…".to_owned(), colors().subtle),
-            UpdateState::Current => (
+        let note = match &self.updates {
+            UpdateState::Idle | UpdateState::Checking => None,
+            UpdateState::Current => Some((
                 "No newer signed release is published.".to_owned(),
                 colors().subtle,
-            ),
+            )),
             UpdateState::Available(offer) => {
                 let note = if busy > 0 {
                     "Finish or stop running threads first; the host restarts to update.".to_owned()
@@ -106,13 +114,13 @@ impl Plait {
                         offer.version
                     )
                 };
-                (note, colors().muted)
+                Some((note, colors().muted))
             }
-            UpdateState::Installing(offer) => (
+            UpdateState::Installing(offer) => Some((
                 format!("Installing Plait {}…", offer.version),
                 colors().muted,
-            ),
-            UpdateState::Failed(error) => (error.clone(), colors().amber),
+            )),
+            UpdateState::Failed(error) => Some((error.clone(), colors().amber)),
         };
         let action = match &self.updates {
             UpdateState::Available(offer) => toned_button(
@@ -122,14 +130,30 @@ impl Plait {
             )
             .on_activate(cx, |this, window, cx| this.install_update(window, cx))
             .into_any_element(),
-            UpdateState::Checking | UpdateState::Installing(_) => div().into_any_element(),
+            UpdateState::Installing(_) => div().into_any_element(),
+            // The button stays where it was while the check runs.
+            UpdateState::Checking => button("check-updates", "Check for Updates")
+                .disabled(true)
+                .into_any_element(),
             _ => button("check-updates", "Check for Updates")
                 .on_activate(cx, |this, _, cx| this.check_for_updates(false, cx))
                 .into_any_element(),
         };
-        column()
-            .gap_1()
-            .child(row().gap_2().child(action))
-            .child(tag("update-status-note", note, color))
+        row()
+            .flex_wrap()
+            .gap_2()
+            .children(note.map(|(note, color)| tag("update-status-note", note, color)))
+            .child(action)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UpdateState, checked};
+
+    #[test]
+    fn no_newer_release_is_reported_only_to_a_person_who_asked() {
+        assert!(matches!(checked(Ok(None), true), UpdateState::Idle));
+        assert!(matches!(checked(Ok(None), false), UpdateState::Current));
     }
 }

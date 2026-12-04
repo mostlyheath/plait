@@ -55,6 +55,8 @@ pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.apply_code_size(cx);
         plait.settings_open = true;
         plait.settings_tab = SettingsTab::Appearance;
+        // The size is under Advanced.
+        plait.settings_advanced.insert(SettingsTab::Appearance);
     });
     // The control is the last on the page, below the themes: draw once so
     // the page knows its height, then show its end.
@@ -92,6 +94,7 @@ fn code_size_applies_at_once_and_its_choices_are_named() {
         harness.update(|plait, _, _| {
             plait.settings_open = true;
             plait.settings_tab = SettingsTab::Appearance;
+            plait.settings_advanced.insert(SettingsTab::Appearance);
         });
         #[cfg(debug_assertions)]
         {

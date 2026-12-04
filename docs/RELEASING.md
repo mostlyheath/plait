@@ -240,7 +240,7 @@ signatures, property lists, package contents, and archives. Building never
 installs into `/Applications` or starts a LaunchAgent. Inspect a built app
 locally with `open dist/Plait.app --args /absolute/path/to/repository`.
 
-Settings → About opens `Contents/Resources/THIRD_PARTY_NOTICES.txt` inside the
+The **Third-party notices** button at the foot of Settings opens `Contents/Resources/THIRD_PARTY_NOTICES.txt` inside the
 app. During packaging, `scripts/third_party_notices.py` combines the client
 and host Cargo reports, the license from the verified Node archive, and
 notices for the locked npm packages installed in the host payload. The host staging step removes

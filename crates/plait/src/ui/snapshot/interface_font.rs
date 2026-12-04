@@ -66,6 +66,8 @@ fn show_appearance(harness: &mut Harness) {
     harness.update(|plait, window, cx| {
         plait.show_settings(true, window, cx);
         plait.settings_tab = SettingsTab::Appearance;
+        // The fonts are under Advanced.
+        plait.settings_advanced.insert(SettingsTab::Appearance);
     });
     harness.draw();
     harness.update(|plait, _, _| plait.settings_scroll.scroll_to_bottom());

@@ -40,9 +40,11 @@ pub(super) enum Command {
     },
     /// A model of a harness other than Pi, chosen in the model picker.
     HarnessModel(HarnessId, ModelChoice),
-    /// Open Settings → Agents, where harnesses are listed.
+    /// Open Settings → New threads, where harnesses are listed.
     HarnessSettings,
-    /// Open Settings → Agents and set up a harness there, where its progress
+    /// Check each harness again.
+    RefreshHarnesses,
+    /// Open Settings → New threads and set up a harness there, where its progress
     /// and any failure are shown.
     SetUpHarness(HarnessId),
     Thinking {
@@ -125,6 +127,7 @@ impl Clone for Command {
             },
             Self::HarnessModel(id, choice) => Self::HarnessModel(*id, choice.clone()),
             Self::HarnessSettings => Self::HarnessSettings,
+            Self::RefreshHarnesses => Self::RefreshHarnesses,
             Self::SetUpHarness(id) => Self::SetUpHarness(*id),
             Self::Thinking {
                 thread_id,
@@ -465,6 +468,9 @@ impl Plait {
                 }),
         );
         items.extend(super::harnesses::setup_items(self.harness_rows()));
+        if self.host.connection.connected && self.host.protocol() >= 4 {
+            items.push(super::harnesses::refresh_item());
+        }
         items
     }
 
@@ -671,16 +677,22 @@ impl Plait {
             Command::Permissions { mode, select } => select(self, mode, window, cx),
             Command::HarnessSettings => {
                 self.show_settings(true, window, cx);
-                self.settings_tab = SettingsTab::Agents;
+                self.settings_tab = SettingsTab::NewThreads;
+                // The agents are the page's second item, below Defaults.
+                self.settings_scroll.scroll_to_top_of_item(1);
             }
+            Command::RefreshHarnesses => self.refresh_harnesses(cx),
             Command::SetUpHarness(id) => {
-                self.show_settings(true, window, cx);
-                self.settings_tab = SettingsTab::Agents;
+                // Set up first: opening Settings checks the list, and one
+                // request runs at a time.
                 // The list can change while the menu is open; a harness set
                 // up meanwhile is not downloaded again.
                 if self.harness_row(id).is_some_and(|row| row.setup) {
                     self.set_up_harness(id, cx);
                 }
+                self.show_settings(true, window, cx);
+                self.settings_tab = SettingsTab::NewThreads;
+                self.settings_scroll.scroll_to_top_of_item(1);
             }
             Command::DraftProject(path) => self.choose_draft_project(path, window, cx),
             Command::IssueToThread(id) => self.add_issue_to_thread(id, window, cx),
