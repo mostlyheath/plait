@@ -1256,6 +1256,83 @@ Motion it is the same ring, still. It is 13 across, or 11 on a sidebar
 card's second and third lines. It is the only thing in the app that moves
 on its own.
 
+## How much to show — Planned (steps 39 to 54)
+
+Plait is already calm in the transcript. What is left is one fact said in
+several places, controls that are rare but drawn at full weight, and a
+Settings window that explains more than it asks. Nothing is removed from the
+app unless a line says Cut; everything hidden stays one key or one click
+away. The default is for a person in their first minute.
+
+The eight rules are shared with Sidelit and are written in
+[Stillwater for apps](https://github.com/mostlyheath/stillwater/blob/main/APPS.md#how-much-to-show).
+Change one there first. They are listed here only so the steps can be judged
+against them.
+
+1. One main action per view; it is the only control at full weight.
+2. Say each fact once, where the eye already goes for it.
+3. Diagnostics appear when something is wrong or uncertain.
+4. A control appears when its state exists.
+5. Decide by default; show a picker only when there is a real choice.
+6. Weight follows importance: fill, color, and red are for the main action
+   and for danger about to happen.
+7. One name per thing, on its button, in its menu, in Settings, and in the
+   guide.
+8. A new feature gets no new permanent control.
+
+### How hidden things are reached
+
+| Way | Today | To build |
+| --- | --- | --- |
+| The command palette, `Cmd-K` | Built. It lists the menu items and palette entries of the table in `ui/actions.rs`, with their keys | Entries for the switches below |
+| The native menus | Built, from the same table. The View menu includes Toggle Sidebar, Every Thread, Toggle Panel, Toggle Changed Files, and Toggle Diagnostics. Every item is built unchecked, so none shows a check mark | A check mark on an item, and a `Show` group in View (step 39) |
+| A row's `⋯` button on hover | Built on a sidebar project row, a thread card (this machine's and another's), and an automation card. It shows on hover and on keyboard focus; a thread card shows it when the button has focus | Check every other control that shows on hover, and make it show on focus too (each step below, and step 54) |
+| Right-click | Built on sidebar project rows, thread cards (this machine's and another's), and automation cards; it opens the same menu as `⋯`. Nowhere else | Nothing. Right-click is a second way into a menu that exists; no menu opens only by right-click |
+| Show switches | None. `Toggle Diagnostics` (`Cmd-Shift-D`) is a session-only switch that is off at launch | Four, below |
+
+A control that shows on hover also shows when the row or the control has
+keyboard focus. That is a rule for every step here, not a feature of one.
+
+### The Show switches
+
+Four named switches, each off by default and remembered per device. They are
+in View → Show and in the palette. There is no switch for everything.
+
+| Switch | Brings back | Why it is a switch |
+| --- | --- | --- |
+| Thread Models | The model line under each thread in the sidebar | A model under every thread doubles the height of the list; it is also on hover |
+| Header Chips | The machine and project chips in the header while the sidebar is visible | The sidebar's switcher and selected row already say both |
+| Diagnostics | A patch's timing and the diagnostics line at the foot of the sheet | It is today's `Toggle Diagnostics`, now remembered |
+| Counts and Hints | Step counts on a turn record, `no files changed`, the graph's node count, and the line-number hint in the Changes panel | Each is true but needed once, if at all |
+
+The changed-files strip above the message box is not a fifth switch,
+because it stays on by default. It has a toggle in two places today: View →
+Toggle Changed Files, and a Show or Hide row in Settings → Appearance. Both
+write the same preference. The View item and its palette entry stay; the
+Settings row goes (step 49), so the toggle is named in one place that
+Settings does not repeat.
+
+### Calm
+
+Nothing moves, flashes, or asks for attention unless the person has to act.
+This is the rule of [Motion is feedback](#rules-for-drawing) written for
+layout, and it does not change it: the only motion that repeats is the
+running mark, and layout does not animate before
+[step 26](#26-motion-measured) has measured its cost.
+
+- A control that appears with its state takes a place reserved for it, or
+  the end of its row. It must not move anything beside it.
+- The top of what a person is reading never moves. Things that come and go
+  (the changed-files strip, a banner, an update, the header's `Working`
+  pill) take space at an edge that does not push the text: the end of a row,
+  or the bottom, where the conversation already scrolls under the message box.
+- A note that goes away after a moment does so without animation.
+
+### Where a new feature goes
+
+In the palette and the menus first. It earns a visible control by being used
+in every session, and the pull request says how that was seen.
+
 ## Needs agreement
 
 Each of these changes the protocol, stored state, permissions, or scope the
@@ -2067,3 +2144,319 @@ with it, so this step is not yet Built.
 - **Done when** a new install on a Mac set to light appearance opens in
   Stillwater Light in the native app, and the [guide](docs/GUIDE.md) names
   the new default. Add a note to `changes/`.
+
+### Steps 39 to 54: how much to show
+
+Agreed on 2026-12-03 after a review that listed every element in 48 views;
+D16 and D17 below are still assumed. These follow the rules in [How the steps are worked](#how-the-steps-are-worked)
+and the done list above it. They are presentation only. Each step changes
+only the views it names; nothing leaves the app unless a line says Cut, and
+what is hidden stays reachable as
+[How much to show](#how-much-to-show--planned-steps-39-to-54) says. The
+order is the order of work: 39 first, then any order that suits, except that
+49 comes before 50 and 51, and 54 is last. Each step also edits the earlier
+section of this page that it changes, in the same pull request, so no part of
+the page still describes what the step removed.
+
+| # | Decision | Agreed |
+| --- | --- | --- |
+| D15 | How much is on screen | Agreed: the eight rules, and the changes in steps 39 to 53 |
+| D16 | The Show switches | Assumed: Thread Models, Header Chips, Diagnostics, and Counts and Hints, each off by default and remembered. Changes the table above and step 39 |
+| D17 | Calm | Assumed: nothing moves or asks for attention unless the person must act; a control that appears does not shift its neighbours; the top of what is read never moves |
+| D18 | Where a new feature goes | Agreed: the palette and menus first, no new permanent control |
+
+### 39. Show switches
+
+- The four switches in [The Show switches](#the-show-switches), one optional
+  boolean each in `plait-client/src/preferences.rs`, read leniently, with a
+  test that a preferences file saved before they existed still loads.
+- A check mark on a menu item, and a `Show` group in View built from the
+  same table as every other item; the menu is rebuilt when a switch
+  changes, as it is for Graph. Each switch has a palette entry.
+- `view.toggle_diagnostics` keeps its ID and `Cmd-Shift-D` and becomes the
+  Diagnostics switch: remembered, named `Diagnostics`, checked in the menu.
+- Nothing is hidden yet; a later step puts something behind each switch.
+- **Done when** each switch toggles from the menu, with a check mark, and
+  from the palette, and Diagnostics from its key; the choice survives a restart; a changed switch
+  moves nothing outside the thing it controls (Diagnostics is the only one
+  that controls anything yet); the [guide](docs/GUIDE.md)
+  and [shortcut list](docs/SHORTCUTS.md) list them.
+
+### 40. Changes panel: the count, Open, and the old view
+
+Views: Changes, in the panel.
+
+- The uncommitted count is said once, in the Changes tab's number. `This
+  turn` keeps its own count, which is a different number.
+- A Markdown file has one `Open` button. Files opens it in the view
+  remembered for that file, and has `Rendered` and `Source`.
+- The older full-width Changes view is Cut. No route in the app presents it
+  any more: every way to Changes opens the panel. It still holds a second
+  branch control, the repository path, a `Refresh` button, `Read in N ms`,
+  and an `index` or `worktree` word on every row, and only tests and a
+  bench case draw it. Those move to the panel. `Cmd-R` and the palette's
+  Refresh Git Status stay.
+- **Done when** a repository with three changed files shows `3` once under
+  Uncommitted; a Markdown file shows one `Open`; no code draws a Changes
+  view outside the panel, and the scenes and bench cases that used it draw
+  the panel.
+
+### 41. Files, History, Worktrees, and Graph
+
+Views: Files tab, History tab, Worktrees, Graph.
+
+- Files: `N lines · size` moves to hover on the name. `Find`, `Open File…`,
+  and `Finder` leave the header, and `Check Links` leaves its bar, for their
+  keys, the menus, and the palette; `Editor` stays as the one visible way to open in an editor.
+- History: the branch name goes; the header has it.
+- Worktrees: the heading, which repeats the tab title, goes. The size bar,
+  build output, and `Warm` or `Cold` move to hover. The counts `N changed ·
+  N not pushed · N kept only here` become the head label and the `Removable`
+  word. `Refresh` moves to the palette. The sort buttons draw quietly.
+- Graph: the heading and `Refresh` go; the node count is under Counts and
+  Hints.
+
+- **Done when** each header above holds only what the lines leave; every
+  removed action is still in the palette or on its key; each hover item also
+  shows on keyboard focus.
+
+### 42. Approval card
+
+Views: Approval card.
+
+- The harness's `is waiting` line is Cut; the card being there says so. The
+  card's own question says what is asked; the tool row's tag, the state line
+  above the card, and the header's wording stop repeating it, so the wait is
+  said once and not four times in a row.
+- The plain summary leads. The exact arguments follow it, drawn as the
+  command where it is one and not as JSON. `Reply instead` draws quietly.
+- **The exact arguments stay in view.** This step changes order and wording
+  only. It does not change what can be approved or how; see
+  [the host contract](docs/HOST.md).
+- **Done when** a card for a command and a card for an edit each show the
+  summary first and the whole call below it with nothing folded; the wait is
+  said once, on the card;
+  the approve and deny controls and their keys behave as before.
+
+### 43. Header and the panel's frame
+
+Views: Header and tabs, Review panel frame.
+
+- The machine and project chips show only when the sidebar is hidden, or with
+  Header Chips.
+- The `Working` pill shows only when the end of the conversation is out of
+  view, and appears at the end of the row so nothing shifts. The other
+  states still show in the header. This narrows item 1 of
+  [What makes it Plait](#what-makes-it-plait) for that one state, and the
+  step edits that item to say so.
+- `Commit…` is outlined, and absent while the panel is open, where the same
+  button is. No filled button is left in the window except the one the
+  person's next step needs.
+- The panel's own close button goes where the header toggle does the same;
+  under 1020 wide, where the panel covers the conversation, one control
+  returns to it, as [Window](#window) says.
+- **Done when** a window with the sidebar open shows no machine or project
+  chip until the switch is on; the pill appearing moves nothing; the panel
+  closes from the header toggle and `Cmd-L` at both widths, with exactly one
+  close control visible; with the sidebar hidden both chips show.
+
+### 44. Sidebar, Every thread, and Home
+
+Views: Sidebar, Every thread, Home.
+
+- The model line under each thread is under Thread Models and on hover, so a
+  thread is one line.
+- `Needs you` is dim and has no number at zero; with someone waiting it is
+  sand with the count.
+- The `also on <machines>` note on a project row moves to its `⋯` menu and
+  a tooltip.
+- The Automations section shows only when there is an automation.
+- The sidebar toggle, `Find anything`, `Open project…`, and Settings draw
+  quietly; each has a key and a menu item.
+- Every thread: its own `Find` and `New thread` go; the sidebar's do the
+  same, and with the sidebar hidden the keys, the menus, and the palette do.
+- Home: the row of project, machine, branch, and model goes.
+- **Done when** each thread in a sidebar with no automation is one line and the
+  Automations section is absent, and with Thread Models on the model line
+  returns; `Needs you` at zero carries no number; both
+  buttons are gone from Every thread and still work from the sidebar.
+
+### 45. Message box, New thread, and the changed-files strip
+
+Views: Message box, New thread, Changed-files strip.
+
+- In a thread, `Runs on <machine>` goes; the sidebar's switcher names the
+  machine. In a draft with more than one saved machine it stays, because it
+  is the picker. The machine, project, and branch chips under the box go
+  where the header shows them, and stay while thread tabs replace the
+  header's chips.
+- `42% context` shows at the level where the box already turns it sand, and
+  on hover.
+- The agent mark draws quietly.
+- New thread: the title stands alone, without the sentence the chips
+  already answer. The protection note moves to a chip's tooltip.
+- Strip: the word `Uncommitted` is Cut, since the strip shows only
+  uncommitted files. The totals and the folded file names draw quietly.
+- **Done when** the machine is named once on a connected window with its
+  sidebar open; a new thread says where it starts only in its chips; a draft
+  can still switch machine; a thread below the sand level shows no
+  percentage, and hover shows it.
+
+### 46. Conversation
+
+Views: Conversation, Turn record, Conversation banners.
+
+- Where a turn record is drawn, the state line under the last message does
+  not repeat it: the line shows while a turn runs, and the record says how it
+  ended, so `Finished` is said once.
+- The running mark is drawn once in the conversation, not in each of the
+  four places that show it today.
+- A history heading shows only while loading, failed, or reading older pages.
+- Turn record: `· N steps` and `no files changed` go under Counts and Hints,
+  and the steps are in the record's tooltip. The older style of record, `N steps · edited …`,
+  is merged into the newer one. `Undo` on an earlier turn shows on hover or
+  focus of the record; on the latest turn it stays on
+  the closing line, as [What makes it Plait](#what-makes-it-plait) says.
+- The author line, the reasoning toggle, a folded turn's counts, and the
+  tool facts' counts draw quietly. A count said in the Changes tab is not
+  said again.
+- **Done when** a finished turn says how it ended once, with a record; no step
+  count or zero-file line shows by default and both return with Counts and
+  Hints; `Undo` is reachable by keyboard on every turn and visible on the
+  latest.
+
+### 47. Changes panel and commit box
+
+Views: Changes panel, Commit box, Turn review.
+
+- The file count is said once, in the tab's number, and the `+A −R` totals
+  once, in the header toggle.
+- `Open in editor` is said once, by the Files header, the key, and the
+  palette.
+- `Unstaged · Staged` shows only when a file has both. Hunk headers show on
+  hover or focus.
+- The line-number hint is under Counts and Hints, and otherwise shows the
+  first time the panel opens in a run of the app.
+- The commit box offers `Stage all` when something is unstaged and `Unstage
+  all` when something is staged. `Fetch` and the sync note draw quietly. The
+  result note leaves after five seconds, without animation.
+- Turn review: `Refresh` goes to `Cmd-R` and the palette.
+- **Done when** a file with only unstaged changes shows no staging switch and
+  one `Stage all`, a file with both shows both; the hint shows on the first
+  open in a run and not again until Counts and Hints is on; the result note
+  is gone after five seconds.
+
+### 48. Automations, Linear issues, machines, and updates
+
+Views: Automations in the sidebar, Automation thread header, Automation
+form, Linear issues (list, one issue, new or edit, the line in a thread),
+Machine menu, Add a machine, Updates.
+
+- Automation header: the schedule and last run are on the sidebar card, so
+  the header shows only the next run. `Edit` and `Delete` are in the card
+  menu, and `Edit` and `Refresh automations` get palette entries.
+- Automation form: the schedule is read back once, under `When`; the summary
+  box that repeats it goes, and its Name field stays. Also Cut: `Nothing is scheduled until you press
+  Create`, which the button names say. `Create and run once now` is in the
+  Create button's menu.
+- Linear issues: `Refresh` gets a palette entry; `Edit` and `Open in Linear`
+  join one `⋯` menu on the issue; label chips show on hover and focus; the
+  attachments list is Cut, since `Open in Linear` covers it.
+- Machine menu: the search field shows only when the list is long enough to
+  need it; the step states the number. Updates: the idle status note goes.
+- **Done when** the schedule is stated once on the form, once on the card,
+  and the header shows only the next run; each moved action is in a menu or
+  the palette and reachable by keyboard; a window with one machine shows no
+  search field in the machine menu, and typing still searches where it shows.
+
+### 49. Settings: six pages and Advanced
+
+Views: Settings frame, New threads, Agents, Linear, Appearance, Editor,
+About.
+
+- Settings has six pages: Agents joins New threads, Linear joins Providers,
+  and About becomes a line at the foot, from which the notices and the
+  update check stay reachable.
+- The connection line (`<machine> connected · protocol N`) shows only when
+  the host is not connected or is connecting; `Reconnect` and the recovery
+  guide show with it.
+- Fonts and sizes, folding, theme files and the theme lists, the naming
+  model, build caches, and agent paths go in an `Advanced` section, closed
+  by default.
+- Help is one line per setting, said once for a section. `Each thread can
+  change these under its message box` is one sentence at the top of
+  Defaults.
+- The changed-files row goes from Appearance; View → Toggle Changed Files
+  stays and writes the same preference.
+- **Done when** Settings opens on six pages with a green line on none; each
+  setting that moved is under Advanced and still works; `hide_changed_files`
+  is still read and written by the View item, and Advanced starts closed.
+
+### 50. Settings lists
+
+Views: Settings: Machines, Providers, Keyboard.
+
+- A machine row's `Use` goes, since the machine menu switches; `Rename…`, `Edit
+  connection…`, `Remove…`, and the tint swatches are in the row's `⋯` menu.
+  Build caches is under Advanced (step 49).
+- A provider row's `Sign out`, `Edit`, `Check`, and `Remove` are in its `⋯`
+  menu; `Reload providers` gets a palette entry. `Find a provider` shows only
+  for a long list; the step states the number.
+- Keyboard: `Clear`, `Reset`, and `Reset all shortcuts` are in a row menu
+  and a menu by the search field.
+- **Done when** every moved button is reachable by keyboard from its row,
+  the `⋯` button shows on hover and on focus, and each row shows its main control and the `⋯` button.
+
+### 51. Project settings
+
+Views: Project settings, Project settings: your agent.
+
+- Build output (the approved directories, the custom path field and
+  `Approve`, `Seed`, `Refresh`, and its help) goes under Advanced, closed by
+  default.
+- The `Worktrees` row goes; File → Worktrees and the sidebar's project menu reach
+  them.
+- Your agent: instructions, skills, and prompt templates go under Advanced,
+  `Refresh` gets a palette entry, and a row's `Open folder` shows on hover and
+  focus.
+- **Done when** the page opens on the question of whether commands are
+  sandboxed, with build output and the agent lists out of sight until
+  Advanced is opened, and each moved item still works.
+
+### 52. One name per thing
+
+Views: none in particular; the words across the app and the guide.
+
+- Approvals, permissions, and command policy are used in New threads,
+  Project settings, each agent, the run settings, and the automation form for
+  what may be one idea or two: when the agent asks, and whether commands run
+  sandboxed. Decide which, then pick one word for each idea.
+- The busy-checkout choice is `Continue separately` or `Wait` in a thread and
+  `Own worktree`, `Wait`, `Cancel` in a draft. Pick one set of words. Write
+  both choices into the Words table in Stillwater for apps, then use
+  them on the control, in the menu, in Settings, and in the guide.
+- **Done when** the Words table lists the chosen words, and each place named
+  above shows them on its control, in its menu, in Settings, and in the guide.
+
+### 53. The README
+
+- The README fits one screen: what Plait is, one picture, how to get it, and
+  a link to the [guide](docs/GUIDE.md). Everything else moves to the page
+  that already covers it; nothing is written twice.
+- Short literal sentences. No slogan that sets one thing against another,
+  and no bold lead-in on every bullet.
+- No behavior changes, and nothing is claimed that the docs or the code do
+  not already say.
+- **Done when** the README is under 200 words outside its code block, every
+  link in it resolves, and each thing it used to say is on a page it links to.
+
+### 54. Inspect and close out
+
+- Build the native app and go through every view above in the dark and
+  light defaults, wide and narrow, by pointer and by keyboard, with each
+  Show switch off and then on. Check that nothing shown on hover is missing
+  on focus anywhere in the app.
+- Record what was seen in [verification](docs/VERIFICATION.md); update the
+  README pictures and the [guide](docs/GUIDE.md); mark this section Built.
+- **Done when** a record of what was seen, for each step from 39 to 53, is in
+  verification, and every hover control in the app has been seen on focus.
