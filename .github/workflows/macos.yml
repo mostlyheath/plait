@@ -409,6 +409,13 @@ jobs:
       - name: Install runtime test dependencies
         working-directory: runtime
         run: npm ci --ignore-scripts --omit=optional
+      # Two sandbox tests run Cargo offline, so the pinned toolchain and every
+      # locked crate must be here first, as they were when the package was
+      # built in this job.
+      - name: Install Rust and fetch the locked crates
+        run: |
+          rustup show
+          cargo fetch --locked
       - name: Download the package this run built
         run: |
           gh run download "$GITHUB_RUN_ID" -n "$ARTIFACT" -D dist
