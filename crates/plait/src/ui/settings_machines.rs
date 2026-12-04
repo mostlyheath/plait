@@ -755,49 +755,65 @@ impl Plait {
         }
     }
 
-    /// One machine's tint: `None`, then the eight swatches, then the chosen
-    /// swatch's name, so the choice is not told by colour alone.
-    fn machine_tint_row(
+    /// A machine's row menu: Rename, Edit connection and Remove for a saved
+    /// remote machine, and the tint choices (None, then the eight swatches)
+    /// for every machine. The chosen tint is named, so it is not told by
+    /// colour alone.
+    fn machine_menu_entries(
         &self,
-        index: usize,
         machine: &plait_client::machines::Machine,
-        cx: &mut Context<Self>,
-    ) -> Div {
+        busy: bool,
+    ) -> Vec<settings::MenuEntry> {
         use plait_client::machine_tint::Tint;
-        let name = &machine.name;
-        let mut choices = row()
-            .id(("machine-tint", index))
-            .gap(px(4.))
-            .role(Role::RadioGroup)
-            .aria_label(format!("Tint for {name}"))
-            .audited();
-        let all = std::iter::once(None).chain(Tint::ALL.into_iter().map(Some));
-        for (slot, tint) in all.enumerate() {
-            let selected = tint == machine.tint;
+        use settings::MenuEntry;
+        let name = machine.name.clone();
+        let mut entries = Vec::new();
+        if !matches!(machine.transport, Transport::Local) {
             let id = machine.id.clone();
-            choices = choices.child(
-                tint_choice(("machine-tint-choice", slot), tint, selected)
-                    .aria_label(format!(
-                        "Tint for {name}: {}",
-                        tint.map_or("None", Tint::label)
-                    ))
-                    .on_activate(cx, move |this, _, cx| {
-                        this.set_machine_tint(id.clone(), tint, cx)
-                    }),
+            entries.push(
+                MenuEntry::new("Rename…", move |this, window, cx| {
+                    this.start_machine_rename(id.clone(), window, cx)
+                })
+                .aria(format!("Rename {name}…"))
+                .enabled(!busy),
+            );
+            let id = machine.id.clone();
+            entries.push(
+                MenuEntry::new("Edit connection…", move |this, window, cx| {
+                    this.open_edit_connection(id.clone(), window, cx)
+                })
+                .aria(format!("Edit the connection to {name}…"))
+                .enabled(!busy),
+            );
+            let id = machine.id.clone();
+            entries.push(
+                MenuEntry::new("Remove…", move |this, _, cx| {
+                    this.machines.build_cache.confirm_clear = false;
+                    this.machines.confirm_remove = Some(id.clone());
+                    cx.notify();
+                })
+                .aria(format!("Remove {name}…"))
+                .enabled(!busy),
             );
         }
-        row()
-            .gap_2()
-            .pb_2()
-            .child(tag(("machine-tint-label", index), "Tint", colors().subtle))
-            .child(choices)
-            .when_some(machine.tint, |el, tint| {
-                el.child(tag(
-                    ("machine-tint-name", index),
-                    tint.label(),
-                    colors().subtle,
-                ))
+        for tint in std::iter::once(None).chain(Tint::ALL.into_iter().map(Some)) {
+            let id = machine.id.clone();
+            let label = tint.map_or("None", Tint::label);
+            let current = tint == machine.tint;
+            let mut entry = MenuEntry::new(format!("Tint: {label}"), move |this, _, cx| {
+                this.set_machine_tint(id.clone(), tint, cx)
             })
+            .aria(format!(
+                "Tint for {name}: {label}{}",
+                if current { ", current" } else { "" }
+            ))
+            .selected(current);
+            if let Some(tint) = tint {
+                entry = entry.swatch(tint.color(colors()));
+            }
+            entries.push(entry);
+        }
+        entries
     }
 
     pub(super) fn machine_settings(&self, cx: &mut Context<Self>) -> Div {
@@ -805,7 +821,6 @@ impl Plait {
         let busy = self.machines.connecting.is_some();
         let mut list = column().gap_1();
         for (index, machine) in self.preferences.value.machines.list().iter().enumerate() {
-            let local = matches!(machine.transport, Transport::Local);
             let address = match &machine.transport {
                 Transport::Local => "The host on this Mac".to_owned(),
                 Transport::Ssh {
@@ -817,18 +832,14 @@ impl Plait {
                 Transport::Tailnet { host, port } => format!("Tailnet {host}:{port}"),
             };
             let in_use = machine.id == *active;
-            let connecting = self.machines.connecting.as_ref() == Some(&machine.id);
             let confirming = self.machines.confirm_remove.as_ref() == Some(&machine.id);
             let renaming = self
                 .machines
                 .rename
                 .as_ref()
                 .filter(|rename| rename.id == machine.id);
-            let (rename_id, edit_id) = (machine.id.clone(), machine.id.clone());
-            let use_id = machine.id.clone();
             let remove_id = machine.id.clone();
-            let confirm_id = machine.id.clone();
-            let mut controls = row().gap_1();
+            let mut controls = row().relative().gap_1().items_center();
             if renaming.is_some() {
                 controls = controls
                     .child(
@@ -862,59 +873,41 @@ impl Plait {
                             },
                         ),
                     );
-            } else {
-                let usable = !connecting && (!in_use || busy);
-                controls = controls.child(
-                    button(
-                        ("machine-use", index),
-                        if connecting { "Connecting…" } else { "Use" },
-                    )
-                    .aria_label(format!("Use {}", machine.name))
-                    .disabled(!usable)
-                    .when(usable, |el| {
-                        el.on_activate(cx, move |this, window, cx| {
-                            this.use_machine(use_id.clone(), window, cx)
-                        })
-                    }),
-                );
-                if !local {
-                    controls = controls
-                        .child(
-                            button(("machine-rename", index), "Rename…")
-                                .aria_label(format!("Rename {}…", machine.name))
-                                .disabled(busy)
-                                .when(!busy, |el| {
-                                    el.on_activate(cx, move |this, window, cx| {
-                                        this.start_machine_rename(rename_id.clone(), window, cx)
-                                    })
-                                }),
-                        )
-                        .child(
-                            button(("machine-edit", index), "Edit connection…")
-                                .aria_label(format!("Edit the connection to {}…", machine.name))
-                                .disabled(busy)
-                                .when(!busy, |el| {
-                                    el.on_activate(cx, move |this, window, cx| {
-                                        this.open_edit_connection(edit_id.clone(), window, cx)
-                                    })
-                                }),
-                        );
-                    controls = controls.child(
-                        button(("machine-remove", index), "Remove…")
-                            .aria_label(format!("Remove {}…", machine.name))
-                            .disabled(busy)
-                            .when(!busy, |el| {
-                                el.on_activate(cx, move |this, _, cx| {
-                                    this.machines.build_cache.confirm_clear = false;
-                                    this.machines.confirm_remove = Some(confirm_id.clone());
-                                    cx.notify();
-                                })
-                            }),
-                    );
-                }
             }
+            let owner = format!("settings:machine:{}", machine.id.as_str());
+            let menu_open = self.navigation.menu.as_deref() == Some(owner.as_str());
+            controls = controls.child(
+                settings::row_actions_button(
+                    ("machine-actions", index),
+                    format!("Actions for {}", machine.name),
+                    "machine-row",
+                    menu_open,
+                )
+                .on_activate(cx, {
+                    let owner = owner.clone();
+                    move |this, window, cx| {
+                        this.open_settings_menu(owner.clone(), window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            );
+            controls = controls.when(menu_open, |el| {
+                el.child(settings::menu_anchor(self.settings_menu(
+                    owner.clone(),
+                    Some(machine.name.clone()),
+                    self.machine_menu_entries(
+                        machine,
+                        busy || self.machines.rename.is_some()
+                            || self.machines.confirm_remove.is_some(),
+                    ),
+                    cx,
+                )))
+            });
+            let tint_name = machine.tint.map(|tint| tint.label());
             list = list.child(
                 row()
+                    .id(("machine-row", index))
+                    .group("machine-row")
                     .gap_3()
                     .py_2()
                     .justify_between()
@@ -938,14 +931,26 @@ impl Plait {
                                         },
                                     ))
                                     .child(rename.field.clone()),
-                                None => div().text_size(px(13.)).child(machine.name.clone()),
+                                // A tinted machine keeps its colour beside its name.
+                                None => row()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .when_some(machine.tint, |el, tint| {
+                                        el.child(dot(tint.color(colors())))
+                                    })
+                                    .child(div().text_size(px(13.)).child(machine.name.clone())),
                             })
                             .child(tag(
                                 ("machine-address", index),
-                                if in_use {
-                                    format!("{address} · in use")
-                                } else {
-                                    address
+                                {
+                                    let mut line = address;
+                                    if let Some(tint) = tint_name {
+                                        line = format!("{line} · {tint} tint");
+                                    }
+                                    if in_use {
+                                        line = format!("{line} · in use");
+                                    }
+                                    line
                                 },
                                 if in_use {
                                     colors().mint
@@ -956,7 +961,6 @@ impl Plait {
                     )
                     .child(controls),
             );
-            list = list.child(self.machine_tint_row(index, machine, cx));
             if let Some(error) = renaming.and_then(|rename| rename.error.clone()) {
                 list = list.child(
                     tag(
@@ -992,7 +996,7 @@ impl Plait {
             .child(
                 tag(
                     "machines-intro",
-                    "Work on another machine through its Plait host: its projects, threads, Changes, History, and Files. Each window works with one machine; switch from the machine menu at the top of the sidebar.",
+                    "Each window works with one machine's host. Switch machines from the menu at the top of the sidebar.",
                     colors().muted,
                 )
                 .line_height(px(18.)),
@@ -1025,40 +1029,6 @@ impl Plait {
                 )
             });
         column().gap_4().child(section).children(caches)
-    }
-}
-
-/// One choice in a machine's tint row: the word `None`, or a swatch. The
-/// chosen one is ringed.
-fn tint_choice(
-    id: impl Into<ElementId>,
-    tint: Option<plait_client::machine_tint::Tint>,
-    selected: bool,
-) -> Control {
-    let choice = button(id, "")
-        .h(px(22.))
-        .min_w(px(22.))
-        .justify_center()
-        .rounded(px(11.))
-        .role(Role::RadioButton)
-        .aria_toggled(if selected {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .when(selected, |el| el.border_color(rgb(colors().text)));
-    match tint {
-        None => choice
-            .px(px(8.))
-            .text_size(px(TYPE_META_SIZE))
-            .when(selected, |el| el.text_color(rgb(colors().text)))
-            .child("None"),
-        Some(tint) => choice.px_0().child(
-            div()
-                .size(px(12.))
-                .rounded_full()
-                .bg(rgb(tint.color(colors()))),
-        ),
     }
 }
 

@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Default shortcuts for Plait on macOS. Customize application shortcuts in **Settings → Keyboard**, which records keystrokes, searches actions, flags conflicts (requiring **Reassign**), clears bindings, and restores defaults.
+Default shortcuts for Plait on macOS. Customize application shortcuts in **Settings → Keyboard**, which records keystrokes, searches actions, flags conflicts (requiring **Reassign**), and clears or restores bindings from each row's **⋯** menu (the menu by the search field has **Reset all shortcuts**).
 
 ## Application shortcuts
 

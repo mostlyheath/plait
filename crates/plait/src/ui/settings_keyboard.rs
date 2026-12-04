@@ -154,13 +154,62 @@ impl Plait {
         self.set_preferences(value, PreferenceGroup::Keyboard, cx);
     }
 
+    /// A shortcut row's `⋯` button, and its menu while open: Clear and Reset,
+    /// each unavailable exactly when its button used to be.
+    fn shortcut_menu_button(
+        &self,
+        index: usize,
+        title: &str,
+        required: bool,
+        changed: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use super::settings::MenuEntry;
+        let owner = format!("settings:shortcut:{index}");
+        let open = self.navigation.menu.as_deref() == Some(owner.as_str());
+        let button = super::settings::row_actions_button(
+            ("shortcut-actions", index),
+            format!("Actions for {title}"),
+            "shortcut-row",
+            open,
+        )
+        .on_activate(cx, {
+            let owner = owner.clone();
+            move |this, window, cx| {
+                this.open_settings_menu(owner.clone(), window, cx);
+                cx.stop_propagation();
+            }
+        });
+        div().relative().child(button).when(open, |el| {
+            el.child(super::settings::menu_anchor(self.settings_menu(
+                owner,
+                Some(title.to_owned()),
+                vec![
+                    MenuEntry::new("Clear", move |this, _, cx| {
+                        let mut value = this.preferences.value.clone();
+                        actions::unbind(&mut value.keymap, &actions::shortcuts()[index]);
+                        this.cancel_recording(cx);
+                        this.set_preferences(value, PreferenceGroup::Keyboard, cx);
+                    })
+                    .aria(format!("Clear {title} shortcut"))
+                    .enabled(!required),
+                    MenuEntry::new("Reset", move |this, _, cx| this.reset_shortcut(index, cx))
+                        .aria(format!("Reset {title} shortcut"))
+                        .enabled(changed),
+                ],
+                cx,
+            )))
+        })
+    }
+
     pub(super) fn shortcut_editor(&self, cx: &mut Context<Self>) -> Div {
         let mut list = column().gap_1();
         let query = self
             .keyboard
             .search
             .as_ref()
-            .map_or("", |field| field.read(cx).text());
+            .map_or_else(String::new, |field| field.read(cx).text().to_owned());
+        let query = query.as_str();
         let keymap = &self.preferences.value.keymap;
         let mut category = "";
         let mut count = 0;
@@ -213,7 +262,11 @@ impl Plait {
             let required = shortcut.actions.iter().any(|action| action.required());
             let mut item = column().gap_1().child(
                 row()
+                    .id(("shortcut-row", index))
+                    .group("shortcut-row")
+                    .relative()
                     .gap_2()
+                    .items_center()
                     .justify_between()
                     .child(
                         column()
@@ -243,32 +296,7 @@ impl Plait {
                             this.record_shortcut(index, window, cx)
                         }),
                     )
-                    .child(
-                        button(("clear-shortcut", index), "Clear")
-                            .aria_label(format!("Clear {title} shortcut"))
-                            .disabled(required)
-                            .when(!required, |el| {
-                                el.on_activate(cx, move |this, _, cx| {
-                                    let mut value = this.preferences.value.clone();
-                                    actions::unbind(
-                                        &mut value.keymap,
-                                        &actions::shortcuts()[index],
-                                    );
-                                    this.cancel_recording(cx);
-                                    this.set_preferences(value, PreferenceGroup::Keyboard, cx);
-                                })
-                            }),
-                    )
-                    .child(
-                        button(("reset-shortcut", index), "Reset")
-                            .aria_label(format!("Reset {title} shortcut"))
-                            .disabled(!changed)
-                            .when(changed, |el| {
-                                el.on_activate(cx, move |this, _, cx| {
-                                    this.reset_shortcut(index, cx);
-                                })
-                            }),
-                    ),
+                    .child(self.shortcut_menu_button(index, &title, required, changed, cx)),
             );
             if let Some(saved) = shortcut.unusable(keymap) {
                 item = item.child(tag(
@@ -315,16 +343,53 @@ impl Plait {
                 colors().muted,
             ));
         }
+        let all_owner = "settings:shortcuts".to_owned();
+        let all_open = self.navigation.menu.as_deref() == Some(all_owner.as_str());
+        // One control on the page, so it stays drawn rather than waiting for a hover.
+        let all_button = icon_button("shortcuts-actions", "more", "Actions for all shortcuts")
+            .size(px(22.))
+            .on_activate(cx, {
+                let owner = all_owner.clone();
+                move |this, window, cx| {
+                    this.open_settings_menu(owner.clone(), window, cx);
+                    cx.stop_propagation();
+                }
+            });
+        let search_row = row()
+            .gap_2()
+            .items_center()
+            .when_some(self.keyboard.search.clone(), |el, field| {
+                el.child(div().flex_1().min_w_0().child(field))
+            })
+            .child(div().relative().child(all_button).when(all_open, |el| {
+                el.child(super::settings::menu_anchor(self.settings_menu(
+                    all_owner,
+                    None,
+                    vec![super::settings::MenuEntry::new(
+                        "Reset all shortcuts",
+                        |this, _, cx| {
+                            let mut value = this.preferences.value.clone();
+                            actions::reset_all(&mut value.keymap);
+                            this.cancel_recording(cx);
+                            this.set_preferences(value, PreferenceGroup::Keyboard, cx);
+                        },
+                    )],
+                    cx,
+                )))
+            }));
         let unknown = actions::unknown(keymap);
-        column().gap_2()
-            .when_some(self.keyboard.search.clone(), |el, field| el.child(field))
+        column()
+            .gap_2()
+            .child(search_row)
             .child(list)
-            .when(unknown > 0, |el| el.child(tag("shortcuts-unknown", format!("{unknown} shortcut entries belong to another app version and are preserved."), colors().subtle)))
-            .child(row().child(button("reset-all-shortcuts", "Reset all shortcuts").on_activate(cx, |this, _, cx| {
-                let mut value = this.preferences.value.clone();
-                actions::reset_all(&mut value.keymap);
-                this.cancel_recording(cx);
-                this.set_preferences(value, PreferenceGroup::Keyboard, cx);
-            })))
+            .when(unknown > 0, |el| {
+                el.child(tag(
+                    "shortcuts-unknown",
+                    format!(
+                        "{unknown} shortcut entries belong to another app version and are preserved."
+                    ),
+                    colors().subtle,
+                ))
+            })
     }
 }

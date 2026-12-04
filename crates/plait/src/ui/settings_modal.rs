@@ -43,7 +43,10 @@ impl Plait {
         }))
         .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" && this.overlay.is_none() {
-                if recording || this.keyboard.recording.is_some() {
+                if super::settings::settings_menu_open(this.navigation.menu.as_deref()) {
+                    // A row menu closes first and hands focus back to its button.
+                    this.dismiss_row_menu(window, cx);
+                } else if recording || this.keyboard.recording.is_some() {
                     this.cancel_recording(cx);
                 } else if this.harness_path_open() {
                     this.cancel_harness_path();
@@ -170,7 +173,11 @@ impl Plait {
             .border_color(rgb(colors().edge))
             .bg(rgb(colors().raised))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                if this.overlay.is_none() && this.keyboard.recording.is_none() {
+                // A row menu can hang past the modal's edge; a click on it is not outside.
+                if this.overlay.is_none()
+                    && this.keyboard.recording.is_none()
+                    && !super::settings::settings_menu_open(this.navigation.menu.as_deref())
+                {
                     this.show_settings(false, window, cx);
                 }
             }))

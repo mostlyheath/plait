@@ -14,10 +14,12 @@ use std::time::Duration;
 pub(super) struct ProviderState {
     pub rows: Vec<Provider>,
     pub loaded: bool,
+    /// The last read of the list failed; Settings offers Reload beside it.
+    pub load_failed: bool,
     pub busy: bool,
     pub unsupported: bool,
     pub note: Option<String>,
-    search: Option<Entity<TextField>>,
+    pub(super) search: Option<Entity<TextField>>,
     all: bool,
     generation: u64,
     epoch: Option<u64>,
@@ -200,9 +202,11 @@ impl Plait {
                         }
                         this.providers.rows = reply.providers;
                         this.providers.loaded = true;
+                        this.providers.load_failed = false;
                         this.providers.unsupported = false;
                     }
                     Err(error) => {
+                        this.providers.load_failed = true;
                         this.providers.unsupported = providers::needs_host_update(&error);
                         this.providers.note = Some(if this.providers.unsupported {
                             "Update the host to manage providers here.".into()
@@ -763,8 +767,12 @@ impl Plait {
                 cx,
                 |this, window, cx| {
                     this.close_provider_form(cx);
-                    if let Some(search) = &this.providers.search {
-                        window.focus(&search.focus_handle(cx), cx);
+                    // The find field is only there for a long list.
+                    match &this.providers.search {
+                        Some(search) if this.providers.rows.len() > FIND_FROM => {
+                            window.focus(&search.focus_handle(cx), cx)
+                        }
+                        _ => window.focus(&this.settings_focus, cx),
                     }
                 },
             ),
@@ -787,25 +795,32 @@ impl Plait {
                 })
                 .child(self.provider_form(cx));
         }
+        // Decided from the host's whole list, never from the filtered rows, so
+        // the field does not appear or vanish while someone types in it.
+        let find = self.providers.rows.len() > FIND_FROM;
         let mut section = settings::section("Providers")
             .children(self.catalog_settings())
             .child(tag(
                 "providers-intro",
-                "Sign in with a subscription, use an API key, or connect your own model server. The host keeps the credentials; keys and sign-in answers entered here are sent once and never saved on this desktop.",
+                "The host keeps the credentials; keys and sign-in answers entered here are sent once and never saved on this desktop.",
                 colors().muted,
             ))
-            .when_some(self.providers.search.clone(), |el, search| el.child(search));
+            .when_some(self.providers.search.clone().filter(|_| find), |el, search| {
+                el.child(search)
+            });
         let enabled =
             self.host.connection.connected && !self.providers.busy && !self.providers.unsupported;
         let query = self
             .providers
             .search
             .as_ref()
+            .filter(|_| find)
             .map_or("", |field| field.read(cx).text());
         let arranged = providers::arrange(&self.providers.rows, query, self.providers.all);
         for index in arranged.rows {
             let provider = &self.providers.rows[index];
-            let mut controls = row().gap_1().flex_wrap();
+            let mut controls = row().relative().gap_1().items_center();
+            let mut entries = Vec::new();
             for (action_index, action) in provider.actions().into_iter().enumerate() {
                 let label = match action {
                     ProviderAction::SignIn => "Sign in",
@@ -815,21 +830,65 @@ impl Plait {
                     ProviderAction::Check => "Check",
                     ProviderAction::Remove => "Remove",
                 };
+                let name = format!("{label}: {}", provider.name);
                 let provider = provider.clone();
+                if matches!(action, ProviderAction::SignIn | ProviderAction::EnterKey) {
+                    controls = controls.child(
+                        button(("provider-action", index * 8 + action_index), label)
+                            .aria_label(name)
+                            .disabled(!enabled)
+                            .when(enabled, |el| {
+                                el.on_activate(cx, move |this, window, cx| {
+                                    this.provider_action(provider.clone(), action, window, cx)
+                                })
+                            }),
+                    );
+                } else {
+                    entries.push(
+                        settings::MenuEntry::new(label, move |this, window, cx| {
+                            this.provider_action(provider.clone(), action, window, cx)
+                        })
+                        .aria(name)
+                        .enabled(enabled),
+                    );
+                }
+            }
+            let owner = format!("settings:provider:{}", provider.id);
+            let menu_open = self.navigation.menu.as_deref() == Some(owner.as_str());
+            if !entries.is_empty() {
                 controls = controls.child(
-                    button(("provider-action", index * 8 + action_index), label)
-                        .aria_label(format!("{label}: {}", provider.name))
-                        .disabled(!enabled)
-                        .when(enabled, |el| {
-                            el.on_activate(cx, move |this, window, cx| {
-                                this.provider_action(provider.clone(), action, window, cx)
-                            })
-                        }),
+                    settings::row_actions_button(
+                        ("provider-actions", index),
+                        format!("Actions for {}", provider.name),
+                        "provider-row",
+                        menu_open,
+                    )
+                    .on_activate(cx, {
+                        let owner = owner.clone();
+                        move |this, window, cx| {
+                            this.open_settings_menu(owner.clone(), window, cx);
+                            cx.stop_propagation();
+                        }
+                    }),
                 );
+            } else {
+                // A row with nothing in a menu keeps the button's place, so
+                // every row's controls end at the same edge.
+                controls = controls.child(div().size(px(22.)).flex_shrink_0());
+            }
+            if menu_open && !entries.is_empty() {
+                controls = controls.child(settings::menu_anchor(self.settings_menu(
+                    owner.clone(),
+                    Some(provider.name.clone()),
+                    entries,
+                    cx,
+                )));
             }
             section = section.child(
                 column().gap_1().py_2().child(
                     row()
+                        .id(("provider-row", index))
+                        .group("provider-row")
                         .gap_3()
                         .justify_between()
                         .child(
@@ -851,6 +910,7 @@ impl Plait {
                 ),
             );
         }
+        let reload_failed = self.providers.load_failed && !self.providers.unsupported;
         section
             .when(arranged.hidden > 0, |el| {
                 el.child(
@@ -868,13 +928,16 @@ impl Plait {
                 row()
                     .gap_2()
                     .flex_wrap()
-                    .child(
-                        button("reload-providers", "Reload providers")
-                            .disabled(!enabled)
-                            .when(enabled, |el| {
-                                el.on_activate(cx, |this, _, cx| this.load_providers(true, cx))
-                            }),
-                    )
+                    // Reload is in the palette; it stays here when the list failed to load.
+                    .when(reload_failed, |el| {
+                        el.child(
+                            button("reload-providers", "Reload providers")
+                                .disabled(!enabled)
+                                .when(enabled, |el| {
+                                    el.on_activate(cx, |this, _, cx| this.load_providers(true, cx))
+                                }),
+                        )
+                    })
                     .child(
                         button("add-endpoint", "Add endpoint")
                             .disabled(!enabled)
@@ -908,6 +971,9 @@ impl Plait {
             })
     }
 }
+
+/// The unfiltered list is searchable once it is longer than this.
+pub(super) const FIND_FROM: usize = 8;
 
 const HARNESS_PREFIX: &str = "harness:";
 

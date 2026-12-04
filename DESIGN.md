@@ -690,9 +690,10 @@ the dark and light defaults. A machine's name is always beside its tint.
   on, the swatch is moved toward that theme's emphasis text until it does.
 - **Chip.** The glyph and the fill take the tint. The name stays in the
   chip's text colour, so it reads as well as it does untinted.
-- **Settings.** Under each machine, this Mac included: `Tint`, then `None`
-  and the eight swatches as one radio group, then the chosen swatch's name
-  in hint text. The chosen one is ringed. The choice is saved at once.
+- **Settings.** In each machine's `⋯` menu, this Mac included: `Tint: None`
+  and the eight swatches as named items, each with its swatch, the chosen one
+  marked (step 50). A tinted machine shows its swatch beside its name, and
+  its address line ends with the swatch's name. The choice is saved at once.
 - **Saved as** the swatch's name on the machine's entry, and left out when
   there is none. A file saved before tints, or naming a swatch this build
   does not know, loads with no tint for that machine.
@@ -768,8 +769,8 @@ suggest the row is not drawn.
   opens, and are sent nowhere.
 
 A saved machine other than this Mac has `Rename…` and `Edit connection…`
-in its row in Settings → Machines. Both keep the entry, so its drafts and
-tabs stay with it.
+in its row's `⋯` menu in Settings → Machines. Both keep the entry, so its
+drafts and tabs stay with it.
 
 - `Rename…` puts a field in the row in place of the name, with `Save` and
   `Cancel`. Return saves and Escape cancels. A name that is empty or
@@ -2059,7 +2060,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 - The suggestions are built; reading and matching live in
   `plait-client/src/machine_suggestions.rs`, tested as parsers.
 - `Rename…` and `Edit connection…` are built on a saved machine's row in
-  Settings → Machines.
+  Settings → Machines, in its `⋯` menu since step 50.
 - Reading `~/.ssh/config` and the Tailscale machine list is bounded, runs
   on the background executor, follows no `Include` outside the person's
   `.ssh` folder, and is tested as a parser.
@@ -2588,6 +2589,63 @@ Views: Settings: Machines, Providers, Keyboard.
   for a long list; the step states the number.
 - Keyboard: `Clear`, `Reset`, and `Reset all shortcuts` are in a row menu
   and a menu by the search field.
+- **Built.**
+  - **The `⋯` button and its menu.** One `⋯` button and one menu for the
+    three pages, made from the sidebar's row menu (`row_menu_panel`,
+    `open_row_menu`, `dismiss_row_menu`) and its hover-or-focus button
+    (`settings::row_actions_button`, `settings::MenuEntry`). The button has
+    its space in the row always and only its opacity changes, so nothing
+    shifts. It is a tab stop named `Actions for <name>`, is drawn when its
+    row is hovered, when it has focus, and while its menu is open, and opens
+    its menu on a click, Return, or Space. Escape closes the menu alone and
+    returns focus to the button; choosing an entry closes the menu first, so
+    an entry that opens a field or a sheet has the last word on focus. An
+    entry that was a disabled button is a disabled entry. A click on a menu
+    that hangs past the Settings panel does not close Settings. Tab moves
+    through the entries; the sidebar's menu has no arrow keys, so neither
+    does this.
+  - **Machines.** The row is the name, its address line, and `⋯`. `Use` is
+    gone: the machine menu at the top of the sidebar lists every saved
+    machine in every state the button had (connected, not yet connected,
+    connecting, a failed switch with `Retry`, and a window whose host is
+    gone with `Reconnect`), and choosing the machine that is being
+    connected to from another row cancels that switch, as the button did.
+    `Rename…`, `Edit connection…`, and `Remove…` (still asked first, in the
+    row) are in the menu for a saved machine other than this Mac and are
+    held while a switch is in progress, as they were. `Tint: None` and the
+    eight swatches are in every machine's menu. The row keeps the tint
+    in view: its swatch before the name, and `· <Name> tint` on the address
+    line, which is also the accessible text. The intro is one line.
+  - **Providers.** A row keeps `Sign in` and `API key`, the controls that
+    start a sign-in; `Sign out`, `Check`, `Edit`, and `Remove` are in its
+    menu, with the names they had (`Sign out: <provider>`). A row with
+    nothing to move has no `⋯`. `Reload providers` is a palette entry,
+    listed while the host is connected and the host can reload. It stays on
+    the page, beside `Add endpoint`, only after the list failed to load. The
+    intro is one line, and still says the host keeps the credentials.
+    `Find a provider` shows when the host's list has more than 8 providers.
+    The count is of the whole list, not of the rows shown or matched, so
+    the field neither appears nor goes while someone types or filters; if a
+    reload shortens the list to 8 or fewer, the field and its text go
+    together and nothing is filtered by text no one can see.
+  - **Keyboard.** A row is its title, its key control, and `⋯`, whose menu
+    holds `Clear` (held for a shortcut that keeps focus movement
+    reachable) and `Reset` (held until the shortcut differs from its
+    default). `Reset all shortcuts` is in a `⋯` menu in the search row.
+    Opening any of these menus ends a recording in progress, since a
+    recording takes every key.
+  - **Exception: the search row's `⋯`.** The step wanted each `⋯` to wait
+    for a hover or focus. This one is drawn at rest: it is the only route to
+    `Reset all shortcuts`, and there is one of it on the page, so it is not
+    repeated chrome.
+  - **Exception: a custom endpoint's row.** The step wanted each row to keep
+    a main control. Its `Check`, `Edit`, and `Remove` all moved and it has
+    no sign-in or key to enter, so its row is its name, its state, and `⋯`.
+  - **Exception: a row's own focus.** The step wanted the `⋯` button drawn
+    when its row has keyboard focus. A Settings row is not itself a tab stop;
+    its controls are. The button is drawn on hover, while it has focus,
+    and while its menu is open, and it is the next Tab stop after the row's
+    own control, so it is on screen as soon as Tab reaches it.
 - **Done when** every moved button is reachable by keyboard from its row,
   the `⋯` button shows on hover and on focus, and each row shows its main control and the `⋯` button.
 

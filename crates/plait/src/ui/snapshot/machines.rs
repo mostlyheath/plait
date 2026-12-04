@@ -11,7 +11,7 @@ fn open(h: &mut Harness) {
 }
 
 /// Adds the workstation machine to preferences and returns its id.
-fn workstation(h: &mut Harness) -> plait_client::machines::MachineId {
+pub(super) fn workstation(h: &mut Harness) -> plait_client::machines::MachineId {
     let mut id = None;
     h.update(|p, _, _| {
         let added = p
@@ -102,7 +102,7 @@ fn connected(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
-fn scenes() -> [Scene; 20] {
+fn scenes() -> [Scene; 21] {
     use plait_client::machine_add::Reached;
     [
         (
@@ -221,13 +221,7 @@ fn scenes() -> [Scene; 20] {
             |h| {
                 workstation(h);
             },
-            &[
-                "Use workstation",
-                "Rename workstation…",
-                "Edit the connection to workstation…",
-                "Remove workstation…",
-                "Add machine…",
-            ],
+            &["Actions for workstation", "Add machine…"],
         ),
         (
             "machines-rename",
@@ -259,7 +253,7 @@ fn scenes() -> [Scene; 20] {
                 let id = workstation(h);
                 h.update(|p, _, _| p.machines.connecting = Some(id));
             },
-            &["Use workstation"],
+            &["Actions for workstation"],
         ),
         (
             "machines-failed",
@@ -272,7 +266,7 @@ fn scenes() -> [Scene; 20] {
                     ))
                 });
             },
-            &["Use workstation"],
+            &["Actions for workstation"],
         ),
         (
             "machines-install",
@@ -360,18 +354,40 @@ fn scenes() -> [Scene; 20] {
             "machines-tints",
             tinted_machines,
             &[
-                "Tint for This Mac",
-                "Tint for This Mac: None",
-                "Tint for workstation: Teal",
-                "Tint for build: Orange",
-                "Tint for build: Stone",
+                "Actions for This Mac",
+                "Actions for workstation",
+                "Actions for build",
+            ],
+        ),
+        (
+            "machines-row-menu",
+            |h| {
+                tinted_machines(h);
+                h.update(|p, window, cx| {
+                    p.open_settings_menu(
+                        format!(
+                            "settings:machine:{}",
+                            p.preferences.value.machines.list()[1].id.as_str()
+                        ),
+                        window,
+                        cx,
+                    )
+                });
+            },
+            &[
+                "Rename workstation…",
+                "Edit the connection to workstation…",
+                "Remove workstation…",
+                "Tint for workstation: None",
+                "Tint for workstation: Teal, current",
+                "Tint for workstation: Stone",
             ],
         ),
     ]
 }
 
 /// Two tinted machines and this Mac with none.
-fn tinted_machines(h: &mut Harness) {
+pub(super) fn tinted_machines(h: &mut Harness) {
     use plait_client::machine_tint::Tint;
     let workstation = workstation(h);
     h.update(|p, _, _| {
@@ -425,13 +441,13 @@ fn a_tint_is_chosen_in_settings_and_marks_the_window() {
         tinted_machines(&mut h);
         capture_both(&mut h, &format!("machines-tints-{suffix}"));
 
-        // Choose a swatch for this Mac by pointer, then take it away.
+        // Choose a swatch for this Mac by pointer from its row menu, then take it away.
         let press = |h: &mut Harness, label: &str| {
             let at = h
                 .draw_a11y()
                 .nodes
                 .into_iter()
-                .find(|n| n.role == Role::RadioButton && n.label.as_deref() == Some(label))
+                .find(|n| n.role == Role::Button && n.label.as_deref() == Some(label))
                 .unwrap_or_else(|| panic!("{label} is offered"))
                 .bounds
                 .center();
@@ -440,17 +456,26 @@ fn a_tint_is_chosen_in_settings_and_marks_the_window() {
         let local = |p: &super::super::Plait| p.preferences.value.machines.list()[0].tint;
         #[cfg(debug_assertions)]
         {
+            press(&mut h, "Actions for This Mac");
             press(&mut h, "Tint for This Mac: Purple");
-            h.update(|p, _, _| assert_eq!(local(p), Some(Tint::Purple)));
-            // The chosen swatch is named in words beside the row.
+            h.update(|p, _, _| {
+                assert_eq!(local(p), Some(Tint::Purple));
+                assert!(p.navigation.menu.is_none(), "choosing closes the menu");
+            });
+            // The chosen tint is named in words on the row.
             assert!(h.draw_a11y().nodes.iter().any(|n| {
-                n.path.contains("machine-tint-name") && n.value.as_deref() == Some("Purple")
+                n.path.contains("machine-address")
+                    && n.value
+                        .as_deref()
+                        .is_some_and(|v| v.contains("Purple tint"))
             }));
+            press(&mut h, "Actions for This Mac");
             press(&mut h, "Tint for This Mac: None");
             h.update(|p, _, _| {
                 assert_eq!(local(p), None);
                 assert_eq!(p.machine_tint(), None);
             });
+            press(&mut h, "Actions for This Mac");
             press(&mut h, "Tint for This Mac: Teal");
         }
         h.update(|p, window, cx| {
