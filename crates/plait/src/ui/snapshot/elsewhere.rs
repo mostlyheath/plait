@@ -749,7 +749,7 @@ fn a_draft_chooses_its_machine() {
         });
         capture_both(&mut h, &format!("draft-moved-machine-{suffix}"));
 
-        // With one saved machine, `Runs on` is the label it always was.
+        // With one saved machine the header names it, and the box does not.
         h.update(|p, _, cx| {
             p.preferences.value.machines = Default::default();
             p.machines.active = p.preferences.value.machines.list()[0].id.clone();
@@ -758,7 +758,7 @@ fn a_draft_chooses_its_machine() {
         let frame = h.draw_a11y();
         assert!(!frame.nodes.iter().any(|n| n.path.contains("draft-machine")));
         assert!(
-            frame
+            !frame
                 .nodes
                 .iter()
                 .any(|n| n.path.contains("message-box-machine"))

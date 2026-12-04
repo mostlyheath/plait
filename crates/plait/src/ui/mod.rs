@@ -1149,8 +1149,14 @@ impl Plait {
                 self.measure_tabs(window);
             }
             let title = self.header_title();
-            header = if self.tabs.model.active().is_some() && self.panels.viewport >= 760. {
-                header.child(self.checkout_context(Some(title), cx).flex_1().min_w_0())
+            header = if self.tabs.model.active().is_some()
+                && self.panels.viewport >= checkout_chips::HEADER_CHIPS_VIEWPORT
+            {
+                header.child(
+                    self.checkout_context(Some(title), true, cx)
+                        .flex_1()
+                        .min_w_0(),
+                )
             } else {
                 // A narrow header drops the project and branch and keeps the machine.
                 header

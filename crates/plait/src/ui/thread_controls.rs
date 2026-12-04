@@ -444,7 +444,17 @@ impl Plait {
                         .children(notices),
                 )
             });
-        if self.host.thread.selected.is_some() && self.preferences.value.shows_thread_tabs() {
+        let chips = if self.host.thread.selected.is_some() && !self.draft.open {
+            super::checkout_chips::box_chips(
+                self.preferences.value.shows_thread_tabs(),
+                self.panels.viewport,
+            )
+        } else {
+            super::checkout_chips::BoxChips::None
+        };
+        if chips == super::checkout_chips::BoxChips::None {
+            message_box
+        } else {
             column()
                 .id("message-box-with-environment")
                 .w_full()
@@ -452,9 +462,11 @@ impl Plait {
                 .mx_auto()
                 .gap_1()
                 .child(message_box)
-                .child(self.checkout_context(None, cx))
-        } else {
-            message_box
+                .child(self.checkout_context(
+                    None,
+                    chips == super::checkout_chips::BoxChips::All,
+                    cx,
+                ))
         }
     }
 
@@ -511,6 +523,12 @@ impl Plait {
             .usage
             .as_ref()
             .and_then(|u| ContextUsage::new(u, model));
+        // Below the sand level context use is not drawn; the model's hover
+        // text and accessible description carry it instead.
+        let quiet_usage = usage
+            .as_ref()
+            .filter(|usage| !usage.shown_in_box())
+            .map(|usage| usage.label.clone());
         let harness = self.thread_harness_line();
         let pi = harness_of(snapshot) == HarnessId::Pi;
         // A harness thread runs under the harness's own mode; Plait's approvals are Pi's.
@@ -541,11 +559,22 @@ impl Plait {
                     // Give the permission mode its natural width before fitting the model.
                     .when(compact, |el| el.flex_1())
                     .when(reason.is_none(), |el| {
-                        let name = model_name.clone();
-                        el.tooltip(move |_, cx| cx.new(|_| TextTooltip(name.clone())).into())
+                        let tip = match &quiet_usage {
+                            Some(usage) => format!("{model_name}. {usage}"),
+                            None => model_name.clone(),
+                        };
+                        el.tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.clone())).into())
                     })
                     .aria_label(format!("Change thread model: {model_name}"))
-                    .aria_description(reason.unwrap_or("Choose a model for the next run."))
+                    .aria_description(match &quiet_usage {
+                        Some(usage) => format!(
+                            "{} {usage}.",
+                            reason.unwrap_or("Choose a model for the next run.")
+                        ),
+                        None => reason
+                            .unwrap_or("Choose a model for the next run.")
+                            .to_owned(),
+                    })
                     .child(
                         div()
                             .min_w_0()
@@ -595,9 +624,10 @@ impl Plait {
                     .into_any_element(),
             );
         }
-        left.push(self.runs_on_label());
         let mut right = Vec::new();
-        if let Some(usage) = &usage {
+        // Context use is drawn from the sand level up, at the end of its row
+        // beside Send; below it, the model's hover text says it.
+        if let Some(usage) = usage.as_ref().filter(|usage| usage.shown_in_box()) {
             let detail = usage.detail.clone();
             let tint = match usage.pressure {
                 ContextPressure::Normal => colors().muted,
@@ -639,7 +669,7 @@ impl Plait {
             );
         }
         if self.workspace.thread_controls.usage_open
-            && let Some(usage) = usage
+            && let Some(usage) = usage.filter(|usage| usage.shown_in_box())
         {
             notices.push(
                 div()
@@ -1330,8 +1360,8 @@ fn harness_mark(id: HarnessId, label: SharedString, tip: SharedString) -> Contro
         .audited()
         .tooltip(move |_, cx| cx.new(|_| TextTooltip(hover.to_string())).into())
         .map(|el| match harness_logo(id) {
-            Some(logo) => el.child(logo.text_color(rgb(colors().muted))),
-            None => el.child(label),
+            Some(logo) => el.child(logo.text_color(rgb(colors().subtle))),
+            None => el.child(div().text_color(rgb(colors().subtle)).child(label)),
         })
 }
 

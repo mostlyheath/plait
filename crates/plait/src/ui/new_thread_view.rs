@@ -31,11 +31,8 @@ impl Plait {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let project = self.active_project();
-        let detail = format!(
-            "It starts in {} on {} when you send its first message. Nothing is created before then.",
-            project.name, project.machines[0].name
-        );
+        // The project and machine are named by the chips; only this is not.
+        let detail = "Nothing is created until you send.";
         let composer = self.draft.composer.clone();
         let main = column()
             .flex_1()
@@ -86,6 +83,16 @@ impl Plait {
             || SharedString::from(harness.label()),
             |row| row.name.clone(),
         );
+        // A harness with no Permissions chip carries what protects the checkout.
+        let protection = self
+            .harness_row(harness)
+            .filter(|row| harness != HarnessId::Pi && row.modes.is_empty())
+            .map(|row| row.protection.trim())
+            .filter(|protection| !protection.is_empty());
+        let harness_tip = format!(
+            "The agent harness that runs the thread. A thread stays in the harness it starts in.{}",
+            protection.map_or_else(String::new, |protection| format!(" {protection}"))
+        );
         let chips = row()
             .flex_wrap()
             .flex_1()
@@ -115,8 +122,7 @@ impl Plait {
                     None,
                     harness_logo(harness).map(|logo| logo.text_color(rgb(colors().muted))),
                     harness_name.clone(),
-                    "The agent harness that runs the thread. A thread stays in the harness it starts in."
-                        .into(),
+                    harness_tip.into(),
                     locked,
                 )
                 .aria_label(format!("Harness: {harness_name}"))
@@ -189,32 +195,14 @@ impl Plait {
         if let Some(chip) = self.draft_permissions(cx) {
             left.push(chip.into_any_element());
         }
-        left.push(self.draft_machine_control(cx));
-        let mut notices = Vec::new();
-        // A harness that lists no modes has no Permissions chip to carry
-        // what protects the checkout, so it is said inside the box.
-        // Setup, creation, a failure, or the isolation choice comes first,
-        // as it did when this was one status line under the box.
-        let quiet = self.server_setup_line(cx).is_none()
-            && !self.draft_pending()
-            && self.draft.error.is_none()
-            && !self.draft_isolation_choice();
-        if quiet
-            && let Some(row) = self
-                .harness_row(harness)
-                .filter(|row| harness != HarnessId::Pi && row.modes.is_empty())
-            && !row.protection.is_empty()
-        {
-            notices.push(
-                tag("draft-protection", row.protection.clone(), colors().subtle)
-                    .line_height(px(16.))
-                    .into_any_element(),
-            );
+        // One saved machine is named by the header; the control is the picker.
+        if self.preferences.value.machines.list().len() > 1 {
+            left.push(self.draft_machine_control(cx));
         }
         MessageBoxParts {
             left,
             right: Vec::new(),
-            notices,
+            notices: Vec::new(),
         }
     }
 
