@@ -487,35 +487,6 @@ impl Plait {
         self.sheet_width() - review < 600.
     }
 
-    /// `Runs on <machine>` in the settings row: a label, not a control. It
-    /// gives up its words, then its width, before any control shortens.
-    pub(super) fn runs_on_label(&self) -> AnyElement {
-        let name = self.machine_name();
-        let label = plait_client::machine::runs_on(&name, self.compact_thread_controls());
-        let summary = self.machine_summary();
-        row()
-            .id("message-box-machine")
-            .h(px(24.))
-            .px(px(7.))
-            .gap(px(5.))
-            .min_w(px(26.))
-            .flex_shrink(8.)
-            .overflow_hidden()
-            .text_color(rgb(colors().muted))
-            .role(Role::Label)
-            .aria_label(format!("Runs on {summary}"))
-            .audited()
-            .tooltip(move |_, cx| cx.new(|_| TextTooltip(format!("Runs on {summary}"))).into())
-            .child(
-                icon("machine")
-                    .size(px(12.))
-                    .flex_shrink_0()
-                    .text_color(rgb(self.machine_tint().unwrap_or(colors().subtle))),
-            )
-            .child(div().min_w_0().truncate().child(label))
-            .into_any_element()
-    }
-
     pub(super) fn thread_message_box_parts(&self, cx: &mut Context<Self>) -> MessageBoxParts {
         let Some(snapshot) = &self.host.thread.snapshot else {
             return MessageBoxParts::default();

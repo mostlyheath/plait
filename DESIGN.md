@@ -2237,8 +2237,7 @@ Views: Files tab, History tab, Worktrees, Graph.
   Hints.
 
 - **Built.**
-  - **Files.** The two Files views, the full-width one and the panel's, draw
-    the same function, so one change covers both. The header holds the file's
+  - **Files.** The header holds the file's
     name, its folder, the note when there is one, and `Editor`. The line
     count and size are the name's hover text and its accessible label. `Find` is `Cmd-F` (View menu, palette) and
     acts when the panel is the focused pane, as it always has by key. `Open

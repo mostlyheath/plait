@@ -393,9 +393,7 @@ impl Plait {
 
     /// Reread the open file if its size or time changed. Cheap: one stat.
     pub(super) fn check_file(&mut self, cx: &mut Context<Self>) {
-        if self.workspace.tab != Workspace::Files
-            && !self.shows_kind(plait_client::panes::PaneKind::Files)
-        {
+        if !self.shows_kind(plait_client::panes::PaneKind::Files) {
             return;
         }
         if let (Some(key), Some(path)) =
@@ -850,7 +848,6 @@ impl Plait {
             };
         }
         match self.workspace.tab {
-            Workspace::Files => Some(FindIn::File),
             Workspace::Conversation if self.host.thread.selected.is_some() => {
                 Some(FindIn::Conversation)
             }

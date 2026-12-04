@@ -372,13 +372,9 @@ impl Plait {
         )
     }
 
-    /// `Runs on <machine>` in a draft's message box. With more than one
-    /// machine saved it is a control that lists them; with one it is the
-    /// label it is everywhere else.
+    /// `Runs on <machine>` in a draft's message box: a control that lists the
+    /// saved machines. The box draws it only when there is more than one.
     pub(super) fn draft_machine_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.preferences.value.machines.list().len() < 2 {
-            return self.runs_on_label();
-        }
         let name = self.machine_name();
         let label = plait_client::machine::runs_on(&name, self.compact_thread_controls());
         let summary = self.machine_summary();
