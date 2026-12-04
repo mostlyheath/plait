@@ -328,6 +328,35 @@ fn graph_hides_without_capability_and_draws_cards_and_draft_detail() {
             .any(|node| node.path.contains("graph-draft-delete"))
     );
 
+    // The tab says Graph, Cmd-R reads again, and the node count is a Show switch.
+    for gone in ["graph-heading", "graph-refresh", "graph-count"] {
+        assert!(
+            !frame.nodes.iter().any(|node| node.path.contains(gone)),
+            "{gone} is not drawn by default"
+        );
+    }
+    h.update(|p, _, cx| {
+        let mut shown = p.preferences.value.shown();
+        shown.counts_and_hints = true;
+        p.preferences.value.set_shown(shown);
+        cx.notify();
+    });
+    let counted = h.draw_a11y();
+    counted.assert_no_duplicates("graph-counts-and-hints");
+    assert!(
+        counted
+            .nodes
+            .iter()
+            .any(|node| node.path.contains("graph-count")),
+        "the node count shows under Counts and Hints"
+    );
+    h.update(|p, _, cx| {
+        let mut shown = p.preferences.value.shown();
+        shown.counts_and_hints = false;
+        p.preferences.value.set_shown(shown);
+        cx.notify();
+    });
+
     h.capture("graph-selected");
     h.update(|p, window, cx| {
         use crate::ui::{tab_lifecycle::Intent, tabs::TabNavigation};

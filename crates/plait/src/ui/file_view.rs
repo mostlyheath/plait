@@ -11,6 +11,7 @@ use super::{
     palette::{Item, Options, Palette},
     text_field::{TextField, TextFieldEvent},
     theme::*,
+    thread_controls::TextTooltip,
     ways_out,
 };
 use gpui::{prelude::*, *};
@@ -747,11 +748,23 @@ impl Plait {
             .border_b_1()
             .border_color(rgb(colors().border))
             .child(
+                // The line count and size are said on hover and to a screen
+                // reader.
                 div()
+                    .id("file-name")
+                    .role(Role::Label)
+                    .aria_label(match &summary {
+                        Some(summary) => format!("{name}, {summary}"),
+                        None => name.clone(),
+                    })
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(name),
+                    .when_some(summary.clone(), |el, summary| {
+                        el.tooltip(move |_, cx| cx.new(|_| TextTooltip(summary.clone())).into())
+                    })
+                    .child(name)
+                    .audited(),
             )
             .child(
                 div()
@@ -768,28 +781,12 @@ impl Plait {
                     .clone()
                     .map(|note| tag("file-viewer-note", note, colors().amber)),
             )
-            .children(summary.map(|summary| tag("file-viewer-summary", summary, colors().subtle)))
-            .child(
-                button("file-find", "Find")
-                    .disabled(viewer.opened.is_none())
-                    .on_activate(cx, |this, window, cx| this.open_find(window, cx)),
-            )
-            .child(
-                button("file-quick-open", "Open File…")
-                    .on_activate(cx, |this, window, cx| this.quick_open(window, cx)),
-            )
             .child(ways_out::editor_button(
                 "file-editor",
                 &display,
                 self.shortcut_aria("file.open_in_editor"),
                 self.host_is_local(),
                 false,
-                cx,
-            ))
-            .child(ways_out::finder_button(
-                "file-finder",
-                &display,
-                self.host_is_local(),
                 cx,
             ));
         let body = match (&viewer.error, viewer.opened.as_deref(), viewer.loading) {

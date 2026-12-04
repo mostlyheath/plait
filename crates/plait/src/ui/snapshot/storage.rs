@@ -92,7 +92,7 @@ fn storage_controls_remain_accessible_wide_and_narrow() {
                 choice as fn(&mut Harness),
                 &["Approve", "Seed · 2.4 GiB"][..],
             ),
-            ("storage-cold-fallback", cold, &["Cold"]),
+            ("storage-cold-fallback", cold, &[]),
             ("storage-seeding", seeding, &["Skip"]),
         ] {
             let mut h = Harness::new(&repo, None, width, height);
@@ -108,6 +108,17 @@ fn storage_controls_remain_accessible_wide_and_narrow() {
                             .iter()
                             .any(|n| n.label.as_deref() == Some(*required)),
                         "{name} missing {required} at {width}"
+                    );
+                }
+                // Warm or Cold is on hover, and in the description of the
+                // word under the worktree's name, which takes focus.
+                if name == "storage-cold-fallback" {
+                    assert!(
+                        frame.nodes.iter().any(|n| n
+                            .description
+                            .as_deref()
+                            .is_some_and(|text| text.contains("Build cache cold"))),
+                        "{name} does not say the cache is cold at {width}"
                     );
                 }
             }

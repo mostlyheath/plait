@@ -56,7 +56,7 @@ default. Source is the existing highlighted viewer.
   anchors (`other.md#setup`), using GitHub's anchor rules. Web links open in
   the browser.
 - **Find your way:** an **Outline** of the document's headings, **Find**
-  (`Cmd-F`) across rendered text, and **Check Links** for local links whose
+  (`Cmd-F`) across rendered text, and **Check Links** (File menu or palette) for local links whose
   file or heading is missing.
 
 Rendering runs on the background executor and is cached per file version.

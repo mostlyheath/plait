@@ -228,16 +228,6 @@ impl Plait {
         format!("Opens {}{line} {}", target.display, choice.describe())
     }
 
-    pub(super) fn finder_hover(&self) -> String {
-        if !self.host_is_local() {
-            return super::REMOTE_UNAVAILABLE.into();
-        }
-        self.way_out_target().map_or_else(
-            || NO_FILE.into(),
-            |target| format!("Shows {} in Finder", target.display),
-        )
-    }
-
     pub(super) fn open_in_editor(&mut self, cx: &mut Context<Self>) {
         if !self.host_is_local() {
             return self.way_out_failed(super::REMOTE_UNAVAILABLE.into(), cx);
@@ -398,25 +388,4 @@ pub(super) fn editor_button(
             cx.new(|_| TextTooltip(text)).into()
         })
         .on_activate(cx, |this, _, cx| this.open_in_editor(cx))
-}
-
-/// A control that shows the file on screen in Finder.
-pub(super) fn finder_button(
-    id: &'static str,
-    name: &str,
-    local: bool,
-    cx: &mut Context<Plait>,
-) -> super::theme::Control {
-    let plait = cx.weak_entity();
-    super::theme::button(id, "Finder")
-        .disabled(!local)
-        .aria_label(format!("Show {name} in Finder"))
-        .tooltip(move |_, cx| {
-            let text = plait
-                .upgrade()
-                .map(|plait| plait.read(cx).finder_hover())
-                .unwrap_or_default();
-            cx.new(|_| TextTooltip(text)).into()
-        })
-        .on_activate(cx, |this, _, cx| this.show_in_finder(cx))
 }

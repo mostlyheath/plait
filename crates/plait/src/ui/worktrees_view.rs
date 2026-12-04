@@ -73,7 +73,6 @@ pub(super) struct View {
     pub total: String,
     /// Logical bytes of the project's build seed, from the last full read.
     pub seed_bytes: Option<u64>,
-    pub largest: f32,
     pub words: Vec<&'static str>,
     pub openable: Vec<bool>,
     pub selected: usize,
@@ -132,7 +131,6 @@ impl View {
         self.ages.clear();
         self.total.clear();
         self.seed_bytes = None;
-        self.largest = 1.;
         self.words.clear();
         self.openable.clear();
         self.loading = false;
@@ -148,14 +146,6 @@ impl View {
             s.as_ref()
                 .is_none_or(|s| s.as_ref().map_or(true, |s| s.incomplete))
         });
-        self.largest = self
-            .sizes
-            .iter()
-            .filter_map(|s| s.as_ref().and_then(|s| s.as_ref().ok()))
-            .map(Size::total)
-            .max()
-            .unwrap_or(1)
-            .max(1) as f32;
         let measured = self.sizes.iter().any(|s| matches!(s, Some(Ok(_))));
         self.total = if self.sizes.iter().all(Option::is_none) {
             "Measuring".into()
@@ -240,6 +230,19 @@ fn size_label(size: Option<&Result<Size, String>>) -> String {
             if s.incomplete { "over " } else { "" },
             bytes(s.total())
         ),
+    }
+}
+/// The measured size told as source and build output, for hover and for a
+/// screen reader; the row itself shows only the total.
+fn size_split(size: Option<&Result<Size, String>>) -> String {
+    match size {
+        Some(Ok(s)) => format!(
+            "{} source · {} build output{}. Logical bytes, including private build cache. Shared Git storage excluded. Copy-on-write blocks may be shared; removing this worktree does not reclaim all these bytes.",
+            bytes(s.source),
+            bytes(s.build),
+            if s.incomplete { " · lower bound" } else { "" }
+        ),
+        other => size_label(other),
     }
 }
 pub(super) fn bytes(n: u64) -> String {
@@ -692,6 +695,11 @@ impl Plait {
                     && n > 0
                 {
                     facts.push(format!("{n} not pushed"));
+                }
+                if let Some(n) = row.preservation.exclusive
+                    && n > 0
+                {
+                    facts.push(format!("{n} kept only here"));
                 }
                 if let Some(label) = presentation::ancestry_label(&self.worktrees.graph.lanes[i]) {
                     facts.push(label.into());

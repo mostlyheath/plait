@@ -225,6 +225,57 @@ fn open_what_is_on_screen() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// The Files header holds the name and Editor. The line count and size sit in
+/// the name's description, and every other action is on its key.
+#[core::prelude::v1::test]
+fn files_header_holds_the_name_and_editor() {
+    if !isolated("ways_out::files_header_holds_the_name_and_editor") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-files-header-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let repository = fixture_repository(&scratch);
+    let long = (1..=200).map(|n| format!("line {n}\n")).collect::<String>();
+    std::fs::write(repository.join("src/long.txt"), long).unwrap();
+    let mut harness = Harness::new(&repository, None, 900., 600.);
+    harness.update(|plait, _, cx| plait.open_file("src/long.txt".into(), None, cx));
+    harness.draw();
+    let frame = harness.draw_a11y();
+    frame.assert_no_duplicates("files header");
+    for gone in [
+        "file-find",
+        "file-quick-open",
+        "file-finder",
+        "file-check-links",
+    ] {
+        assert!(
+            !frame.nodes.iter().any(|node| node.path.contains(gone)),
+            "{gone} should not be drawn"
+        );
+    }
+    assert!(
+        frame
+            .nodes
+            .iter()
+            .any(|node| node.path.contains("file-editor") && node.role == Role::Button)
+    );
+    let name = frame
+        .nodes
+        .iter()
+        .find(|node| node.path.contains("file-name"))
+        .expect("the file name");
+    let label = name.label.as_deref().unwrap_or_default();
+    assert!(label.starts_with("long.txt, 200 lines · "), "{label}");
+    // The keys that replaced the buttons.
+    harness.keystroke("cmd-f");
+    harness.update(|plait, _, _| assert!(plait.workspace.file_viewer.find.open));
+    harness.keystroke("escape");
+    harness.keystroke("cmd-p");
+    harness.update(|plait, _, _| assert!(plait.overlay.is_some()));
+    drop(harness);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 #[core::prelude::v1::test]
 fn settings_save_only_a_usable_command() {
     if !isolated("ways_out::settings_save_only_a_usable_command") {

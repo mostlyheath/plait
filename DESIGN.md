@@ -548,9 +548,10 @@ switcher, and Work view.
     tab opens on `Uncommitted`.
   - Timings (`9 patch lines · 19 ms`) show only with diagnostics on.
 - **Files** and **History** follow the rules of the views of the same name,
-  drawn at panel width: Files is the read-only viewer with Open File…, Find,
-  and the handoffs; History is the commit list above the selected commit's
-  patch.
+  drawn at panel width: Files is the read-only viewer, its header holding the
+  name, the folder, and `Editor`, with Open File…, Find, and Show in Finder on
+  their keys, menus, and the palette; History is the commit list above the
+  selected commit's patch.
 - **Keys and focus.** Find acts on the panel when focus is in it, otherwise
   on the conversation. Focus Next Pane and Focus Previous Pane
   (`pane.next`, `pane.previous`) move between the conversation and the
@@ -1060,7 +1061,8 @@ and creating with a first run are built; `starting from` is planned.
 ## Other views — Built
 
 - Worktrees uses a branch graph with neutral lanes and nodes, state colours,
-  readable branch and thread labels, and a detail pane. Place detail beside
+  readable branch and thread labels, and a detail pane (no heading of its own;
+  the tab says Worktrees). Place detail beside
   the graph when wide and below it when narrow. Name unknown or bounded
   measurements rather than displaying a false zero.
 - Linear issues, as built.
@@ -2234,6 +2236,46 @@ Views: Files tab, History tab, Worktrees, Graph.
 - Graph: the heading and `Refresh` go; the node count is under Counts and
   Hints.
 
+- **Built.**
+  - **Files.** The two Files views, the full-width one and the panel's, draw
+    the same function, so one change covers both. The header holds the file's
+    name, its folder, the note when there is one, and `Editor`. The line
+    count and size are the name's hover text and its accessible label. `Find` is `Cmd-F` (View menu, palette) and
+    acts when the panel is the focused pane, as it always has by key. `Open
+    File…` is `Cmd-P`. `Show in Finder` is in the File menu and the palette,
+    and works on the same file as `Editor`. `Check Links` is in the File menu
+    and the palette, where it is off with its reason unless a rendered
+    document is open; the action now also does nothing in Source, where its
+    results could not be seen. The empty "No file open" view keeps its
+    `Open File…` button, the one thing to do there.
+  - **History.** The branch row is gone. The header names the branch from
+    760 wide (unless thread tabs replace it), and an open thread's message box
+    does beside the panel. Where neither does (a panel that fills the sheet,
+    or no thread open, in a window under 760 wide or with thread tabs), the
+    list keeps its branch row.
+  - **Worktrees.** The heading and `Refresh` are gone; the view keeps an
+    accessible name. `Refresh Git Status` (`Cmd-R`, palette) already reads the
+    worktrees when they are on screen. `N changed`, `N not pushed`, and `N
+    kept only here` are in the head row's label (the last is new there, when
+    above zero); the detail's counts line is gone, and the full counts stay in
+    the hover text of the word under the title (`Removable`, or the host's
+    reason), with build output and `Warm` or `Cold`. The size bar is Cut: the
+    split of source and build output is the hover text of the size on each
+    head row. Everything that moved to hover is also in an accessible
+    description, of the head row or of the word. A tooltip does not open on
+    keyboard focus, so a sighted keyboard user does not see these; neither
+    gets a tab stop of its own for text that would not show. The sort
+    buttons, the `branch · from base` line, and commit rows draw in the subtle
+    tone; the selected sort is told by the stronger text, not a fill. `Open`,
+    `Finder`, `Terminal`, and `Remove` stay as buttons: the detail has no menu
+    to move them to, and `Show in Finder` acts on the open file, not on a
+    worktree.
+  - **Graph.** The heading and `Refresh` are gone; `Cmd-R` and the palette read
+    the graph again, as they did for the worktrees. The node count draws
+    under Counts and Hints. The strip holding `N unlinked` and `Showing first
+    500` draws only when one of them is true, so a graph with nothing to say
+    has no empty band. It sits at the foot, so it appears or goes when a read
+    changes those two without moving anything above it.
 - **Done when** each header above holds only what the lines leave; every
   removed action is still in the palette or on its key; each hover item also
   shows on keyboard focus.
