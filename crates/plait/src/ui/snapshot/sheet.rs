@@ -249,7 +249,7 @@ fn switcher_at_236(h: &mut Harness, name: &str) {
     h.update(move |p, _, _| p.preferences.value.sidebar_width = saved);
 }
 
-fn update_offer() -> super::super::update::UpdateState {
+pub(super) fn update_offer() -> super::super::update::UpdateState {
     super::super::update::UpdateState::Available(Arc::new(Offer {
         version: Version::parse("1.2.3").unwrap(),
         manifest: Manifest {
@@ -1065,7 +1065,8 @@ fn update_button_opens_about_settings_and_closes_machine_menu() {
         super::settings_modal::click(&mut h, f32::from(update.x), f32::from(update.y));
         h.update(|p, _, _| {
             assert!(p.settings_open);
-            assert_eq!(p.settings_tab, SettingsTab::About);
+            // The foot line holds the update on every page.
+            assert_eq!(p.settings_tab, SettingsTab::NewThreads);
             assert!(p.navigation.menu.is_none());
         });
         assert!(h.draw_a11y().has_node(Role::Button, |n| {

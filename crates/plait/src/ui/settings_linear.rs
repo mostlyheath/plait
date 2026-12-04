@@ -1,4 +1,4 @@
-//! Settings → Linear: the host's Linear sign-in. The key goes to the host once;
+//! Settings → Providers: the host's Linear sign-in. The key goes to the host once;
 //! the field is cleared as it is sent, and nothing here keeps or shows it.
 use super::{Plait, settings, text_field::TextField, theme::*};
 use gpui::{prelude::*, *};
@@ -64,7 +64,7 @@ impl Plait {
     pub(super) fn sync_linear_settings(&mut self, cx: &mut Context<Self>) {
         let showing = self.settings_open
             && self.settings_page == settings::SettingsPage::Application
-            && self.settings_tab == settings::SettingsTab::Linear;
+            && self.settings_tab == settings::SettingsTab::Providers;
         let project = self.linear_team_page();
         if self.linear.account.connect(self.host.connection.epoch) || !showing {
             self.clear_linear_field(cx);
@@ -330,7 +330,7 @@ impl Plait {
             .child(
                 tag(
                     "linear-intro",
-                    "Browse a project's Linear issues and start threads from them. The host keeps the key and makes every Linear request; Plait does not show the key again after you save it.",
+                    "Browse a project's Linear issues and start threads from them. The host keeps the key.",
                     colors().muted,
                 )
                 .line_height(px(18.)),
@@ -403,9 +403,13 @@ impl Plait {
         );
     }
 
-    fn open_linear_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_linear_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_page(Some(settings::SettingsPage::Application), window, cx);
-        self.settings_tab = settings::SettingsTab::Linear;
+        self.settings_tab = settings::SettingsTab::Providers;
+        // An open provider form would hide the Linear section.
+        self.close_provider_form(cx);
+        // Linear is the page's second item, below the providers.
+        self.settings_scroll.scroll_to_top_of_item(1);
         cx.notify();
     }
 

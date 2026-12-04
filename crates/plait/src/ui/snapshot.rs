@@ -78,6 +78,7 @@ mod quote_selection;
 mod running_mark;
 mod saved_work;
 mod settings_modal;
+mod settings_pages;
 mod sheet;
 mod showcase;
 mod sidebar;
@@ -2566,6 +2567,7 @@ fn walk(output: Option<&Path>) {
         step21::walk(&mut harness, &repository, suffix);
         settings_modal::walk(&mut harness, &repository, suffix);
         naming::walk(&mut harness, &repository, suffix);
+        settings_pages::walk(&mut harness, &repository, suffix);
         settings_walk(&mut harness, &repository, suffix);
         settings_controls_walk(&mut harness, &repository, suffix);
         mcp::mcp_walk(&mut harness, &repository, suffix);
@@ -3477,7 +3479,7 @@ fn draft_scenes_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.close_overlay(true, window, cx);
         plait.inject_harnesses(Some(sample_harnesses(
             "not_installed",
-            Some("Install Codex, or choose its executable in Settings → Agents."),
+            Some("Install Codex, or choose its executable in Settings → New threads."),
         )));
         plait.open_draft_harnesses(window, cx);
     });
@@ -3633,7 +3635,7 @@ fn sample_harnesses(state: &str, note: Option<&str>) -> plait_client::host::harn
 const NEWER: &str = "Newer than the 0.169.0 Plait was tested with. It should work; anything odd is worth reporting.";
 
 /// Version 4 harnesses: a Codex thread's composer line, model menu, and
-/// permissions, and Settings → Agents. The draft walk covers choosing one.
+/// permissions, and Settings → New threads. The draft walk covers choosing one.
 fn harnesses_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     use plait_client::host::{
         ThinkingLevel,
@@ -3705,7 +3707,7 @@ fn harnesses_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     harness.update(|plait, _, cx| {
         plait.inject_harnesses(Some(sample_harnesses(
             "signed_out",
-            Some("Sign in from Settings → Agents, or run `codex login` on this machine."),
+            Some("Sign in from Settings → New threads, or run `codex login` on this machine."),
         )));
         plait.sync_composer(cx);
         assert!(!plait.can_submit(), "a signed-out Codex cannot send");
@@ -3720,14 +3722,15 @@ fn harnesses_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         list.harnesses[1].installable = Some("0.169.0".into());
         plait.inject_harnesses(Some(list));
         plait.settings_open = true;
-        plait.settings_tab = SettingsTab::Agents;
+        plait.settings_tab = SettingsTab::NewThreads;
         plait.sync_composer(cx);
     });
+    harness.update(|plait, _, _| plait.settings_scroll.scroll_to_bottom());
     harness.capture(&format!("harness-install-{suffix}"));
     harness.update(|plait, _, cx| {
         let mut list = sample_harnesses(
             "signed_out",
-            Some("Sign in from Settings → Agents, or run `codex login` on this machine."),
+            Some("Sign in from Settings → New threads, or run `codex login` on this machine."),
         );
         list.harnesses[1].path =
             Some("/home/sample/.local/share/plait/tools/codex/0.169.0/bin/codex".into());
@@ -3741,14 +3744,14 @@ fn harnesses_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         // Codex is the default for new threads. In memory only.
         plait.preferences.value.default_harness = HarnessId::Codex;
         plait.settings_open = true;
-        plait.settings_tab = SettingsTab::Agents;
+        plait.settings_tab = SettingsTab::NewThreads;
+        plait.settings_scroll.set_offset(point(px(0.), px(0.)));
         plait.sync_composer(cx);
     });
-    harness.capture(&format!("harness-settings-{suffix}"));
-    // The default harness is a default for new threads, so it is under New threads.
-    harness.update(|plait, _, _| plait.settings_tab = SettingsTab::NewThreads);
     harness.capture(&format!("harness-default-{suffix}"));
-    harness.update(|plait, _, _| plait.settings_tab = SettingsTab::Agents);
+    // The agents are below the defaults on the same page.
+    harness.update(|plait, _, _| plait.settings_scroll.scroll_to_bottom());
+    harness.capture(&format!("harness-settings-{suffix}"));
     let forced = harness
         .window
         .update(&mut harness.cx, |plait, _, _| plait.themes.forced)
@@ -3778,6 +3781,7 @@ fn harnesses_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     });
     harness.capture(&format!("harness-settings-old-host-{suffix}"));
     harness.update(|plait, window, cx| {
+        plait.settings_scroll.set_offset(point(px(0.), px(0.)));
         plait.inject_harnesses(None);
         plait.preferences.value.default_harness = HarnessId::Pi;
         plait.show_settings(false, window, cx);
@@ -3852,7 +3856,7 @@ fn capture_both(harness: &mut Harness, name: &str) {
     });
 }
 
-/// Settings → Agents in both themes. In a narrow window the Claude Code entry
+/// Settings → New threads in both themes. In a narrow window the Claude Code entry
 /// sits below the window's height, so it is also captured scrolled to it.
 fn claude_settings(harness: &mut Harness, state: &str, suffix: &str) {
     capture_both(
@@ -3860,7 +3864,7 @@ fn claude_settings(harness: &mut Harness, state: &str, suffix: &str) {
         &format!("harness-settings-claude-{state}-{suffix}"),
     );
     if suffix == "narrow" {
-        harness.update(|plait, _, _| plait.settings_scroll.set_offset(point(px(0.), px(-400.))));
+        harness.update(|plait, _, _| plait.settings_scroll.scroll_to_bottom());
         capture_both(
             harness,
             &format!("harness-settings-claude-{state}-scrolled-{suffix}"),
@@ -3869,7 +3873,7 @@ fn claude_settings(harness: &mut Harness, state: &str, suffix: &str) {
     }
 }
 
-/// Claude Code: Settings → Agents before, during, and after setup, a Claude
+/// Claude Code: Settings → New threads before, during, and after setup, a Claude
 /// Code draft, and a Claude Code thread waiting for an approval.
 fn claude_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     use plait_client::host::{ThinkingLevel, harness::ThreadHarness};
@@ -3880,7 +3884,7 @@ fn claude_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         status.models.truncate(6);
         plait.inject_harnesses(Some(claude_harnesses("setup_required", Some(CLAUDE_SETUP))));
         plait.settings_open = true;
-        plait.settings_tab = SettingsTab::Agents;
+        plait.settings_tab = SettingsTab::NewThreads;
         plait.sync_composer(cx);
     });
     claude_settings(harness, "setup", suffix);
@@ -3969,7 +3973,7 @@ fn claude_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     capture_both(harness, &format!("draft-harnesses-claude-setup-{suffix}"));
     harness.update(|plait, window, cx| {
         plait.close_overlay(true, window, cx);
-        // Choosing it opens Settings → Agents, where the setup shows.
+        // Choosing it opens Settings → New threads, where the setup shows.
         plait.run_command(
             &plait.machines.active.clone(),
             super::commands::Command::SetUpHarness(HarnessId::Claude),
@@ -3978,7 +3982,7 @@ fn claude_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
             cx,
         );
         assert!(plait.settings_open);
-        assert_eq!(plait.settings_tab, SettingsTab::Agents);
+        assert_eq!(plait.settings_tab, SettingsTab::NewThreads);
         // The draft never moves to a harness that cannot start a thread.
         assert_eq!(plait.draft_harness(), HarnessId::Pi);
         plait.show_settings(false, window, cx);

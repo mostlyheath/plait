@@ -1,11 +1,13 @@
-//! Settings → Linear, with account state injected: no scene reaches Linear.
+//! Settings → Providers → Linear, with account state injected: no scene reaches Linear.
 use super::*;
 use plait_client::linear_settings::{Auth, Pending, TeamPending};
 
 fn open(h: &mut Harness) {
     h.update(|p, window, cx| {
         p.show_settings(true, window, cx);
-        p.settings_tab = SettingsTab::Linear;
+        p.settings_tab = SettingsTab::Providers;
+        // Linear is below the providers.
+        p.settings_scroll.scroll_to_top_of_item(1);
     });
     // The sync that runs on that change opens the key field.
     h.settle();
@@ -288,7 +290,7 @@ fn saving_clears_the_key_and_sign_out_waits_for_confirmation() {
     h.update(|p, _, cx| {
         let field = p.linear.field.clone().unwrap();
         field.update(cx, |field, cx| field.set_text("typed", cx));
-        p.settings_tab = SettingsTab::About;
+        p.settings_tab = SettingsTab::Keyboard;
     });
     h.settle();
     h.update(|p, _, cx| assert_eq!(p.linear.field.as_ref().unwrap().read(cx).text(), ""));

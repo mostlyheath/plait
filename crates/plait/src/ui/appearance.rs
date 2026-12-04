@@ -813,8 +813,8 @@ impl Plait {
         .detach();
     }
 
-    /// Settings → Appearance: light or dark, a theme for each, the themes
-    /// folder, and the code font.
+    /// Settings → Appearance: light or dark, a theme for each, and how turns
+    /// and reasoning are drawn. The rest is under Advanced.
     pub(super) fn theme_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let chosen = self.preferences.value.appearance;
         let mut choices = segmented();
@@ -838,13 +838,6 @@ impl Plait {
                     .on_activate(cx, move |this, _, cx| this.set_appearance(value, cx)),
             );
         }
-        let folder_note = match &self.themes.folder {
-            Some(folder) => format!(
-                "Add Base16 scheme files (.yaml) to {} and choose Reload. Hundreds are published at github.com/tinted-theming/schemes.",
-                super::theme::home_relative(folder)
-            ),
-            None => "No themes folder: the home directory is unknown.".into(),
-        };
         column()
             .gap_4()
             .child(super::settings::setting(
@@ -859,6 +852,25 @@ impl Plait {
                     .child(self.theme_list(true, cx))
                     .child(self.theme_list(false, cx)),
             )
+            // A scheme file that would not load is never folded away.
+            .children(self.themes.errors.iter().enumerate().map(|(index, error)| {
+                tag(("theme-error", index), error.clone(), colors().amber).line_height(px(16.))
+            }))
+            .child(self.turns_setting(cx))
+            .child(self.reasoning_setting(cx))
+    }
+
+    /// Advanced, in Appearance: the theme files, fonts, code size, and folding.
+    pub(super) fn appearance_advanced(&self, cx: &mut Context<Self>) -> Div {
+        let folder_note = match &self.themes.folder {
+            Some(folder) => format!(
+                "Add Base16 scheme files (.yaml) to {} and choose Reload. Hundreds are published at github.com/tinted-theming/schemes.",
+                super::theme::home_relative(folder)
+            ),
+            None => "No themes folder: the home directory is unknown.".into(),
+        };
+        column()
+            .gap_4()
             .child(
                 column()
                     .gap_2()
@@ -877,17 +889,11 @@ impl Plait {
                                 button("themes-reload", "Reload")
                                     .on_activate(cx, |this, _, cx| this.load_themes(cx)),
                             ),
-                    )
-                    .children(self.themes.errors.iter().enumerate().map(|(index, error)| {
-                        tag(("theme-error", index), error.clone(), colors().amber)
-                            .line_height(px(16.))
-                    })),
+                    ),
             )
             .child(self.interface_font_setting(cx))
             .child(self.code_font_setting(cx))
             .child(self.code_size_setting(cx))
-            .child(self.turns_setting(cx))
-            .child(self.reasoning_setting(cx))
             .child(self.fold_earlier_turns_setting(cx))
             .child(self.finished_work_setting(cx))
     }

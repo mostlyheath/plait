@@ -980,9 +980,6 @@ impl Plait {
                     .line_height(px(18.)),
                 );
             }
-            if in_use {
-                list = list.children(self.build_cache_line(cx));
-            }
         }
         let connecting = self.machines.connecting.as_ref().and_then(|id| {
             self.preferences
@@ -991,7 +988,7 @@ impl Plait {
                 .get(id)
                 .map(|m| m.name.clone())
         });
-        settings::section("Machines")
+        let section = settings::section("Machines")
             .child(
                 tag(
                     "machines-intro",
@@ -1017,7 +1014,17 @@ impl Plait {
                     button("add-machine", "Add machine…")
                         .on_activate(cx, |this, window, cx| this.open_add_machine(window, cx)),
                 ),
-            )
+            );
+        // Only a connected host that keeps build caches has anything to show.
+        let caches =
+            (self.host.connection.connected && self.host.connection.has_build_cache).then(|| {
+                self.advanced(
+                    settings::SettingsTab::Machines,
+                    |this, cx| this.build_cache_line(cx).unwrap_or_else(column),
+                    cx,
+                )
+            });
+        column().gap_4().child(section).children(caches)
     }
 }
 

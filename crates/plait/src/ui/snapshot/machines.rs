@@ -1292,6 +1292,19 @@ fn build_cache_line_is_capability_gated_and_confirms_clear() {
         );
         cx.notify();
     });
+    // Build caches are under Advanced, which starts closed.
+    let closed = h.draw_a11y();
+    closed.assert_no_duplicates("machines-build-cache-closed");
+    assert!(closed.has_node(Role::Button, |n| n.label.as_deref() == Some("Advanced")));
+    assert!(!closed.nodes.iter().any(|n| {
+        n.value
+            .as_deref()
+            .is_some_and(|v| v.starts_with("Build caches:"))
+    }));
+    h.update(|p, _, cx| {
+        p.settings_advanced.insert(SettingsTab::Machines);
+        cx.notify();
+    });
     let measuring = h.draw_a11y();
     measuring.assert_no_duplicates("machines-build-cache-measuring");
     assert!(

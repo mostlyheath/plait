@@ -198,6 +198,11 @@ pub struct Plait {
     settings_restore: Option<FocusHandle>,
     settings_project: Option<settings_project::ProjectSettings>,
     settings_tab: settings::SettingsTab,
+    /// The pages whose Advanced section is open. Never saved: every time
+    /// Settings opens, each one starts closed.
+    settings_advanced: std::collections::HashSet<settings::SettingsTab>,
+    /// A person asked for an update check, so its result is reported.
+    update_asked: bool,
     /// Shared by both pages: opening either starts it at the top.
     settings_scroll: ScrollHandle,
     keyboard: settings_keyboard::KeyboardState,
@@ -353,10 +358,7 @@ impl Plait {
             && (self.settings_page == settings::SettingsPage::Project
                 || matches!(
                     self.settings_tab,
-                    settings::SettingsTab::NewThreads
-                        | settings::SettingsTab::Providers
-                        | settings::SettingsTab::Linear
-                        | settings::SettingsTab::Agents
+                    settings::SettingsTab::NewThreads | settings::SettingsTab::Providers
                 ))
         {
             self.show_settings(false, window, cx);
@@ -436,6 +438,8 @@ impl Plait {
             settings_restore: None,
             settings_project: None,
             settings_tab: Default::default(),
+            settings_advanced: Default::default(),
+            update_asked: false,
             settings_scroll: ScrollHandle::new(),
             keyboard: Default::default(),
             editor_settings: Default::default(),
@@ -908,6 +912,8 @@ impl Plait {
         }
         if page.is_some() && !self.settings_open {
             self.settings_restore = window.focused(cx);
+            self.settings_advanced.clear();
+            self.machines.build_cache.confirm_clear = false;
         }
         self.navigation.menu = None;
         self.machines.rename = None;
@@ -933,6 +939,10 @@ impl Plait {
                 self.prepare_editor_settings(cx);
                 self.prepare_providers(cx);
                 self.load_naming_settings(cx);
+                // An install, sign-in, or update can change while the app is open.
+                if !cfg!(test) && self.host.connection.connected && self.host.protocol() >= 4 {
+                    self.refresh_harnesses(cx);
+                }
                 if self.settings_tab == settings::SettingsTab::Machines {
                     self.refresh_build_caches(cx);
                 }
@@ -1538,7 +1548,7 @@ impl Render for Plait {
                 this.show_project_settings(window, cx)
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
-                this.settings_tab = settings::SettingsTab::About;
+                // The foot line of every page shows the result.
                 this.show_settings(true, window, cx);
                 this.check_for_updates(false, cx);
             }))

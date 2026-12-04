@@ -2158,7 +2158,6 @@ impl Plait {
                         })
                         .on_activate(cx, |this, window, cx| {
                             this.navigation.menu = None;
-                            this.settings_tab = super::settings::SettingsTab::About;
                             this.show_settings(true, window, cx);
                         }),
                 )

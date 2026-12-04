@@ -1,6 +1,7 @@
-//! The application's Settings modal: host status first, then New threads,
-//! Providers, Linear, Agents, Keyboard, Editor, Appearance, and About. Only what applies to the
-//! whole app or host is here; a project's own settings have their own modal
+//! The application's Settings modal: six pages (New threads, Providers,
+//! Machines, Keyboard, Editor, Appearance), with the host's connection line
+//! only when it is not connected and one line at the foot for the build.
+//! Only what applies to the whole app or host is here; a project's own settings have their own modal
 //! (settings_project.rs), and a thread's are under its message box.
 
 use super::{
@@ -10,6 +11,7 @@ use super::{
     model_picker::{ModelPurpose, model_label},
     palette::{Item, Options, Palette},
     theme::*,
+    thread_controls::TextTooltip,
 };
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -25,47 +27,39 @@ pub(super) enum SettingsPage {
 }
 
 /// The application page's tabs, in the order they are drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum SettingsTab {
+    /// Defaults, the agents that can run a thread, and thread naming.
     #[default]
     NewThreads,
+    /// Model providers, and the host's Linear sign-in.
     Providers,
-    /// The host's Linear sign-in.
-    Linear,
     /// Which machine's host this window works with.
     Machines,
-    Agents,
     Keyboard,
     /// What Open in Editor and Open Terminal Here run.
     Editor,
     Appearance,
-    About,
 }
 
 impl SettingsTab {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::NewThreads,
         Self::Providers,
-        Self::Linear,
         Self::Machines,
-        Self::Agents,
         Self::Keyboard,
         Self::Editor,
         Self::Appearance,
-        Self::About,
     ];
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::NewThreads => "New threads",
             Self::Providers => "Providers",
-            Self::Linear => "Linear",
             Self::Machines => "Machines",
-            Self::Agents => "Agents",
             Self::Keyboard => "Keyboard",
             Self::Editor => "Editor",
             Self::Appearance => "Appearance",
-            Self::About => "About",
         }
     }
 }
@@ -177,20 +171,16 @@ fn state_line(id: impl Into<ElementId>, text: impl Into<SharedString>, tint: u32
 }
 
 impl Plait {
-    fn host_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The connection line. A connected host is the normal state and says
+    /// nothing here; the protocol number is in the foot line.
+    fn host_status(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.host.connection.connected && !self.host.connection.connecting {
+            return None;
+        }
         let (label, tint) = if self.host.connection.connecting {
             (
                 format!("Connecting to {}…", self.machine_label()),
                 colors().muted,
-            )
-        } else if self.host.connection.connected {
-            (
-                format!(
-                    "{} connected · protocol {}",
-                    self.machine_label(),
-                    self.host.protocol()
-                ),
-                colors().mint,
             )
         } else {
             (
@@ -198,64 +188,66 @@ impl Plait {
                 colors().amber,
             )
         };
-        column()
-            .gap_2()
-            .flex_shrink_0()
-            .px_3()
-            .py_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(colors().border))
-            .bg(rgb(colors().rail))
-            .child(
-                row()
-                    .justify_between()
-                    .child(row().child(dot(tint)).child(tag("settings-host-status", label, tint)))
-                    .child(
-                        row()
-                            .gap_1()
-                            .child(
-                                button("open-setup-guide", "Setup and recovery guide").on_activate(
-                                    cx,
-                                    |_, _, cx| {
-                                        cx.open_url(
-                                            "https://github.com/mostlyheath/plait/blob/main/docs/GUIDE.md",
-                                        );
-                                    },
+        Some(
+            column()
+                .gap_2()
+                .flex_shrink_0()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(colors().border))
+                .bg(rgb(colors().rail))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            row()
+                                .child(dot(tint))
+                                .child(tag("settings-host-status", label, tint)),
+                        )
+                        .child(
+                            row()
+                                .gap_1()
+                                .child(
+                                    button("open-setup-guide", "Setup and recovery guide")
+                                        .on_activate(cx, |_, _, cx| {
+                                            cx.open_url(
+                                                "https://github.com/mostlyheath/plait/blob/main/docs/GUIDE.md",
+                                            );
+                                        }),
+                                )
+                                .child(
+                                    toned_button("reconnect-host", "Reconnect", Tone::Filled)
+                                        .disabled(self.host.connection.connecting)
+                                        .when(!self.host.connection.connecting, |el| {
+                                            el.on_activate(cx, |this, window, cx| {
+                                                this.reconnect_host(window, cx)
+                                            })
+                                        }),
                                 ),
-                            )
-                            .child(
-                                toned_button("reconnect-host", "Reconnect", Tone::Filled)
-                                    .disabled(self.host.connection.connecting)
-                                    .when(!self.host.connection.connecting, |el| {
-                                        el.on_activate(cx, |this, window, cx| {
-                                            this.reconnect_host(window, cx)
-                                        })
-                                    }),
-                            ),
-                    ),
-            )
-            .children(self.server_setup_line(cx))
-            .when_some(
-                self.host
-                    .connection
-                    .error
-                    .clone()
-                    .filter(|_| !self.server_setup_visible()),
-                |el, error| {
-                    el.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(colors().red))
-                            .child(a11y_text("settings-host-error", error)),
-                    )
-                },
-            )
-            .when(!self.host.connection.connected, |el| {
-                el.child(note(
-                    "The installed host normally starts at login. Reconnect does not restart it. Closing Plait does not stop accepted work.",
-                ))
-            })
+                        ),
+                )
+                .children(self.server_setup_line(cx))
+                .when_some(
+                    self.host
+                        .connection
+                        .error
+                        .clone()
+                        .filter(|_| !self.server_setup_visible()),
+                    |el, error| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(colors().red))
+                                .child(a11y_text("settings-host-error", error)),
+                        )
+                    },
+                )
+                .child(note(
+                    "The installed host normally starts at login; Reconnect does not restart it.",
+                )),
+        )
     }
 
     /// How much of the host's catalog can be used, counted from its reply.
@@ -269,7 +261,7 @@ impl Plait {
         let signed_in = models.iter().filter(|model| model.authenticated);
         let usable = signed_in.clone().count();
         if usable == 0 {
-            return Some("No model is signed in. Open Providers to sign in; its models become available as soon as the host confirms.".into());
+            return Some("No model is signed in. Sign in below; its models become available as soon as the host confirms.".into());
         }
         let providers = |models: &mut dyn Iterator<Item = &plait_client::host::Model>| {
             models
@@ -285,47 +277,54 @@ impl Plait {
         ))
     }
 
-    /// Settings → New threads: what a new thread starts with, then what the
-    /// host's catalog offers.
-    fn new_thread_settings(&self, cx: &mut Context<Self>) -> Div {
-        column()
-            .gap_4()
-            .child(
-                section("Defaults")
-                    .child(self.default_harness_setting(cx))
-                    .when_some(
-                        self.preference_note(Some(PreferenceGroup::Agent)),
-                        |el, note| el.child(tag("defaults-agent-note", note, colors().subtle)),
-                    )
-                    .child(self.default_model_setting(cx))
-                    .child(self.default_thinking_setting(cx))
-                    .child(self.approval_setting(cx)),
-            )
-            .child(self.naming_settings(cx))
-            .child(self.catalog_settings())
+    /// Settings → New threads: what a new thread starts with, the agents
+    /// that can run it, how it is named, and under Advanced the rest.
+    fn new_thread_settings(&self, cx: &mut Context<Self>) -> [Div; 4] {
+        [
+            section("Defaults")
+                .child(tag(
+                    "defaults-thread-note",
+                    "Each thread can change these under its message box.",
+                    colors().subtle,
+                ))
+                .child(self.default_harness_setting(cx))
+                .when_some(
+                    self.preference_note(Some(PreferenceGroup::Agent)),
+                    |el, note| el.child(tag("defaults-agent-note", note, colors().subtle)),
+                )
+                .child(self.default_model_setting(cx))
+                .child(self.default_thinking_setting(cx))
+                .child(self.approval_setting(cx)),
+            self.harness_settings(cx),
+            self.naming_settings(cx),
+            self.advanced(
+                SettingsTab::NewThreads,
+                |this, cx| {
+                    column()
+                        .gap_4()
+                        .child(this.naming_model_settings(cx))
+                        .children(this.harness_path_settings(cx))
+                },
+                cx,
+            ),
+        ]
     }
 
-    /// How many models the host can use, and where sign-in answers go.
-    fn catalog_settings(&self) -> Div {
-        section("Models")
-            .when_some(self.catalog_summary(), |el, summary| {
-                el.child(tag("catalog-summary", summary, colors().subtle))
-            })
-            .child(tag(
-                "catalog-auth-note",
-                "Authentication stays on the host. Keys and sign-in answers entered here are sent once and never saved in desktop preferences.",
+    /// Providers: how many models the host can use, then the sign-in routes.
+    /// Authentication is said once, here.
+    pub(super) fn catalog_settings(&self) -> Vec<Div> {
+        let mut lines = Vec::new();
+        if let Some(summary) = self.catalog_summary() {
+            lines.push(tag("catalog-summary", summary, colors().subtle));
+        }
+        if let Some(note) = self.preference_note(Some(PreferenceGroup::Models)) {
+            lines.push(tag(
+                "catalog-preference-note",
+                format!("Favorites and recent models: {note}"),
                 colors().subtle,
-            ))
-            .when_some(
-                self.preference_note(Some(PreferenceGroup::Models)),
-                |el, note| {
-                    el.child(tag(
-                        "catalog-preference-note",
-                        format!("Favorites and recent models: {note}"),
-                        colors().subtle,
-                    ))
-                },
-            )
+            ));
+        }
+        lines
     }
 
     /// The default model. Choosing in the picker saves at once; the line
@@ -345,6 +344,10 @@ impl Plait {
         let can_choose = self.host.connection.connected && !self.host.connection.saving;
         let control = toned_button("choose-default-model", "", Tone::Filled)
             .aria_label(format!("Default model: {name}. Choose another…"))
+            .when_some(saved.map(model_label), |el, id| {
+                el.aria_description(id.clone())
+                    .tooltip(move |_, cx| cx.new(|_| TextTooltip(id.clone())).into())
+            })
             .gap_2()
             .max_w(px(320.))
             .child(div().min_w_0().truncate().child(name))
@@ -359,12 +362,9 @@ impl Plait {
             .gap_3()
             .child(setting(
                 "Default model for new threads",
-                "New threads start with this model. Choosing another saves it on the host at once. Existing threads are unchanged; their own model control changes them between runs.",
+                "Existing threads keep their own.",
                 control,
             ))
-            .when_some(saved, |el, choice| {
-                el.child(tag("default-model-label", model_label(choice), colors().muted))
-            })
             .when(!usable && self.host.connection.connected, |el| {
                 el.child(state_line(
                     "default-model-unusable",
@@ -384,7 +384,7 @@ impl Plait {
         let detail = if self.host.connection.connected && self.host.protocol() < 3 {
             "This host starts every thread with thinking off. Update the host to use this setting."
         } else {
-            "New threads start at this level, or the closest one their model offers. A thread's own level is under its message box."
+            "Or the closest level the model offers."
         };
         let control = toned_button("choose-default-thinking", "", Tone::Filled)
             .aria_label(format!(
@@ -490,56 +490,121 @@ impl Plait {
     }
 
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.settings_tab {
-            SettingsTab::NewThreads => self.new_thread_settings(cx).into_any_element(),
-            SettingsTab::Providers => self.provider_settings(cx).into_any_element(),
-            SettingsTab::Linear => self.linear_settings(cx).into_any_element(),
-            SettingsTab::Machines => self.machine_settings(cx).into_any_element(),
-            SettingsTab::Agents => self.harness_settings(cx).into_any_element(),
-            SettingsTab::Keyboard => self.keyboard_settings(cx).into_any_element(),
-            SettingsTab::Editor => self.editor_settings(cx).into_any_element(),
-            SettingsTab::Appearance => self.view_settings(cx).into_any_element(),
-            SettingsTab::About => self.build_details(cx).into_any_element(),
+        let mut page = page("settings-page").track_scroll(&self.settings_scroll);
+        page = match self.settings_tab {
+            // Items of the page, so a route to the agents can scroll to the second.
+            SettingsTab::NewThreads => page.children(self.new_thread_settings(cx)),
+            // Linear is its own item of the page, so a route to it can scroll there.
+            SettingsTab::Providers => page
+                .child(self.provider_settings(cx))
+                .when(!self.provider_form_only(), |el| {
+                    el.child(self.linear_settings(cx))
+                }),
+            SettingsTab::Machines => page.child(self.machine_settings(cx)),
+            SettingsTab::Keyboard => page.child(self.keyboard_settings(cx)),
+            SettingsTab::Editor => page.child(self.editor_settings(cx)),
+            SettingsTab::Appearance => page.child(self.view_settings(cx)),
         };
         framed(
             self.settings_column(None)
-                .child(self.host_status(cx))
+                .children(self.host_status(cx))
                 .child(self.settings_tabs(cx))
-                .child(
-                    page("settings-page")
-                        .track_scroll(&self.settings_scroll)
-                        .child(body),
-                ),
+                .child(page)
+                .child(self.settings_foot(cx)),
         )
     }
 
-    /// Identifies the running build, so an installed update can be confirmed.
-    fn build_details(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Whether Providers shows only a sign-in or endpoint form.
+    fn provider_form_only(&self) -> bool {
+        self.providers.form.is_some() && self.harness_flow().is_none()
+    }
+
+    /// The one line at the foot of every page: the build, the host's protocol
+    /// while connected, the notices, and the update check.
+    fn settings_foot(&self, cx: &mut Context<Self>) -> Div {
         let revision = option_env!("PLAIT_BUILD_REVISION").unwrap_or("source build");
         let built = option_env!("PLAIT_BUILD_TIME")
             .map(|time| format!(" · built {time}"))
             .unwrap_or_default();
-        let host = if self.host.connection.connected {
-            format!("Host protocol {}", self.host.protocol())
+        let protocol = if self.host.connection.connected {
+            format!(" · protocol {}", self.host.protocol())
         } else {
-            "Host not connected".into()
+            String::new()
         };
-        section("About and updates")
+        row()
+            .flex_shrink_0()
+            .flex_wrap()
+            .justify_between()
+            .gap_x_4()
+            .child(tag(
+                "about-desktop-version",
+                format!(
+                    "Desktop {} · {revision}{built}{protocol}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                colors().subtle,
+            ))
             .child(
-                column()
+                row()
+                    .flex_wrap()
                     .gap_1()
-                    .child(tag(
-                        "about-desktop-version",
-                        format!("Desktop {} · {revision}{built}", env!("CARGO_PKG_VERSION")),
-                        colors().muted,
-                    ))
-                    .child(tag("about-host-protocol", host, colors().subtle)),
+                    .child(
+                        button("third-party-notices", "Third-party notices")
+                            .on_activate(cx, |this, window, cx| this.open_notices(window, cx)),
+                    )
+                    .child(self.update_controls(cx)),
             )
+    }
+
+    /// Whether `tab`'s Advanced section is open. Never saved.
+    fn advanced_open(&self, tab: SettingsTab) -> bool {
+        self.settings_advanced.contains(&tab)
+            // A path being typed is never folded out of sight.
+            || (tab == SettingsTab::NewThreads && self.harness_path_open())
+    }
+
+    /// `Advanced` at the foot of a page: closed every time Settings opens, and
+    /// the only thing it changes when opened is what is below it.
+    pub(super) fn advanced(
+        &self,
+        tab: SettingsTab,
+        body: impl FnOnce(&Self, &mut Context<Self>) -> Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.advanced_open(tab);
+        let toggle = button(("settings-advanced", tab as usize), "")
+            .aria_label("Advanced")
+            .aria_expanded(open)
+            .gap(px(6.))
+            .px(px(6.))
             .child(
-                button("third-party-notices", "Third-party notices")
-                    .on_activate(cx, |this, window, cx| this.open_notices(window, cx)),
+                icon(if open { "down" } else { "right" })
+                    .size(px(11.))
+                    .text_color(rgb(colors().muted)),
             )
-            .child(self.update_controls(cx))
+            .child("Advanced")
+            .on_activate(cx, move |this, _, cx| {
+                if open {
+                    this.settings_advanced.remove(&tab);
+                    // What is folded away cannot stay half-done.
+                    match tab {
+                        SettingsTab::NewThreads => this.cancel_harness_path(),
+                        SettingsTab::Machines => this.machines.build_cache.confirm_clear = false,
+                        _ => {}
+                    }
+                } else {
+                    this.settings_advanced.insert(tab);
+                }
+                cx.notify();
+            });
+        column()
+            .gap_3()
+            .flex_shrink_0()
+            .pt_4()
+            .border_t_1()
+            .border_color(rgb(colors().border))
+            .child(row().child(toggle))
+            .when(open, |el| el.child(body(self, cx)))
     }
 
     fn open_notices(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -567,36 +632,27 @@ impl Plait {
         .detach();
     }
 
-    fn view_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let hidden = self.preferences.value.hide_changed_files;
-        let mut choices = segmented();
-        for (index, (label, value)) in [("Show", false), ("Hide", true)].into_iter().enumerate() {
-            choices = choices.child(
-                segment(("changed-files", index), label, value == hidden)
-                    .role(Role::RadioButton)
-                    .aria_toggled(if value == hidden {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    })
-                    .aria_label(format!("Changed files above the message box: {label}"))
-                    .on_activate(cx, move |this, _, cx| {
-                        this.set_changed_files_hidden(value, cx)
-                    }),
-            );
-        }
-        section("Appearance")
-            .child(self.thread_tabs_setting(cx))
-            .child(self.theme_settings(cx))
-            .child(setting(
-                "Changed files above the message box",
-                "Files the thread wrote that are not committed yet, with lines added and removed. Click one to see it in Changes.",
-                choices,
-            ))
-            .when_some(
-                self.preference_note(Some(PreferenceGroup::View)),
-                |el, note| el.child(tag("appearance-preference-note", note, colors().subtle)),
+    /// Settings → Appearance. Whether changed files show above the message
+    /// box is View → Toggle Changed Files, not a setting here.
+    fn view_settings(&self, cx: &mut Context<Self>) -> Div {
+        column()
+            .gap_4()
+            .child(
+                section("Appearance")
+                    .child(self.thread_tabs_setting(cx))
+                    .child(self.theme_settings(cx))
+                    .when_some(
+                        self.preference_note(Some(PreferenceGroup::View)),
+                        |el, note| {
+                            el.child(tag("appearance-preference-note", note, colors().subtle))
+                        },
+                    ),
             )
+            .child(self.advanced(
+                SettingsTab::Appearance,
+                |this, cx| this.appearance_advanced(cx),
+                cx,
+            ))
     }
 
     pub(super) fn set_changed_files_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
@@ -637,24 +693,21 @@ impl Plait {
         }
         let detail = if self.host.connection.connected && self.host.protocol() < 2 {
             "This host asks before every edit and command. Update the host to use Automatic."
+        } else if ask {
+            "Each edit and command waits for Allow once."
         } else {
             // Settings describes no one project, the open one included.
-            plait_client::host::policy::approval_detail(ask)
+            "Runs without asking, within each project's settings. Applies from your next message."
         };
         let harness_modes = self.harness_rows().iter().any(|row| !row.modes.is_empty());
         column()
             .gap_3()
             .child(setting("Default for edits and commands", detail, choices))
-            .child(tag(
-                "approval-thread-override-note",
-                "A thread can choose its own from the run settings under its message box.",
-                colors().subtle,
-            ))
             .when(harness_modes, |el| {
                 el.child(
                     tag(
                         "approval-harness-scope-note",
-                        "These apply to Pi threads. A thread in another harness uses that harness's own permissions, chosen under its message box and in Settings → Agents.",
+                        "These apply to Pi threads. Codex and Claude Code use their own permissions, set below.",
                         colors().subtle,
                     )
                     .line_height(px(16.)),

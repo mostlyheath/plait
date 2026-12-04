@@ -34,7 +34,7 @@ the same format as `update-host.json`, each with its own build ID.
 ## Agent CLIs on a host
 
 Pi is part of the host, so a new machine can run threads with a provider key
-or sign-in alone. For Codex and Claude Code, **Settings → Agents** shows each
+or sign-in alone. For Codex and Claude Code, **Settings → New threads** shows each
 one's state on the connected machine:
 
 - **Not installed · Install.** The host installs the version Plait is tested

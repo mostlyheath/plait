@@ -17,7 +17,7 @@
   host). `linear_update_issue_state`, `linear_create_issue`,
   `linear_update_issue` and `linear_read_image` are modelled for the desktop;
   `linear_post_comment` and `linear_get_write` are not modelled yet.
-- **Desktop sign-in and project team (Settings → Linear, Project settings →
+- **Desktop sign-in and project team (Settings → Providers, Project settings →
   Linear).** Save, replace, and sign out of the host's Linear key, and link a
   project to one Linear team, with the state models in
   `plait-client::linear_settings`.
