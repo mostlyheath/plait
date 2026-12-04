@@ -2717,6 +2717,25 @@ Views: none in particular; the words across the app and the guide.
   and no bold lead-in on every bullet.
 - No behavior changes, and nothing is claimed that the docs or the code do
   not already say.
+- **Built.**
+  - **README.** A title, two sentences on what Plait is, the conversation
+    picture, the system requirement, the DMG link and the Terminal install
+    command, and four links: the guide, the documentation index, Contributing,
+    and the security policy. It is about 125 words outside the code block.
+  - **Where the rest went.** How it works, What you get, Get started, and
+    the install notes were already in the guide (Install and updates,
+    Machines, Models, providers, agents, and approvals, Changes, History,
+    Files, and Worktrees, Turn records, review, and undo, Linear), the
+    architecture page, and the walkthrough. The four extra pictures moved into
+    the guide beside Approvals and command safety, Changes, History, Files,
+    and Worktrees, Worktrees, and Settings. The not-an-IDE sentence moved to
+    the top of the guide, and the note that Undo does not record ignored
+    directories, nested repositories, or submodules, to Undo a run. The license
+    notes for GPUI, Base16, and Stillwater moved to Originality and licenses in
+    Contributing. Status points to Releasing, Verification, and Roadmap.
+  - **Dropped.** The claims that several machines in one sidebar is next (the
+    guide says the sidebar lists them) and that Plait is used daily to build
+    itself. The checkout watcher claim is already in Architecture.
 - **Done when** the README is under 200 words outside its code block, every
   link in it resolves, and each thing it used to say is on a page it links to.
 

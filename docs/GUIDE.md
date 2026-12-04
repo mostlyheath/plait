@@ -2,6 +2,8 @@
 
 Plait is a native Mac app (Apple Silicon, macOS 15 or later) for working with coding agents through a separate host process. Closing or updating the app never stops accepted work. The bundle declares macOS 15, while packaging CI runs on macOS 26; older-system runtime acceptance is not yet complete.
 
+Plait is not an IDE: no editor, embedded terminal, merge, or rebase. Files are read-only, and Open in Editor or Terminal uses the commands you choose in **Settings → Editor**.
+
 ## Install and updates
 
 Download the **DMG** from [GitHub Releases](https://github.com/mostlyheath/plait/releases), open it, and drag **Plait** into **Applications**. Open Plait from Applications; on first launch it sets up its local host automatically. You need Git and a model provider account. No Xcode, Rust, or separate Node installation is required; the host bundles pinned Node **26.12.0** and its runtime.
@@ -214,6 +216,8 @@ so naming continues when the desktop closes.
 
 ### Approvals and command safety
 
+![A thread waiting for approval to run cargo test in the command sandbox](images/approval.png)
+
 - **Pi threads:** Choose **Ask each time** or **Automatic** in **Settings → New threads**, or override per thread in the message box. In **Ask** mode, every file edit and command waits for your decision in an approval card drawn in the message box's place (**Allow once** `Cmd-Option-Y`, **Deny once** `Cmd-Option-period`, acting only when the card is visible in conversation). The card asks the question, gives the host's summary first, then the exact call. A call that is only a plain one-line command is shown as the command; any other call is shown as the host sent it. Nothing is folded behind a control, but a long call scrolls inside its box. Choose **Reply instead** below the card to show the message box beneath it for that approval; any unsent draft stays intact while the box is hidden and after the approval is answered. In both modes, Pi's file tools refuse to modify pre-existing dirty files.
   - **Commands policy** (**Project settings → Commands**): **Trusted** (default) runs commands as your user with network and full checkout access. On macOS, **Sandboxed** runs commands offline with read-only checkout access and a private per-thread cache (sandboxed projects always ask approval before MCP tool calls, though an enabled local MCP server still runs as a local process). Archiving a thread removes its private build cache once no run or command in it is active (and unarchiving recreates it on demand); across threads, the host caps idle build caches at the smaller of 20 GB or 10% of the store volume's free space, evicting the oldest-used idle caches first. Linux hosts support trusted commands only; Linux command sandboxing is planned ([LINUX-SANDBOX.md](LINUX-SANDBOX.md)).
 - **Codex and Claude Code threads:** Use the harness's own permission modes (defaults in **Settings → New threads**, per-thread under **Permissions**):
@@ -222,6 +226,8 @@ so naming continues when the desktop closes.
   - Harness permission requests appear as one-shot Plait approval cards. Plait's pre-existing dirty-file guard does not block Codex or Claude Code edits (approval cards list dirty paths as a warning). If the harness's own configuration overrides the chosen mode, an amber notice inside the message box says so.
 
 ## Changes, History, Files, and Worktrees
+
+![The Changes view with four staged files and the diff of src/client.rs, ready to commit](images/changes.png)
 
 Git operations run on the machine that owns the checkout. On a remote machine, that machine's host executes every Git read and write (`git_read` / `git_write`) using its own Git configuration, hooks, and credentials (your Mac's SSH agent is not forwarded). On this Mac, Git currently runs locally and moving local Git and file reads through this Mac's host with a checkout watcher is planned ([Host-first Plait](HOST-FIRST.md)). All Git reads are hardened (no optional locks, external diff, textconv, or filters); explicit writes run under the checkout lease and are refused while a thread is writing there.
 
@@ -234,6 +240,8 @@ In a thread header, **Commit…** (drawn as an outline) opens **Changes → Unco
 - **External handoffs** (this Mac only): **Open in Editor** (`Cmd-Option-E`, or `Cmd-K`) opens the active file in Files or Changes at its current/picked line (Changes has no button for it); **Show in Finder** (File menu or palette) reveals it; **Open Terminal Here** (`Cmd-Option-T`) opens the checkout folder. Configure them in **Settings → Editor** using macOS's default app/Terminal or a single-line custom command with `{file}`, `{line}`, and `{project}` placeholders. Custom commands do not run through a shell (`$`, `~`, and globs stay literal), so pass full executable paths for binaries outside `/usr/bin` and `/bin`.
 
 ### Worktrees
+
+![The Worktrees tab with four branches, thread states, storage sizes, and the selected checkout's removal details](images/worktrees.png)
 
 Open a project's **Worktrees** tab from its sidebar menu, **File → Worktrees**, the command palette, or the worktree control in a thread’s message box. The graph draws the main checkout's branch as the trunk and each worktree as a lane (capped at 300 commits), showing thread state, uncommitted and unpushed counts, commits kept only there, and each lane's size (walks stop at 50,000 entries or 250 ms and show **over** when clipped). Hover over a lane's size to see source against build output, and over the word under the selected lane's name (**Removable**, or why not) to see its counts, its build output, and whether the build cache was warm or cold. **Refresh Git Status** (`Cmd-R`, or the palette) reads the worktrees again.
 
@@ -251,7 +259,7 @@ A closing line says how the turn ended, and for a failed turn what went wrong. *
 
 Click **Undo** on a run's closing line or press `Cmd-Option-U` (**Thread → Undo Last Turn**) in the visible conversation. Without a confirmation dialog, the host restores file contents, executable bits, and symlinks from the before-record and switches the line to **Undone** with **Redo**. Steering messages share their run's undo; queued follow-ups get their own.
 
-If any file changed after the run ended, Undo changes nothing and opens **Changed since this turn**, offering **Undo the rest** (restoring only unchanged paths) or **Cancel**. Undo does not restore Git history (`HEAD moved`), other file permissions, extended attributes, hard links, empty directories, or effects outside the checkout. A record marked **After restart** may include edits made while the host was down.
+If any file changed after the run ended, Undo changes nothing and opens **Changed since this turn**, offering **Undo the rest** (restoring only unchanged paths) or **Cancel**. Undo does not restore Git history (`HEAD moved`), other file permissions, extended attributes, hard links, empty directories, or effects outside the checkout. Ignored directories, nested repositories, and submodules are not recorded. A record marked **After restart** may include edits made while the host was down.
 
 ## Linear
 
@@ -280,6 +288,8 @@ An automation is a thread that the host runs on a schedule. The app does not nee
 - **Permissions:** saving an automation is consent to its scheduled runs exactly as shown. Pi runs use Automatic approval with the project's command policy and sandbox. Codex and Claude Code runs use the mode the automation names, under their own rules: Plait's approvals and sandbox do not cover them. Scheduled runs never commit, push or change settings. If the project or folder is moved or deleted, the automation pauses and says why until you fix it and press **Resume**.
 
 ## Settings
+
+![The sample thread in Plait Light](images/conversation-light.png)
 
 Press `Cmd-comma` (or **Plait → Settings…**) for application Settings, and open **Project settings…** from any project's sidebar **…** menu, **File → Project Settings…**, or the command palette. Opening Project settings from a sidebar project menu targets that project without switching the active thread underneath. Press `Escape`, **Done**, or click outside to close.
 
