@@ -14,6 +14,7 @@ wait in [changes/](changes/README.md) until a release collects them.
 - The message box says less: Runs on is gone from an open thread, context use shows only from 75%, and the machine, project, and branch sit under the box only where the header does not show them. A new thread says only that nothing is created until you send, and the changed-files strip drops the word Uncommitted.
 - A turn now says how it ended once, a failed turn keeps its error message on its closing line, and Undo on an earlier turn appears when you point at it or Tab to it. The step count and "no files changed" are under View → Show → Counts and Hints, and a loaded conversation no longer says "Beginning of conversation" at its top.
 - The Changes panel says less: the staging switch and Stage all or Unstage all appear only when they apply, the line-number hint shows once, results such as "Staged 1 file" leave after five seconds, and Discard turns red only when you point at it.
+- With the sidebar open, the header no longer repeats the machine and project the sidebar already shows; View → Show → Header Chips brings them back. The Working label appears in the header only when the end of the conversation is out of view, Commit… is outlined and hidden while the panel's own Commit button is on screen, and the panel closes from the header's panel button instead of a second close button.
 
 ## v0.1.0-preview.89
 
