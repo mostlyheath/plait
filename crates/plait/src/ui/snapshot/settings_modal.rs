@@ -64,7 +64,7 @@ fn routes_close_and_restore_focus_from_every_view() {
         Workspace::Files,
     ] {
         harness.update(|plait, window, cx| {
-            plait.workspace.tab = view;
+            plait.show_tab(view, window, cx);
             window.focus(&plait.focus, cx);
         });
         harness.draw();
@@ -72,7 +72,7 @@ fn routes_close_and_restore_focus_from_every_view() {
             harness.keystroke("cmd-,");
             harness.update(|plait, window, cx| {
                 assert!(plait.settings_open);
-                assert_eq!(plait.workspace.tab, view);
+                assert_eq!(plait.selected_view(), view);
                 assert!(plait.settings_focus.contains_focused(window, cx));
             });
             match route {
@@ -83,7 +83,7 @@ fn routes_close_and_restore_focus_from_every_view() {
             }
             harness.update(|plait, window, _| {
                 assert!(!plait.settings_open, "close route {route}");
-                assert_eq!(plait.workspace.tab, view);
+                assert_eq!(plait.selected_view(), view);
                 assert!(
                     plait.focus.is_focused(window),
                     "focus returns for route {route}"

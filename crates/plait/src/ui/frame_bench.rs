@@ -771,8 +771,8 @@ pub fn run() -> Vec<Row> {
     harness.update(|p, _, _| p.clear_turn_review());
 
     // b. History: 5,000 commits, an injected 20k-line patch.
-    harness.update(|plait, _, cx| {
-        plait.workspace.tab = Workspace::History;
+    harness.update(|plait, window, cx| {
+        plait.show_tab(Workspace::History, window, cx);
         plait.state.repository.data.commits.list = Load::Ready(commits(5_000));
         plait.state.repository.view.history.selected = Some(format!("{:040x}", 0));
         plait.state.repository.view.history.patch = Load::Ready(big_diff(20_000));

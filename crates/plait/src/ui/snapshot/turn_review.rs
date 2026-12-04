@@ -258,7 +258,7 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
         p.workspace.turn_review.current = true;
         p.sync_recorded_current(cx);
     });
-    h.capture(&format!("turn-current-staged-{suffix}"));
+    h.capture(&format!("turn-recorded-file-staged-{suffix}"));
     scene(h, repository, "ready", None);
     let snapshot = h
         .window
@@ -268,7 +268,7 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
             std::mem::replace(&mut p.state.repository.data.snapshot, Load::Loading)
         })
         .unwrap();
-    h.capture(&format!("turn-current-loading-{suffix}"));
+    h.capture(&format!("turn-recorded-status-loading-{suffix}"));
     h.window
         .update(&mut h.cx, |p, _, _| {
             p.state.repository.data.snapshot = snapshot

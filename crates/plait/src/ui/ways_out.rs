@@ -6,7 +6,7 @@
 //! does not wait for it: only a command that cannot start, or exits at once
 //! with an error, is reported, in the notice line.
 
-use super::{Plait, Workspace, file_view::line_height, theme::*, thread_controls::TextTooltip};
+use super::{Plait, file_view::line_height, theme::*, thread_controls::TextTooltip};
 use crate::handoff::{self};
 use gpui::{prelude::*, *};
 use plait_client::handoff::Launch;
@@ -123,10 +123,7 @@ impl Plait {
                 _ => None,
             };
         }
-        match self.workspace.tab {
-            Workspace::Files => self.files_target(),
-            Workspace::Conversation | Workspace::History | Workspace::Changes => None,
-        }
+        None
     }
 
     /// The file in Files, at the current find match, or else at the first

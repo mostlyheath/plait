@@ -1926,26 +1926,6 @@ impl Render for Plait {
                                         self.issues_tab(wide, cx)
                                     } else if self.graph_visible() {
                                         self.graph_view(wide, cx)
-                                    } else if self.plain_folder_open()
-                                        && matches!(self.workspace.tab, Workspace::History)
-                                    {
-                                        theme::column()
-                                            .flex_1()
-                                            .justify_center()
-                                            .items_center()
-                                            .child(theme::empty(
-                                                "Not a Git repository",
-                                                PLAIN_FOLDER,
-                                            ))
-                                            .into_any_element()
-                                    } else if self.workspace.tab == Workspace::History {
-                                        self.history_view(
-                                            self.workspace.sheet_body.size.width.into(),
-                                            cx,
-                                        )
-                                        .into_any_element()
-                                    } else if self.workspace.tab == Workspace::Files {
-                                        self.file_view(cx)
                                     } else if real {
                                         self.live_conversation(wide, window, cx).into_any_element()
                                     } else if drafting {
