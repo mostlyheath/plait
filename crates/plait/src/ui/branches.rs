@@ -11,7 +11,6 @@ use super::{
     commits::{age, now},
     palette::{Item, Options, Palette, Typed},
     theme::*,
-    thread_controls::{TextTooltip, locked},
 };
 use gpui::{prelude::*, *};
 use plait_client::{
@@ -102,56 +101,6 @@ impl Plait {
         self.branch_refusal()
             .map(|(short, _)| short.into())
             .or(note)
-    }
-
-    /// The branch name beside its icon, as a control that opens the branch
-    /// palette. Changes and the Git inspector share it. While a branch write
-    /// would be refused it stays readable in hint color, hover says why, and
-    /// pressing it opens the palette with the same reason.
-    pub(super) fn branch_control(
-        &self,
-        compact: bool,
-        branch: &str,
-        cx: &mut Context<Self>,
-    ) -> Control {
-        let blocker = self.branch_blocker();
-        let shortcut = self.shortcut_label("git.switch_branch");
-        let hover = match shortcut.as_str() {
-            "" => "Switch or create a branch".to_owned(),
-            keys => format!("Switch or create a branch  {keys}"),
-        };
-        let control = button(
-            if compact {
-                "inspector-branch"
-            } else {
-                "changes-branch"
-            },
-            "",
-        )
-        .h(px(24.))
-        .px_1()
-        .gap_1()
-        .min_w_0()
-        // Buttons keep their size; a long branch name truncates instead.
-        .flex_shrink(1.)
-        .text_size(px(13.))
-        .text_color(rgb(colors().text))
-        .aria_label(format!("Branch {branch}"))
-        .aria_description(blocker.unwrap_or("Switch to another branch or create one."))
-        .aria_keyshortcuts(self.shortcut_aria("git.switch_branch"))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(branch.to_owned()),
-        )
-        .child(icon("down").size(px(12.)))
-        .on_activate(cx, |this, window, cx| this.open_branches(false, window, cx));
-        match blocker {
-            Some(_) => locked(control, blocker),
-            None => control.tooltip(move |_, cx| cx.new(|_| TextTooltip(hover.clone())).into()),
-        }
     }
 
     /// Open the branch palette. `create` starts the selection on the Create

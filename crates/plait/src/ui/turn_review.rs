@@ -1,12 +1,5 @@
 //! Recorded Changes is bound to a record ID, independently of current Git state.
-use super::{
-    Plait, Workspace,
-    changes::DiffControls,
-    commands::Command,
-    palette::{Item, Options, Palette},
-    theme::*,
-    thread_controls::TextTooltip,
-};
+use super::{Plait, Workspace, changes::DiffControls, theme::*, thread_controls::TextTooltip};
 use gpui::{prelude::*, *};
 use plait_client::{
     history::records,
@@ -59,12 +52,7 @@ impl Plait {
         self.workspace.clear_turn_review();
     }
     pub(super) fn refresh_turn_review(&mut self, cx: &mut Context<Self>) {
-        if !self.tab_identity_current()
-            || !matches!(
-                self.workspace.tab,
-                Workspace::Conversation | Workspace::Changes
-            )
-        {
+        if !self.tab_identity_current() || self.workspace.tab != Workspace::Conversation {
             return;
         }
         if cfg!(test) && self.workspace.turn_review.target.is_none() {
@@ -85,10 +73,7 @@ impl Plait {
     fn pump_turn_review(&mut self, cx: &mut Context<Self>) {
         if self.workspace.turn_review.running
             || !self.workspace.turn_review.pending
-            || !matches!(
-                self.workspace.tab,
-                Workspace::Conversation | Workspace::Changes
-            )
+            || self.workspace.tab != Workspace::Conversation
         {
             return;
         }
@@ -111,8 +96,7 @@ impl Plait {
         let snapshot = self.state.repository.snapshot().ready().cloned();
         let history = self.host.thread.snapshot.clone();
         let task_stamp = stamp.clone();
-        let read_record = self.panel_kind() == Some(plait_client::panel::PanelKind::Changes)
-            || self.workspace.tab == Workspace::Changes;
+        let read_record = self.panel_kind() == Some(plait_client::panel::PanelKind::Changes);
         let client = self.host_client();
         let protocol = self.host.protocol();
         let task = cx.background_executor().spawn(async move {
@@ -214,8 +198,7 @@ impl Plait {
     ) {
         self.workspace.turn_review.running = false;
         if self.review_stamp().as_ref() != Some(&stamp) {
-            self.workspace.turn_review.pending = self.workspace.turn_review.target.is_some()
-                || self.workspace.tab == Workspace::Changes;
+            self.workspace.turn_review.pending = self.workspace.turn_review.target.is_some();
             self.pump_turn_review(cx);
             return;
         }
@@ -434,288 +417,6 @@ impl Plait {
                     .is_some_and(|c| c.path == file.path)
             })
     }
-    pub(super) fn recorded_current_message(&self) -> (&'static str, &str) {
-        use plait_client::state::Load;
-        match &self.state.repository.snapshot() {
-            Load::Empty | Load::Loading => (
-                "Reading diff…",
-                "The file preview is loading in the background.",
-            ),
-            Load::Error(error) => ("Unavailable", error),
-            Load::Ready(_) => (
-                "No current changes",
-                "This file has no current staged or unstaged changes.",
-            ),
-        }
-    }
-    pub(super) fn review_scope_text(&self) -> (String, String) {
-        if let Some(record) = &self.workspace.turn_review.record {
-            (record.label.clone(), record.detail.clone())
-        } else if self.workspace.turn_review.target.is_some() {
-            let detail = self
-                .workspace
-                .turn_review
-                .error
-                .as_ref()
-                .map(|e| e.1.clone())
-                .unwrap_or_else(|| {
-                    if self.workspace.turn_review.loading {
-                        "Reading this run's recorded changes from the host."
-                    } else {
-                        "Show this run's recorded changes."
-                    }
-                    .into()
-                });
-            ("Recorded".into(), detail)
-        } else {
-            (
-                "All changes".into(),
-                "Show all current staged and unstaged files in this checkout.".into(),
-            )
-        }
-    }
-    pub(super) fn review_scope_button(&self, cx: &mut Context<Self>) -> Control {
-        let (label, detail) = self.review_scope_text();
-        button("review-scope", "")
-            .aria_label(label.clone())
-            .h(px(28.))
-            .min_w_0()
-            .flex_shrink_1()
-            .aria_description(detail.clone())
-            .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.clone())).into())
-            .child(div().min_w_0().truncate().child(label))
-            .child(icon("down").size(px(12.)).flex_shrink_0())
-            .on_activate(cx, |this, window, cx| this.open_review_scopes(window, cx))
-    }
-    pub(super) fn open_review_scopes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(stamp) = self.review_stamp() else {
-            return;
-        };
-        let data = self.workspace.turn_records.data.clone();
-        let history = self.host.thread.snapshot.clone();
-        let task = cx.background_executor().spawn(async move {
-            let mut choices = Vec::new();
-            let mut newest: Vec<_> = data.iter().collect();
-            newest.sort_by_key(|r| std::cmp::Reverse(r.created_at));
-            for r in newest {
-                let original = if r.kind == host::RecordKind::Turn {
-                    r.id.clone()
-                } else {
-                    let mut at = r;
-                    let mut seen = std::collections::HashSet::new();
-                    while let Some(parent) = at
-                        .undoes
-                        .as_ref()
-                        .and_then(|id| data.iter().find(|r| &r.id == id))
-                    {
-                        if !seen.insert(parent.id.clone()) {
-                            break;
-                        }
-                        at = parent;
-                    }
-                    at.id.clone()
-                };
-                let next = Target {
-                    thread: stamp.thread.clone(),
-                    checkout: stamp.checkout.clone(),
-                    record: r.id.clone(),
-                    original,
-                    path: None,
-                };
-                if let Ok(mut record) = Record::prepare(&data, &next) {
-                    record.describe(&data, history.as_deref());
-                    let detail = review_picker_detail(&record);
-                    let label = if record.restored {
-                        "Restored"
-                    } else {
-                        "Original"
-                    };
-                    choices.push((label, detail, next));
-                }
-            }
-            (stamp, choices)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let (stamp, choices) = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.review_stamp().as_ref() != Some(&stamp) {
-                    return;
-                }
-                let mut items = vec![
-                    Item::new("all-changes", "All changes", Command::ReviewAll)
-                        .detail("Current staged and unstaged files"),
-                ];
-                items.extend(choices.into_iter().map(|(label, detail, target)| {
-                    Item::new(target.record.clone(), label, Command::ReviewRecord(target))
-                        .detail(detail)
-                }));
-                let palette = cx.new(|cx| {
-                    Palette::new(
-                        Options {
-                            name: "Changes scope".into(),
-                            placeholder: "Find a retained run…".into(),
-                            empty: "No retained runs.".into(),
-                            initial: None,
-                            mark: None,
-                            aside: None,
-                            note: None,
-                        },
-                        items,
-                        window,
-                        cx,
-                    )
-                });
-                this.present(palette, None, window, cx);
-            });
-        })
-        .detach();
-    }
-    pub(super) fn recorded_files(&self, cx: &mut Context<Self>) -> AnyElement {
-        let count = self
-            .workspace
-            .turn_review
-            .record
-            .as_ref()
-            .map_or(0, |r| r.files.len());
-        if count == 0 {
-            return div().flex_1().into_any_element();
-        }
-        uniform_list(
-            "recorded-files",
-            count,
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| {
-                        let file =
-                            &this.workspace.turn_review.record.as_ref().unwrap().files[index];
-                        let detail = file.detail.clone();
-                        nav_row(
-                            ("recorded-file", index),
-                            file.detail.clone(),
-                            this.workspace.turn_review.selected == Some(index),
-                        )
-                        .h(px(28.))
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            tag(
-                                "recorded-file-status",
-                                match file.label {
-                                    "Added" => "A",
-                                    "Deleted" => "D",
-                                    _ => "M",
-                                },
-                                colors().subtle,
-                            )
-                            .w(px(16.)),
-                        )
-                        .child(div().min_w_0().truncate().child(file.name.clone()))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .text_color(rgb(colors().subtle))
-                                .text_size(px(11.))
-                                .child(file.directory.clone()),
-                        )
-                        .child(
-                            tag("recorded-file-counts", file.counts.clone(), colors().subtle)
-                                .flex_shrink_0(),
-                        )
-                        .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.clone())).into())
-                        .on_activate(cx, move |this, window, cx| {
-                            this.select_recorded_file(index, window, cx)
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.workspace.file_scroll)
-        .flex_1()
-        .min_h_0()
-        .into_any_element()
-    }
-    pub(super) fn recorded_file_panel(&self, cx: &mut Context<Self>) -> Div {
-        column()
-            .flex_1()
-            .min_h_0()
-            .child(
-                column()
-                    .px_3()
-                    .pt_1()
-                    .pb_2()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .when_some(self.state.repository.snapshot().ready(), |el, snapshot| {
-                        el.child(
-                            row()
-                                .gap_1()
-                                .child(icon("branch").text_color(rgb(colors().muted)))
-                                .child(self.branch_control(false, &snapshot.branch, cx)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(colors().subtle))
-                                .truncate()
-                                .child(home_relative(&snapshot.root)),
-                        )
-                    }),
-            )
-            .child(self.review_scope_button(cx))
-            .child(self.recorded_files(cx))
-            .when(self.state.repository.snapshot().ready().is_some(), |el| {
-                el.child(self.commit_box(cx))
-            })
-            .child(
-                row()
-                    .h(px(36.))
-                    .px_2()
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(rgb(colors().border))
-                    .child(
-                        button("refresh-record", "Refresh")
-                            .aria_keyshortcuts("Meta+R")
-                            .on_activate(cx, |this, window, cx| {
-                                this.refresh(&super::Refresh, window, cx)
-                            }),
-                    )
-                    .child(key_hint("recorded-refresh-shortcut", "⌘R")),
-            )
-    }
-    pub(super) fn recorded_header(&self, cx: &mut Context<Self>) -> Div {
-        let path = self
-            .recorded_file()
-            .map_or("Recorded changes".into(), |f| f.display_path.clone());
-        row()
-            .min_h(px(44.))
-            .px_4()
-            .py(px(6.))
-            .flex_wrap()
-            .gap_2()
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(rgb(colors().border))
-            .child(
-                div()
-                    .min_w(px(96.))
-                    .flex_1()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(path),
-            )
-            .when_some(
-                self.recorded_file().filter(|f| {
-                    plait_client::markdown::document::markdown_path(&f.path) && f.label != "Deleted"
-                }),
-                |el, file| el.child(self.checkout_document_button(file.path.clone(), cx)),
-            )
-            .when(self.recorded_file().is_some(), |el| {
-                el.child(self.recorded_switch(cx))
-            })
-    }
     pub(super) fn recorded_switch(&self, cx: &Context<Self>) -> Div {
         segmented()
             .child(
@@ -859,9 +560,4 @@ impl Plait {
             .into_any_element()
         }
     }
-}
-
-pub(super) fn review_picker_detail(record: &Record) -> String {
-    // Scope rows have one fixed-height line; keep coverage searchable on it.
-    record.detail.lines().collect::<Vec<_>>().join(" · ")
 }

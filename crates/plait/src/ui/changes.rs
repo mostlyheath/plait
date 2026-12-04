@@ -1,4 +1,4 @@
-use super::{OpenRepository, Plait, Refresh, theme::*, thread_controls::TextTooltip};
+use super::{Plait, theme::*, thread_controls::TextTooltip};
 use gpui::{prelude::*, *};
 use plait_client::{
     git::WriteOp,
@@ -6,7 +6,7 @@ use plait_client::{
     patch::PatchRow,
     state::Load,
 };
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 /// Row height for diff lines and file headings: 9 points of leading over the
 /// code size (21 at 12, 22 at 13, 23 at 14) so 13- and 14-point faces fit
@@ -59,18 +59,6 @@ pub(super) struct DiffControls {
     pick: Option<Option<std::ops::RangeInclusive<usize>>>,
     /// Shown above the footer while lines are picked.
     bar: Option<AnyElement>,
-}
-
-/// One-letter state and its tint. The accessible name carries the full word.
-fn change_mark(label: &str) -> (&'static str, u32) {
-    match label {
-        "New" => ("N", colors().mint),
-        "Added" => ("A", colors().mint),
-        "Deleted" => ("D", colors().red),
-        "Conflict" => ("!", colors().red),
-        "Renamed" => ("R", colors().blue),
-        _ => ("M", colors().blue),
-    }
 }
 
 /// File name first, so truncation removes the directory before the name.
@@ -215,270 +203,7 @@ fn file_heading(line: usize, name: &Arc<str>, directory: &Arc<str>) -> AnyElemen
         .into_any_element()
 }
 
-fn split_path(change: &Change) -> (String, String) {
-    let display = change.display_path();
-    let path = Path::new(&display);
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    let parent = path
-        .parent()
-        .map(|parent| parent.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    match name {
-        Some(name) => (name, parent),
-        None => (display, String::new()),
-    }
-}
-
 impl Plait {
-    fn file_row(&self, index: usize, cx: &mut Context<Self>) -> Control {
-        let Some(snapshot) = self.state.repository.snapshot().ready() else {
-            return div().id(("file", index)).audited();
-        };
-        let change = &snapshot.changes[index];
-        let selected = self
-            .state
-            .repository
-            .selected_diff()
-            .as_ref()
-            .is_some_and(|key| key.file == index);
-        let mode = if change.unstaged() {
-            DiffMode::Unstaged
-        } else {
-            DiffMode::Staged
-        };
-        let label = change.label();
-        let (mark, tint) = change_mark(label);
-        let (name, parent) = split_path(change);
-        let group = SharedString::from(format!("file-row-{index}"));
-        nav_row(
-            ("file", index),
-            format!(
-                "{}, {}, {}{}",
-                change.display_path(),
-                label,
-                if change.staged() { "staged " } else { "" },
-                if change.unstaged() { "unstaged" } else { "" }
-            ),
-            selected,
-        )
-        .aria_selected(selected)
-        .group(group.clone())
-        .relative()
-        .rounded_none()
-        .px_3()
-        .child(
-            div()
-                .w(px(12.))
-                .flex_shrink_0()
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(tint))
-                .child(mark),
-        )
-        .child(
-            row()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().text_color(rgb(colors().text)).child(name))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(rgb(colors().subtle))
-                        .child(parent),
-                ),
-        )
-        .child(tag(
-            "file-change-location",
-            if change.staged() && change.unstaged() {
-                "index + worktree"
-            } else if change.staged() {
-                "index"
-            } else {
-                "worktree"
-            },
-            colors().subtle,
-        ))
-        // Anything left in the worktree stages; otherwise the row unstages.
-        // It overlays the state tag on hover, so the path keeps its width.
-        .child({
-            let stage = change.unstaged();
-            let verb = stage_verb(change, stage);
-            quiet_button(("file-stage", index), verb, group.clone())
-                .aria_label(format!("{verb} {}", change.display_path()))
-                .absolute()
-                .right(px(8.))
-                .bg(rgb(colors().panel))
-                .disabled(self.state.repository.write().busy())
-                .on_activate(cx, move |this, _, cx| {
-                    this.stage_change(index, stage, cx);
-                    cx.stop_propagation();
-                })
-        })
-        .on_click(cx.listener(move |this, _, window, cx| this.select_file(index, mode, window, cx)))
-    }
-
-    pub(super) fn file_panel(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        if !compact && self.workspace.turn_review.target.is_some() {
-            return self.recorded_file_panel(cx);
-        }
-        let repo = &self.state.repository;
-        let mut read = None;
-        let body = match &repo.snapshot() {
-            Load::Empty => empty(
-                "Choose a repository",
-                "Open a local Git working directory to inspect its changes.",
-            )
-            .into_any_element(),
-            Load::Loading => empty(
-                "Reading repository…",
-                "Git is running in the background. You can keep browsing threads.",
-            )
-            .into_any_element(),
-            Load::Error(error) => column()
-                .flex_1()
-                .items_center()
-                .child(empty("Cannot read repository", error.clone()))
-                .child(
-                    toned_button("choose-another", "Choose another repository…", Tone::Filled)
-                        .mb_4()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_repository(&OpenRepository, window, cx)
-                        })),
-                )
-                .into_any_element(),
-            Load::Ready(snapshot) => {
-                let count = snapshot.changes.len();
-                read = Some(snapshot.elapsed.as_millis());
-                column()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        column()
-                            .px_3()
-                            .pt_1()
-                            .pb_2()
-                            .gap_1()
-                            .flex_shrink_0()
-                            .child(
-                                // The control's own padding completes the gap after the icon.
-                                row()
-                                    .gap_1()
-                                    .child(icon("branch").text_color(rgb(colors().muted)))
-                                    .child(self.branch_control(compact, &snapshot.branch, cx))
-                                    .child(div().flex_1())
-                                    .child(tag(
-                                        if compact {
-                                            "inspector-changed-count"
-                                        } else {
-                                            "changes-changed-count"
-                                        },
-                                        format!(
-                                            "{} changed {}",
-                                            count,
-                                            if count == 1 { "file" } else { "files" }
-                                        ),
-                                        colors().subtle,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(colors().subtle))
-                                    .truncate()
-                                    .child(home_relative(&snapshot.root)),
-                            ),
-                    )
-                    .when(!compact, |el| el.child(self.review_scope_button(cx)))
-                    .child(if count == 0 && snapshot.plain {
-                        empty("Not a Git repository", super::PLAIN_FOLDER).into_any_element()
-                    } else if count == 0 {
-                        empty(
-                            "Working tree clean",
-                            "There are no staged, unstaged, or untracked changes.",
-                        )
-                        .into_any_element()
-                    } else {
-                        uniform_list(
-                            if compact {
-                                "inspector-files"
-                            } else {
-                                "changed-files"
-                            },
-                            count,
-                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                range
-                                    .map(|index| this.file_row(index, cx))
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(&self.workspace.file_scroll)
-                        .flex_1()
-                        .min_h_0()
-                        .into_any_element()
-                    })
-                    .into_any_element()
-            }
-        };
-        let ready = self.state.repository.snapshot().ready().is_some();
-        column()
-            .flex_1()
-            .min_h_0()
-            .child(body)
-            .when(!compact && ready, |el| el.child(self.commit_box(cx)))
-            .child(
-                row()
-                    .h(px(36.))
-                    .px_2()
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(rgb(colors().border))
-                    .child(
-                        button(
-                            if compact {
-                                "refresh-inspector"
-                            } else {
-                                "refresh-files"
-                            },
-                            "Refresh",
-                        )
-                        .aria_keyshortcuts("Meta+R")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.refresh(&Refresh, window, cx)),
-                        ),
-                    )
-                    .child(tag(
-                        if compact {
-                            "inspector-refresh-shortcut"
-                        } else {
-                            "changes-refresh-shortcut"
-                        },
-                        "⌘R",
-                        colors().subtle,
-                    ))
-                    .child(div().flex_1())
-                    .when_some(read, |el, elapsed| {
-                        el.child(
-                            tag(
-                                if compact {
-                                    "inspector-read-elapsed"
-                                } else {
-                                    "changes-read-elapsed"
-                                },
-                                format!("Read in {elapsed} ms"),
-                                colors().subtle,
-                            )
-                            .pr_1()
-                            .truncate(),
-                        )
-                    }),
-            )
-    }
-
     fn diff_header(&self, cx: &mut Context<Self>) -> Option<Div> {
         let repo = &self.state.repository;
         let key = repo.selected_diff()?;
@@ -1310,53 +1035,6 @@ impl Plait {
                 })
         }
     }
-
-    pub(super) fn changes(&self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        row()
-            .gap_0()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .child(
-                column()
-                    .w(px(if wide { 264. } else { 224. }))
-                    .flex_shrink_0()
-                    .pt_2()
-                    .border_r_1()
-                    .border_color(rgb(colors().border))
-                    .bg(rgb(colors().rail))
-                    .child(self.file_panel(false, cx)),
-            )
-            .child(column().flex_1().min_w_0().min_h_0().child(
-                if self.workspace.turn_review.target.is_some() && !self.recorded_current_available()
-                {
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .child(self.recorded_header(cx))
-                        .child(
-                            if self.workspace.turn_review.current && self.recorded_file().is_some()
-                            {
-                                let (label, detail) = self.recorded_current_message();
-                                empty(label, detail.to_owned()).into_any_element()
-                            } else {
-                                self.recorded_diff(cx)
-                            },
-                        )
-                        .into_any_element()
-                } else {
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .children(self.diff_header(cx))
-                        .child(self.diff_view(cx))
-                        .into_any_element()
-                },
-            ))
-            .into_any_element()
-    }
 }
 
 #[cfg(test)]
@@ -1390,8 +1068,7 @@ pub(super) fn assert_hunk_action_font(plait: &Plait, cx: &mut Context<Plait>, ex
 
 #[cfg(test)]
 mod tests {
-    use super::{change_mark, split_path, stage_verb};
-    use crate::ui::theme::colors;
+    use super::stage_verb;
     use plait_client::model::Change;
     use std::path::PathBuf;
 
@@ -1402,35 +1079,6 @@ mod tests {
             index: b' ',
             worktree: b'M',
         }
-    }
-
-    #[test]
-    fn file_name_leads_and_directory_follows() {
-        assert_eq!(
-            split_path(&change("crates/plait/src/main.rs")),
-            ("main.rs".into(), "crates/plait/src".into())
-        );
-        assert_eq!(
-            split_path(&change("README.md")),
-            ("README.md".into(), String::new())
-        );
-        // Control characters stay escaped, as in the accessible name.
-        assert_eq!(
-            split_path(&change("notes/a\nb.md")),
-            ("a\\nb.md".into(), "notes".into())
-        );
-    }
-
-    #[test]
-    fn every_change_label_has_a_distinct_mark() {
-        let marks = ["New", "Added", "Modified", "Deleted", "Renamed", "Conflict"]
-            .map(|label| change_mark(label).0);
-        for (index, mark) in marks.iter().enumerate() {
-            assert!(!marks[..index].contains(mark), "{mark} repeats");
-        }
-        assert_eq!(change_mark("New").1, colors().mint);
-        assert_eq!(change_mark("Conflict").1, colors().red);
-        assert_eq!(change_mark("Modified").1, colors().blue);
     }
 
     #[test]

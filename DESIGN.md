@@ -2190,11 +2190,11 @@ Views: Changes, in the panel.
   turn` keeps its own count, which is a different number.
 - A Markdown file has one `Open` button. Files opens it in the view
   remembered for that file, and has `Rendered` and `Source`.
-- The older full-width Changes view is Cut. No route in the app presents it
-  any more: every way to Changes opens the panel. It still holds a second
-  branch control, the repository path, a `Refresh` button, `Read in N ms`,
-  and an `index` or `worktree` word on every row, and only tests and a
-  bench case draw it. Those move to the panel. `Cmd-R` and the palette's
+- The older full-width Changes view is Cut. No route in the app presented
+  it: every way to Changes opens the panel. The view and its second branch
+  control, repository path, `Refresh` button, `Read in N ms`, and `index` or
+  `worktree` word on every row are removed from the code; the tests, scenes,
+  and bench case that drew it draw the panel. `Cmd-R` and the palette's
   Refresh Git Status stay.
 - **Done when** a repository with three changed files shows `3` once under
   Uncommitted; a Markdown file shows one `Open`; no code draws a Changes

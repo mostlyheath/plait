@@ -125,8 +125,7 @@ impl Plait {
         }
         match self.workspace.tab {
             Workspace::Files => self.files_target(),
-            Workspace::Changes => self.changes_target(),
-            Workspace::Conversation | Workspace::History => None,
+            Workspace::Conversation | Workspace::History | Workspace::Changes => None,
         }
     }
 

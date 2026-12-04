@@ -1846,10 +1846,7 @@ impl Render for Plait {
                                     } else if self.graph_visible() {
                                         self.graph_view(wide, cx)
                                     } else if self.plain_folder_open()
-                                        && matches!(
-                                            self.workspace.tab,
-                                            Workspace::Changes | Workspace::History
-                                        )
+                                        && matches!(self.workspace.tab, Workspace::History)
                                     {
                                         theme::column()
                                             .flex_1()
@@ -1868,8 +1865,6 @@ impl Render for Plait {
                                         .into_any_element()
                                     } else if self.workspace.tab == Workspace::Files {
                                         self.file_view(cx)
-                                    } else if self.workspace.tab == Workspace::Changes {
-                                        self.changes(wide, cx).into_any_element()
                                     } else if real {
                                         self.live_conversation(wide, window, cx).into_any_element()
                                     } else if drafting {
