@@ -12,6 +12,7 @@ wait in [changes/](changes/README.md) until a release collects them.
 - Diagnostics (Cmd-Shift-D) moved into View → Show, where a check mark shows it is on, and it now stays on across restarts.
 - The sidebar shows each thread on one line; hover for its model, or turn on View → Show → Thread Models to see it under every thread. Needs you has no number when nothing waits, a project's other machines are in its menu, and Every thread and the start screen no longer repeat Find, New thread, or the project and machine.
 - The message box says less: Runs on is gone from an open thread, context use shows only from 75%, and the machine, project, and branch sit under the box only where the header does not show them. A new thread says only that nothing is created until you send, and the changed-files strip drops the word Uncommitted.
+- A turn now says how it ended once, a failed turn keeps its error message on its closing line, and Undo on an earlier turn appears when you point at it or Tab to it. The step count and "no files changed" are under View → Show → Counts and Hints, and a loaded conversation no longer says "Beginning of conversation" at its top.
 
 ## v0.1.0-preview.89
 
