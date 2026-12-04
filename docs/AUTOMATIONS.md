@@ -14,7 +14,8 @@ For timer requests, see [Background requests (built)](HOST.md#background-request
 
 ## What a person sees
 
-The sidebar has a second section, **Automations**, below **Projects**. Each
+The sidebar has a second section, **Automations**, below **Projects**, once
+there is an automation to list. Each
 automation is one thread, and its card is drawn like a thread's:
 
 - The mark and the word on the first line are the thread's: working, `Approve`,
@@ -59,10 +60,8 @@ An automation has:
   instructions until you type your own.
 
 The form asks for the instructions, when, where and the agent in that order.
-Its header names the machine the automation will live on, and under the
-agent it reads the automation back before you create it:
-`Every weekday at 09:00, Pi will work in forecast on studio, in its own
-worktree.` The time zone is added when it is not this Mac's.
+Its header names the machine the automation will live on, and under When it
+says the schedule in words with its time zone.
 
 The time, the date of a one-time run and the time zone are chosen from
 lists you can search: every half hour, the next 90 days, and this Mac's time
@@ -72,7 +71,8 @@ from a branch or worktree of the project is planned
 ([design](../DESIGN.md#new-automation--partly-built-step-33)).
 
 Its controls are **Run now**, **Pause** and **Resume**, **Edit**, and
-**Delete**, on the card's menu and at the top of its thread. A new automation
+**Delete**, on the card's menu; **Run now** and **Pause** are also at the top
+of its thread, and **Edit** and **Delete** are in the command palette. A new automation
 starts paused until you press **Create**.
 
 **Runs**, at the top of an automation's thread, lists what the host recorded

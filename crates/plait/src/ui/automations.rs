@@ -12,8 +12,8 @@ use gpui::{prelude::*, *};
 use plait_client::{
     automations::{
         AutomationItem, CardMark, Detail, FirstRun, RunRow, action_checks, card_face, ended_word,
-        format_last_result, format_next_run, outcome_label, read_detail, run_message_id, runs,
-        schedule_with_zone, schedule_words, state_label,
+        format_last_result, format_next_run, header_status, outcome_label, read_detail,
+        run_message_id, runs, schedule_with_zone, schedule_words, state_label,
     },
     host::{
         self,
@@ -27,17 +27,6 @@ const FIRST_RUN_WAIT: Duration = Duration::from_millis(500);
 const FIRST_RUN_WAITS: u32 = 240;
 /// The list is read again every this many waits: five seconds.
 const FIRST_RUN_REFRESH: u32 = 10;
-
-fn state_tint(state: State) -> u32 {
-    let palette = colors();
-    match state {
-        State::Active => palette.mint,
-        State::Paused => palette.amber,
-        State::Preparing => palette.blue,
-        State::Failed => palette.red,
-        State::Unsupported => palette.subtle,
-    }
-}
 
 fn outcome_tint(outcome: OccurrenceOutcome) -> u32 {
     let palette = colors();
@@ -58,14 +47,6 @@ fn ended_tint(outcome: host::TurnOutcome) -> u32 {
         host::TurnOutcome::Finished => palette.subtle,
         host::TurnOutcome::Failed => palette.red,
         host::TurnOutcome::Stopped | host::TurnOutcome::Interrupted => palette.amber,
-    }
-}
-
-fn state_mark(state: State, color: u32, connected: bool) -> AnyElement {
-    if state == State::Preparing && connected {
-        running_mark(px(13.)).into_any_element()
-    } else {
-        dot(color).size(px(7.)).into_any_element()
     }
 }
 
@@ -664,6 +645,21 @@ impl Plait {
         .detach();
     }
 
+    /// Whether `pick` allows an action on the automation now.
+    pub(super) fn automation_allows(
+        &self,
+        id: &str,
+        pick: fn(&plait_client::automations::ActionChecks) -> bool,
+    ) -> bool {
+        self.automations.by_id(id).is_some_and(|item| {
+            pick(&action_checks(
+                item,
+                self.host.connection.connected,
+                self.automations.busy.is_some(),
+            ))
+        })
+    }
+
     pub(super) fn automations_header_row(
         &self,
         after: bool,
@@ -778,10 +774,9 @@ impl Plait {
     }
 
     pub(super) fn automations_empty_row(&self, focus: &FocusHandle) -> AnyElement {
-        let (label, tint) = match &self.automations.error {
-            Some(error) => (error.clone(), colors().amber),
-            None => ("No automations yet.".into(), colors().subtle),
-        };
+        // Reached only when listing failed and there is nothing to list.
+        let label = self.automations.error.clone().unwrap_or_default();
+        let tint = colors().amber;
         div()
             .id("automations-empty")
             .track_focus(focus)
@@ -1384,9 +1379,8 @@ impl Plait {
         let id = item.summary.id.clone();
         let state = item.summary.state;
         let state_word = state_label(state);
-        let state_color = state_tint(state);
         let schedule = schedule_with_zone(&item.summary.schedule);
-        let next_run = format_next_run(item.summary.next_run, now);
+        let status = header_status(state, item.summary.next_run, now);
         let last_result = format_last_result(item.summary.last_result.as_ref(), now);
         let pause_reason = item.effective_pause_reason().map(str::to_owned);
         let note = self
@@ -1401,17 +1395,12 @@ impl Plait {
         let checks = action_checks(item, connected, self.automations.busy.is_some());
         let paused = checks.paused;
         let can_schedule_action = checks.can_schedule;
-        let can_edit = checks.can_edit;
         let can_delete = checks.can_delete;
         let run_tip = checks.run_tip;
         let pause_tip = checks.pause_tip;
-        let edit_tip = checks.edit_tip;
-        let delete_tip = checks.delete_tip;
-        let edit_id = id.clone();
 
         let run_id = id.clone();
         let toggle_id = id.clone();
-        let ask_delete_id = id.clone();
         let confirm_delete_id = id.clone();
 
         Some(
@@ -1448,56 +1437,33 @@ impl Plait {
                                         .flex_wrap()
                                         .gap_x(px(8.))
                                         .gap_y(px(4.))
-                                        .child(
-                                            row()
-                                                .gap(px(5.))
-                                                .flex_shrink_0()
-                                                .child(state_mark(state, state_color, connected))
-                                                .child(
-                                                    tag(
-                                                        "automation-header-state",
-                                                        state_word,
-                                                        state_color,
-                                                    )
-                                                    .font_weight(FontWeight::MEDIUM),
-                                                ),
-                                        )
-                                        .child(
-                                            row()
-                                                .gap(px(4.))
-                                                .min_w_0()
-                                                .child(
-                                                    icon("clock")
-                                                        .size(px(12.))
-                                                        .text_color(rgb(palette.subtle)),
-                                                )
-                                                .child(
-                                                    tag(
-                                                        "automation-header-schedule",
-                                                        schedule,
-                                                        palette.text,
-                                                    )
-                                                    .text_size(px(12.)),
-                                                ),
-                                        )
-                                        .when_some(next_run, |el, next| {
-                                            el.child(
-                                                tag("automation-header-next", next, palette.subtle)
-                                                    .font_family(mono())
-                                                    .font_features(tabular_nums())
-                                                    .flex_shrink_0(),
-                                            )
-                                        })
-                                        .when_some(last_result, |el, last| {
+                                        .when_some(status, |el, text| {
                                             el.child(
                                                 tag(
-                                                    "automation-header-last",
-                                                    format!("Last: {}", last.full),
-                                                    outcome_tint(last.outcome),
+                                                    "automation-header-next",
+                                                    text,
+                                                    if paused { palette.amber } else { palette.subtle },
                                                 )
+                                                .font_family(mono())
+                                                .font_features(tabular_nums())
                                                 .flex_shrink_0(),
                                             )
-                                        }),
+                                        })
+                                        // A failed last run stays in view; the card shows the rest.
+                                        .when_some(
+                                            last_result
+                                                .filter(|last| last.outcome == OccurrenceOutcome::Failed),
+                                            |el, last| {
+                                                el.child(
+                                                    tag(
+                                                        "automation-header-last",
+                                                        format!("Last: {}", last.full),
+                                                        outcome_tint(last.outcome),
+                                                    )
+                                                    .flex_shrink_0(),
+                                                )
+                                            },
+                                        ),
                                 )
                                 .when(!confirming, |el| {
                                     el.child(
@@ -1544,44 +1510,6 @@ impl Plait {
                                                     })
                                                 }),
                                             )
-                                            .child(
-                                                button("automation-edit", "Edit")
-                                                    .h(px(24.))
-                                                    .disabled(!can_edit)
-                                                    .aria_description(edit_tip)
-                                                    .tooltip(move |_, cx| {
-                                                        cx.new(|_| TextTooltip(edit_tip.into()))
-                                                            .into()
-                                                    })
-                                                    .when(can_edit, |el| {
-                                                        el.on_activate(cx, move |this, window, cx| {
-                                                            this.open_automation_edit(
-                                                                edit_id.clone(),
-                                                                window,
-                                                                cx,
-                                                            )
-                                                        })
-                                                    }),
-                                            )
-                                            .child(
-                                                button("automation-delete", "Delete")
-                                                    .h(px(24.))
-                                                    .text_color(rgb(palette.red))
-                                                    .disabled(!can_delete)
-                                                    .aria_description(delete_tip)
-                                                    .tooltip(move |_, cx| {
-                                                        cx.new(|_| TextTooltip(delete_tip.into()))
-                                                            .into()
-                                                    })
-                                                    .when(can_delete, |el| {
-                                                        el.on_activate(cx, move |this, _, cx| {
-                                                            this.automations.set_confirm_delete(
-                                                                Some(ask_delete_id.clone()),
-                                                            );
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                            ),
                                     )
                                 }),
                         )

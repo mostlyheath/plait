@@ -761,7 +761,7 @@ fn automations_sidebar_and_thread_header_draw_cleanly() {
                 "missing automation card: {expected}"
             );
         }
-        for label in ["Run now", "Pause", "Delete"] {
+        for label in ["Run now", "Pause"] {
             assert!(
                 frame.has_node(Role::Button, |node| node.label.as_deref() == Some(label)),
                 "missing automation header control: {label}"
@@ -877,21 +877,24 @@ fn automation_form_entry_points_validation_and_prefill() {
         }));
     }
 
-    // Supported host exposes sidebar row, palette entries, and thread menu item.
+    // With none yet, the sidebar has no section; the palette still creates and refreshes.
     h.update(|p, w, cx| {
         p.navigation.menu = None;
         p.automations.set_for_test(true, Vec::new());
         p.navigation.invalidate_rows();
         let items = p.command_items(w, cx);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.title.as_ref() == "New automation…")
-        );
+        for title in ["New automation…", "Refresh automations"] {
+            assert!(items.iter().any(|item| item.title.as_ref() == title));
+        }
         assert!(
             items.iter().any(
                 |item| item.title.as_ref() == "Make automation from this thread" && item.enabled
             )
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.title.as_ref() == "Edit this automation…")
         );
         p.open_row_menu(THREAD.into(), w, cx);
     });
@@ -900,13 +903,35 @@ fn automation_form_entry_points_validation_and_prefill() {
     {
         let frame = h.draw_a11y();
         frame.assert_no_duplicates("automation-entry-points");
-        assert!(frame.has_node(Role::TreeItem, |node| {
+        assert!(!frame.has_node(Role::TreeItem, |node| {
             node.label.as_deref() == Some("New automation…")
         }));
         assert!(frame.has_node(Role::Button, |node| {
             node.label.as_deref() == Some("Make automation from this thread")
         }));
     }
+    // Once one exists the section shows its New row, and its thread's palette offers Edit.
+    h.update(|p, w, cx| {
+        p.navigation.menu = None;
+        p.automations
+            .set_for_test(true, sample_automations(&repository));
+        p.navigation.invalidate_rows();
+        let items = p.command_items(w, cx);
+        assert!(
+            items
+                .iter()
+                .any(|item| { item.title.as_ref() == "Edit this automation…" })
+        );
+    });
+    h.draw();
+    #[cfg(debug_assertions)]
+    assert!(h.draw_a11y().has_node(Role::TreeItem, |node| {
+        node.label.as_deref() == Some("New automation…")
+    }));
+    h.update(|p, _, _| {
+        p.automations.set_for_test(true, Vec::new());
+        p.navigation.invalidate_rows();
+    });
 
     // Empty form opens, validates inline on submit, and closes on Escape.
     h.update(|p, w, cx| {
@@ -991,7 +1016,7 @@ fn automation_form_entry_points_validation_and_prefill() {
     #[cfg(debug_assertions)]
     {
         let frame = h.draw_a11y();
-        frame.assert_no_duplicates("automation-form-read-back");
+        frame.assert_no_duplicates("automation-form-schedule");
         let texts: Vec<&str> = frame
             .nodes
             .iter()
@@ -1001,10 +1026,17 @@ fn automation_form_entry_points_validation_and_prefill() {
             texts.contains(&format!("On {machine}").as_str()),
             "{texts:?}"
         );
-        let sentence = format!(
-            "Every weekday at 09:00 (UTC), Pi will work in plait on {machine}, in its own worktree."
+        // The schedule is stated once, under When, and no summary restates it.
+        assert!(
+            !texts.iter().any(|text| text.contains("will work in")),
+            "{texts:?}"
         );
-        assert!(texts.contains(&sentence.as_str()), "{texts:?}");
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with("Weekdays at 09:00")),
+            "{texts:?}"
+        );
     }
     h.update(|p, _, cx| {
         let form = p.automation_form.as_mut().expect("form open");
@@ -1027,14 +1059,12 @@ fn automation_form_entry_points_validation_and_prefill() {
     #[cfg(debug_assertions)]
     {
         let frame = h.draw_a11y();
-        let sentence =
-            format!("Every weekday at 09:00 (UTC), Pi will work in notes on {machine}, in place.");
         assert!(
-            frame
-                .nodes
-                .iter()
-                .any(|node| node.value.as_deref() == Some(sentence.as_str())),
-            "{sentence}"
+            frame.nodes.iter().any(|node| node
+                .value
+                .as_deref()
+                .is_some_and(|text| text.starts_with("For a plain folder"))),
+            "the in-place hint is shown"
         );
     }
     // Options are folded at first. Each choice for a missed run sends one

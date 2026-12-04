@@ -27,7 +27,7 @@ use plait_client::{
         today_date_in_time_zone, today_utc_date, validate_and_build_with_policy, validate_fields,
         validate_time_zone,
     },
-    automation_summary::{Place, read_back, suggested_name},
+    automation_summary::suggested_name,
     automations::schedule_with_zone,
     compose::{approval_label, thinking_levels, thinking_value},
     host::{
@@ -2831,28 +2831,6 @@ impl Plait {
             })?
         });
         let machine = self.machine_name();
-        // The sentence waits for a schedule that reads and a chosen place.
-        let read_back = schedule.as_ref().and_then(|schedule| {
-            let folder = PathBuf::from(input.directory_path.trim());
-            let place = match form.target_kind {
-                TargetKind::Project | TargetKind::Worktree => {
-                    plait_client::state::project_name(&form.project_checkout)
-                }
-                TargetKind::Directory => plait_client::state::project_name(&folder),
-            };
-            let place = match form.target_kind {
-                TargetKind::Project | TargetKind::Worktree => Place::OwnWorktree(&place),
-                TargetKind::Directory => Place::InPlace(&place),
-            };
-            read_back(
-                schedule,
-                form.device_time_zone.as_deref(),
-                self.harness_row(form.harness)
-                    .map_or(form.harness.label(), |row| row.name.as_ref()),
-                place,
-                &machine,
-            )
-        });
         let edited_after_unconfirmed = self.form_edited_after_unconfirmed(cx);
         let unconfirmed_discard_warning = form
             .unconfirmed_attempt
@@ -2952,12 +2930,10 @@ impl Plait {
 
         let agent_hint = if harness == HarnessId::Pi {
             let policy = plait_client::host::policy::context_label(form.command_policy);
-            format!(
-                "{policy}. Scheduled runs use this approval mode and project command policy and never commit or push."
-            )
+            format!("{policy}. Runs never commit or push.")
         } else {
             format!(
-                "Runs under {harness_name}'s chosen permission mode. Plait's approvals and sandbox do not cover it."
+                "Runs under {harness_name}'s permission mode, outside Plait's approvals and sandbox."
             )
         };
 
@@ -3433,7 +3409,7 @@ impl Plait {
                                 el.child(field_error("automation-agent-error", error))
                             }),
                     )
-                    // 5. The automation read back, with its name
+                    // 5. The name
                     .child(
                         column()
                             .gap(px(6.))
@@ -3443,15 +3419,6 @@ impl Plait {
                             .border_1()
                             .border_color(rgb(palette.border))
                             .bg(rgb(palette.bg))
-                            .when_some(read_back, |el, sentence| {
-                                el.child(
-                                    div()
-                                        .text_size(px(TYPE_CONTROL_SIZE))
-                                        .line_height(px(TYPE_CONTROL_LINE))
-                                        .text_color(rgb(palette.text))
-                                        .child(a11y_text("automation-read-back", sentence)),
-                                )
-                            })
                             .child(field_hint(
                                 "automation-name-label",
                                 "Each run is a new turn in one thread, named:",
@@ -3561,21 +3528,8 @@ impl Plait {
                     })
                     .child(
                         row()
-                            .justify_between()
+                            .justify_end()
                             .gap_2()
-                            .child(
-                                tag(
-                                    "automation-consent-note",
-                                    if editing {
-                                        "Nothing changes until you press Save. The schedule then continues from now."
-                                    } else {
-                                        "Nothing is scheduled until you press Create."
-                                    },
-                                    palette.subtle,
-                                )
-                                .flex_1()
-                                .min_w_0(),
-                            )
                             .child(
                                 row()
                                     .flex_shrink_0()
