@@ -113,6 +113,7 @@ actions!(
         ToggleOverview,
         ToggleThreadModels,
         ToggleDiagnostics,
+        ToggleCountsAndHints,
         Conversation,
         Changes,
         CommitHistory,
@@ -1620,6 +1621,10 @@ impl Render for Plait {
             }))
             .on_action(cx.listener(|this, _: &ToggleDiagnostics, window, cx| {
                 this.toggle_shown(|shown| &mut shown.diagnostics, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCountsAndHints, window, cx| {
+                this.toggle_shown(|shown| &mut shown.counts_and_hints, window, cx);
+                this.remeasure_conversation();
             }))
             .on_action(cx.listener(|this, _: &Conversation, window, cx| {
                 this.show_tab(Workspace::Conversation, window, cx)

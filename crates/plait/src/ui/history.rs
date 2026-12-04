@@ -457,31 +457,24 @@ impl Plait {
         }
         let loading = self.workspace.history.loading.is_some();
         let failed = self.workspace.history.failed.clone();
-        let label = if let Some(error) = &self.workspace.history.error {
-            error.clone()
+        // Said only while something is happening, has failed, or can be loaded.
+        // A loaded history says nothing; the row keeps its height so the list
+        // below does not move when loading ends.
+        let label: Option<SharedString> = if let Some(error) = &self.workspace.history.error {
+            Some(error.clone().into())
         } else if loading {
-            "Loading conversation text…".into()
+            Some("Loading conversation text…".into())
         } else if self.workspace.history.cache.detached {
-            "Reading older history · newer pages are outside this window".into()
-        } else if self.workspace.history.cache.loaded
-            && self.workspace.history.cache.older.is_none()
-        {
-            if self
-                .workspace
-                .live_scroll
-                .scroll_px_offset_for_scrollbar()
-                .y
-                >= px(-1.)
-            {
-                "Beginning of conversation"
-            } else {
-                "History loaded · scroll up for the beginning"
-            }
-            .into()
+            Some("Reading older history · newer pages are outside this window".into())
         } else if self.workspace.history.cache.loaded {
-            "Earlier messages available".into()
+            self.workspace
+                .history
+                .cache
+                .older
+                .is_some()
+                .then(|| "Earlier messages available".into())
         } else {
-            "Loading complete history · live preview below".into()
+            Some("Loading complete history · live preview below".into())
         };
         div()
             .flex_shrink_0()
@@ -504,7 +497,7 @@ impl Plait {
                             } else {
                                 colors().muted
                             }))
-                            .child(label),
+                            .children(label),
                     )
                     .when_some(failed, |row, load| {
                         row.child(

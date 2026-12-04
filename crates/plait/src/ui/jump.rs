@@ -143,6 +143,7 @@ impl Plait {
                     this.conversation_changed(window, cx);
                 }
                 this.reconcile_live_folding();
+                this.remeasure_conversation();
                 // Settings opened before this read shows the default font.
                 this.show_code_font(cx);
                 this.show_editor_commands(cx);

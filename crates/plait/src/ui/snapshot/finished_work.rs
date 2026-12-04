@@ -80,6 +80,73 @@ pub(super) fn scenes(
     walk(&mut harness, repository, suffix);
 }
 
+/// A finished turn with a record says `Finished` once; its step count and
+/// `no files changed` are drawn only under Counts and Hints.
+#[cfg(debug_assertions)]
+fn counts_and_endings(h: &mut Harness, repository: &Path) {
+    let drawn = |h: &mut Harness, text: &str| {
+        h.draw_a11y()
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.label
+                    .as_deref()
+                    .or(node.value.as_deref())
+                    .is_some_and(|l| l.starts_with(text))
+            })
+            .count()
+    };
+    let counts = |h: &mut Harness, on: bool| {
+        h.update(|p, _, cx| {
+            let mut shown = p.preferences.value.shown();
+            shown.counts_and_hints = on;
+            p.preferences.value.set_shown(shown);
+            p.remeasure_conversation();
+            cx.notify();
+        });
+    };
+    assert_eq!(drawn(h, "Finished"), 1, "one line says how the turn ended");
+    assert_eq!(drawn(h, "· 2 steps"), 0, "the count is hidden by default");
+    counts(h, true);
+    assert_eq!(drawn(h, "· 2 steps"), 1, "Counts and Hints brings it back");
+    assert_eq!(drawn(h, "Finished"), 1);
+    let mut none = record("finished");
+    none["paths"] = json!([]);
+    none["paths_total"] = 0.into();
+    install_records(h, vec![none.clone()]);
+    assert_eq!(drawn(h, "no files changed"), 1);
+    counts(h, false);
+    assert_eq!(drawn(h, "no files changed"), 0);
+    assert_eq!(drawn(h, "Finished"), 1);
+    // The hidden count is still in the record's name.
+    assert_eq!(drawn(h, "Finished · 2 steps"), 1);
+    install_records(h, vec![record("finished")]);
+
+    // A failed turn keeps its message on the closing line, and the old state
+    // line is not drawn beside it.
+    h.change_snapshot(|s| {
+        s.status = ThreadStatus::Error;
+        s.error = Some(plait_client::host::HostError {
+            retry_after_seconds: None,
+            code: "model".into(),
+            message: "The model request was refused".into(),
+            outcome: None,
+        });
+    });
+    install_records(h, vec![record("failed")]);
+    assert_eq!(
+        drawn(h, "Failed · 2 steps · The model request was refused"),
+        1
+    );
+    assert_eq!(drawn(h, "Run failed"), 0);
+    h.change_snapshot(|s| {
+        s.status = ThreadStatus::Idle;
+        s.error = None;
+    });
+    install_records(h, vec![record("finished")]);
+    stage(h, repository);
+}
+
 fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
     let name = |state: &str| {
         if suffix == "wide" {
@@ -112,6 +179,8 @@ fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
                 .is_some_and(|label| label.contains("polling loop"))
         }));
     }
+    #[cfg(debug_assertions)]
+    counts_and_endings(h, repository);
     h.update(|p, _, cx| {
         assert_eq!(p.work_open_at(1), Some(false));
         p.toggle_finished_work("request-changes", cx);
