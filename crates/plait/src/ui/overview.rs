@@ -270,7 +270,6 @@ impl Plait {
     }
 
     fn overview_bar(&self, counts: &OverviewCounts, cx: &mut Context<Self>) -> AnyElement {
-        let find = self.shortcut_label("palette.toggle");
         self.window_drag(
             row()
                 .h(px(46.))
@@ -320,25 +319,6 @@ impl Plait {
                     }),
                 )
                 .child(div().flex_1().min_w_0())
-                .child(
-                    button("overview-find", "Find")
-                        .gap_1()
-                        .aria_keyshortcuts(self.shortcut_aria("palette.toggle"))
-                        .when(!find.is_empty(), |el| {
-                            el.child(key_hint("overview-find-key", find))
-                        })
-                        .on_activate(cx, |this, window, cx| {
-                            this.toggle_command_palette(window, cx)
-                        }),
-                )
-                .child(
-                    toned_button("overview-new", "New thread", Tone::Primary)
-                        .aria_keyshortcuts(self.shortcut_aria("thread.new"))
-                        .on_activate(cx, |this, window, cx| {
-                            this.close_overview(window, cx);
-                            this.open_draft(window, cx);
-                        }),
-                )
                 .child(
                     button("overview-back", "Back")
                         .gap_1()

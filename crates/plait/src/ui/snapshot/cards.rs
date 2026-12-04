@@ -160,6 +160,16 @@ fn item(h: &mut Harness, index: usize) -> Bounds<Pixels> {
         .unwrap()
 }
 
+fn set_thread_models(h: &mut Harness, on: bool) {
+    h.update(|p, _, cx| {
+        let mut shown = p.preferences.value.shown();
+        shown.thread_models = on;
+        p.preferences.value.set_shown(shown);
+        cx.notify();
+    });
+    h.draw();
+}
+
 fn hover(h: &mut Harness, position: Point<Pixels>) {
     h.pointer(PlatformInput::MouseMove(MouseMoveEvent {
         position,
@@ -273,10 +283,20 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
     }
 
     let approval = item(h, 1);
+    assert_eq!(
+        item(h, 7).size.height,
+        approval.size.height,
+        "with Thread Models off every card is one line"
+    );
+    // With it on, the model line comes back under a card that has one.
+    set_thread_models(h, true);
     assert!(
-        item(h, 7).size.height < approval.size.height,
+        item(h, 7).size.height < item(h, 1).size.height,
         "a card with no metadata is shorter"
     );
+    h.capture(&format!("cards-thread-models-{suffix}"));
+    set_thread_models(h, false);
+    assert_eq!(item(h, 1).size.height, approval.size.height);
     hover(h, approval.center());
     h.capture(&format!("cards-selected-hover-{suffix}"));
     let action = point(approval.right() - px(14.), approval.top() + px(14.));

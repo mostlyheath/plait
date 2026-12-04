@@ -121,6 +121,8 @@ struct RowCacheKey {
     links: u64,
     /// The one machine the sidebar is asked to list.
     listed: Option<plait_client::machines::MachineId>,
+    /// Thread Models changes every card's height, so the list measures again.
+    thread_models: bool,
 }
 
 impl Navigation {
@@ -400,6 +402,7 @@ impl Plait {
             automations_loading: self.automations.loading,
             links: self.machines.links.revision(),
             listed: self.listed_machine().map(|machine| machine.id.clone()),
+            thread_models: self.preferences.value.shown().thread_models,
         };
         let mut cache = self.navigation.row_cache.borrow_mut();
         if cache.key.as_ref() == Some(&key) {
@@ -606,6 +609,9 @@ impl Plait {
             .shared
             .get(&checkout)
             .map(|copies| found.machine_names(copies));
+        let name_tip = also_on
+            .as_ref()
+            .map(|names| format!("{} · Also on {names}", project.name));
         column()
             .w_full()
             .when(after, |el| el.pt(px(12.)))
@@ -651,6 +657,9 @@ impl Plait {
                         .role(Role::TreeItem)
                         .aria_level(1)
                         .aria_expanded(expanded)
+                        .when_some(name_tip, |el, tip| {
+                            el.tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.clone())).into())
+                        })
                         .child(icon(if expanded { "down" } else { "right" }).size(px(9.)))
                         .child(
                             title(project.name.clone())
@@ -660,9 +669,6 @@ impl Plait {
                         )
                         .when(unavailable, |el| {
                             el.child(tag("project-missing", "Missing", colors().amber))
-                        })
-                        .when_some(also_on, |el, names| {
-                            el.child(super::elsewhere::machines_note(names))
                         })
                         .when_some(folded, |el, count| {
                             el.child(
@@ -715,7 +721,7 @@ impl Plait {
                                 .absolute()
                                 .top(px(26.))
                                 .right_0()
-                                .child(self.project_menu(pi, cx)),
+                                .child(self.project_menu(pi, also_on.as_deref(), cx)),
                         )
                     }),
             )
@@ -833,9 +839,18 @@ impl Plait {
         let state_color = thread_row_colors(card.state, selected).0;
         let emphasis = !matches!(card.state, Queued(_) | Other);
         let actions = self.host.protocol() >= 3;
-        let tooltip = thread.checkout_queue.as_ref().map_or_else(
-            || card.title.clone(),
-            |queue| format!("{} · {}", card.title, queue.detail()),
+        let thread_models = self.preferences.value.shown().thread_models;
+        let queue = thread.checkout_queue.as_ref().map(|queue| queue.detail());
+        // With the second line hidden, hover says what it would have said.
+        let hidden = card.details.as_ref().filter(|_| !thread_models);
+        let tooltip = card_hint(
+            &card.title,
+            queue,
+            hidden.and_then(|d| d.model.as_deref()),
+            hidden
+                .and_then(|d| d.harness)
+                .map(|harness| harness.label()),
+            hidden.and_then(|d| d.age.as_deref()),
         );
         let name = format!(
             "Thread {id} · {}. {}{}{}",
@@ -848,6 +863,10 @@ impl Plait {
             },
             if card.unread { ". Unread activity" } else { "" },
         );
+        let name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
+            Some(model) => format!("{name}. Model {model}"),
+            None => name,
+        };
         column()
             .w_full()
             .pb(px(2.))
@@ -925,7 +944,7 @@ impl Plait {
                                 .child(title(branch.to_owned())),
                         )
                     })
-                    .when_some(card.details, |el, details| {
+                    .when_some(card.details.filter(|_| thread_models), |el, details| {
                         el.child(
                             card_detail_line()
                                 .when_some(details.harness, |el, harness| {
@@ -1249,7 +1268,12 @@ impl Plait {
             })
     }
 
-    fn project_menu(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn project_menu(
+        &self,
+        index: usize,
+        also_on: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let project = &self.state.projects[index];
         let checkout = &project.checkout;
         let action =
@@ -1275,6 +1299,13 @@ impl Plait {
                 )
                 .truncate(),
             )
+            .when_some(also_on, |el, names| {
+                el.child(tag(
+                    "project-menu-also-on",
+                    format!("Also on {names}"),
+                    colors().subtle,
+                ))
+            })
             .child(action(first, Self::change_checkout))
             .child(action(
                 button("project-worktrees", "Worktrees"),
@@ -1926,10 +1957,11 @@ impl Plait {
 
     fn needs_me_row(&self, cx: &mut Context<Self>) -> Control {
         let count = self.needs_you();
-        let tint = if count == 0 {
-            colors().subtle
-        } else {
+        let (number, waiting) = needs_you_count(count);
+        let tint = if waiting {
             colors().amber
+        } else {
+            colors().subtle
         };
         nav_row(
             "needs-me",
@@ -1946,7 +1978,16 @@ impl Plait {
         })
         .child(row().w(px(16.)).justify_center().child(dot(tint)))
         .child(title("Needs you"))
-        .child(tag("needs-me-count", count.to_string(), tint).font_weight(FontWeight::MEDIUM))
+        // The count's room is kept at zero, so nothing shifts when it changes.
+        .child(
+            row()
+                .w(px(24.))
+                .flex_shrink_0()
+                .justify_end()
+                .when(waiting, |el| {
+                    el.child(tag("needs-me-count", number, tint).font_weight(FontWeight::MEDIUM))
+                }),
+        )
         .on_activate(cx, Self::toggle_overview)
     }
 
@@ -2190,9 +2231,68 @@ fn link_mark(link: plait_client::machine::Link) -> AnyElement {
         .into_any_element()
 }
 
+/// A card's hover text: its title, then what the hidden second line would say.
+pub(super) fn card_hint(
+    title: &str,
+    queue: Option<&str>,
+    model: Option<&str>,
+    harness: Option<&str>,
+    age: Option<&str>,
+) -> String {
+    let mut text = title.to_owned();
+    for part in [queue, model, harness].into_iter().flatten() {
+        text.push_str(" · ");
+        text.push_str(part);
+    }
+    if let Some(age) = age.filter(|age| !age.is_empty()) {
+        text.push_str(&format!(" · updated {age}"));
+    }
+    text
+}
+
+/// The count `Needs you` draws, and whether it is sand. At zero it is dim and
+/// draws no number; the row reserves the same room either way.
+fn needs_you_count(count: usize) -> (String, bool) {
+    if count == 0 {
+        (String::new(), false)
+    } else {
+        (count.to_string(), true)
+    }
+}
+
 /// Only archiving, with no remembered answer, needs a question.
 fn needs_archive_question(archived: bool, skip: bool) -> bool {
     !archived && !skip
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::{card_hint, needs_you_count};
+
+    #[test]
+    fn hover_adds_only_what_the_hidden_line_would_say() {
+        assert_eq!(card_hint("Fix it", None, None, None, None), "Fix it");
+        assert_eq!(
+            card_hint(
+                "Fix it",
+                Some("Waiting"),
+                Some("Opus"),
+                Some("Pi"),
+                Some("6m")
+            ),
+            "Fix it · Waiting · Opus · Pi · updated 6m"
+        );
+        assert_eq!(
+            card_hint("Fix it", None, Some("Opus"), None, Some("")),
+            "Fix it · Opus"
+        );
+    }
+
+    #[test]
+    fn needs_you_is_dim_and_numberless_at_zero_and_sand_with_a_count() {
+        assert_eq!(needs_you_count(0), (String::new(), false));
+        assert_eq!(needs_you_count(3), ("3".to_owned(), true));
+    }
 }
 
 #[cfg(test)]

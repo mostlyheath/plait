@@ -143,6 +143,7 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("view.toggle_inspector", "Toggle Panel", "View", Some("cmd-l"), Item, || Box::new(ToggleInspector)),
     entry("view.toggle_changed_files", "Toggle Changed Files", "View", None, Item, || Box::new(ToggleChangedFiles)),
     // The other Show switches return, each with the thing it controls, in later steps.
+    entry("view.toggle_thread_models", "Thread Models", "View", None, Show, || Box::new(ToggleThreadModels)),
     entry("view.toggle_diagnostics", "Diagnostics", "View", Some("cmd-shift-d"), Show, || Box::new(ToggleDiagnostics)),
     entry("view.conversation", "Conversation", "View", Some("cmd-shift-1"), Item, || Box::new(Conversation)),
     entry("view.changes", "Changes", "View", Some("cmd-shift-2"), Item, || Box::new(Changes)),
@@ -315,6 +316,7 @@ impl Global for ShownMenu {}
 /// Whether the Show switch `id` is on. Actions that are not switches are not.
 pub(super) fn is_shown(id: &str, shown: Shown) -> bool {
     match id {
+        "view.toggle_thread_models" => shown.thread_models,
         "view.toggle_diagnostics" => shown.diagnostics,
         _ => false,
     }
@@ -993,25 +995,37 @@ mod tests {
     #[test]
     fn show_switches_sit_in_a_checked_group_at_the_foot_of_view() {
         use super::{MenuItem, Shown, is_shown, menus_with_graph};
-        let id = "view.toggle_diagnostics";
-        let action = ACTIONS.iter().find(|a| a.id == id).unwrap();
-        assert_eq!((action.title, action.category), ("Diagnostics", "View"));
+        let find = |id: &str| ACTIONS.iter().find(|a| a.id == id).unwrap();
+        let models = find("view.toggle_thread_models");
+        let diagnostics = find("view.toggle_diagnostics");
+        assert_eq!((models.title, models.category), ("Thread Models", "View"));
+        assert_eq!(models.key, None);
+        assert_eq!(
+            (diagnostics.title, diagnostics.category),
+            ("Diagnostics", "View")
+        );
         // Diagnostics keeps its key.
-        assert_eq!(action.key, Some("cmd-shift-d"));
-        for on in [false, true] {
+        assert_eq!(diagnostics.key, Some("cmd-shift-d"));
+        for (models_on, diagnostics_on) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
             let shown = Shown {
-                diagnostics: on,
+                thread_models: models_on,
+                diagnostics: diagnostics_on,
                 ..Shown::default()
             };
-            assert_eq!(is_shown(id, shown), on);
+            assert_eq!(is_shown(models.id, shown), models_on);
+            assert_eq!(is_shown(diagnostics.id, shown), diagnostics_on);
             let menus = menus_with_graph(false, shown);
             let view = menus.iter().find(|m| m.name == "View").unwrap();
             let Some(MenuItem::Submenu(show)) = view.items.last() else {
                 panic!("Show is the last item of View");
             };
             assert_eq!(show.name, "Show");
-            assert_eq!(show.items.len(), 1);
-            assert_eq!(show.items[0].is_checked(), on);
+            // Each switch is checked by its own state, not by its neighbour's.
+            assert_eq!(show.items.len(), 2);
+            assert_eq!(show.items[0].is_checked(), models_on);
+            assert_eq!(show.items[1].is_checked(), diagnostics_on);
         }
         // Nothing else in any menu is checked.
         for menu in menus_with_graph(true, Shown::default()).iter() {

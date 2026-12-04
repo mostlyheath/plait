@@ -111,6 +111,7 @@ actions!(
         Refresh,
         ToggleSidebar,
         ToggleOverview,
+        ToggleThreadModels,
         ToggleDiagnostics,
         Conversation,
         Changes,
@@ -1607,6 +1608,9 @@ impl Render for Plait {
             }))
             .on_action(cx.listener(|this, _: &SwitchThreadModel, window, cx| {
                 this.open_thread_models(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleThreadModels, window, cx| {
+                this.toggle_shown(|shown| &mut shown.thread_models, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDiagnostics, window, cx| {
                 this.toggle_shown(|shown| &mut shown.diagnostics, window, cx)
