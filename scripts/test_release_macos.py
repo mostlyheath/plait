@@ -44,6 +44,26 @@ class ReleaseTests(unittest.TestCase):
                     component, = component_manifests(payload)
                     self.assertEqual(json.loads(component.read_text())["release"], expected)
 
+    def test_host_notices_are_read_before_the_runtime_is_signed(self):
+        # Signing rewrites a native module, and the notices hold it to its reviewed hash.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target/release").mkdir(parents=True)
+            (root / "target/release/plait-host").touch()
+            for name in ("runtime", "LICENSE", "Cargo.lock"):
+                (root / name).symlink_to(ROOT / name)
+            order = []
+            with patch.dict(os.environ, {}, clear=True), patch("release_macos.ROOT", root), \
+                    patch("release_macos.run"), patch("release_macos.verify_macho"), \
+                    patch("release_macos.stage_node", return_value="22"), \
+                    patch("release_macos.signing.enabled", return_value=True), \
+                    patch("release_macos.signing.sign_code"), \
+                    patch("release_macos.signing.sign_tree", side_effect=lambda *_: order.append("sign")), \
+                    patch("release_macos.host_notices",
+                          side_effect=lambda *_: order.append("notices") or "notices"):
+                stage_host(root / "signed", "0.1.0", "a" * 12)
+            self.assertEqual(order, ["notices", "sign"])
+
     def test_client_stages_complete_bundled_font_notices(self):
         with tempfile.TemporaryDirectory() as directory:
             resources = Path(directory)
