@@ -45,6 +45,10 @@ pub(super) enum Choice {
     Manage,
 }
 
+/// The menu has a find field once more machines than this are saved: the
+/// same count as Settings → Providers, counted over the whole list.
+const FIND_FROM: usize = super::settings_providers::FIND_FROM;
+
 /// Where a machine's name starts in its row; what is said under the row
 /// lines up with it.
 const MACHINE_INSET: f32 = 28.;
@@ -134,15 +138,24 @@ impl Plait {
             .iter()
             .position(|m| m.id == self.machines.active)
             .unwrap_or(0);
-        self.machines.picker_scroll.scroll_to_item(index + 1);
-        // Typing filters the list, so the field has focus from the start.
-        let search = cx.new(|cx| {
-            super::text_field::TextField::new("Find a machine", "Find a machine", cx).search()
-        });
-        cx.observe(&search, |this, _, cx| this.machine_search_changed(cx))
-            .detach();
-        window.focus(&search.focus_handle(cx), cx);
-        self.machines.search = Some(search);
+        // The find field, when drawn, is the menu's first child.
+        let field = usize::from(self.preferences.value.machines.list().len() > FIND_FROM);
+        self.machines.picker_scroll.scroll_to_item(index + field);
+        // A long list has a field, and typing filters it, so it has focus
+        // from the start. A short one has none; the menu itself takes focus
+        // so the arrow keys and Return work.
+        if self.preferences.value.machines.list().len() > FIND_FROM {
+            let search = cx.new(|cx| {
+                super::text_field::TextField::new("Find a machine", "Find a machine", cx).search()
+            });
+            cx.observe(&search, |this, _, cx| this.machine_search_changed(cx))
+                .detach();
+            window.focus(&search.focus_handle(cx), cx);
+            self.machines.search = Some(search);
+        } else {
+            self.machines.search = None;
+            window.focus(&self.machine_menu_focus, cx);
+        }
         cx.notify();
     }
 
@@ -170,9 +183,12 @@ impl Plait {
     /// Closes the menu. Focus goes back to the control when the menu held it.
     pub(super) fn close_machine_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigation.menu = None;
-        if let Some(search) = self.machines.search.take()
-            && search.focus_handle(cx).is_focused(window)
-        {
+        let search_focused = self
+            .machines
+            .search
+            .take()
+            .is_some_and(|search| search.focus_handle(cx).is_focused(window));
+        if search_focused || self.machine_menu_focus.contains_focused(window, cx) {
             window.focus(&self.machine_trigger, cx);
         }
         cx.notify();
@@ -326,14 +342,16 @@ impl Plait {
                     return false;
                 };
                 self.machines.cursor = Some(choices[next].clone());
-                self.machines.picker_scroll.scroll_to_item(
-                    choices[..=next]
-                        .iter()
-                        .filter(|choice| {
-                            matches!(choice, Choice::Machine(_) | Choice::Add | Choice::Manage)
-                        })
-                        .count(),
-                );
+                let field = usize::from(self.machines.search.is_some());
+                let before = choices[..=next]
+                    .iter()
+                    .filter(|choice| {
+                        matches!(choice, Choice::Machine(_) | Choice::Add | Choice::Manage)
+                    })
+                    .count();
+                self.machines
+                    .picker_scroll
+                    .scroll_to_item((before + field).saturating_sub(1));
             }
         }
         cx.notify();

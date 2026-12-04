@@ -57,7 +57,7 @@ fn detail() -> IssueReply<IssueDetail> {
 }
 
 /// Opens the Issues tab for the fixture project and applies `install`.
-fn open(h: &mut Harness) {
+pub(super) fn open(h: &mut Harness) {
     h.update(|p, _, cx| {
         p.park_workspace(cx);
         p.settings_open = false;
@@ -78,7 +78,7 @@ fn open(h: &mut Harness) {
     h.settle();
 }
 
-fn linked(h: &mut Harness, stale: bool, selected: bool) {
+pub(super) fn linked(h: &mut Harness, stale: bool, selected: bool) {
     h.update(|p, _, _| {
         p.linear.account.auth = Auth::SignedIn {
             workspace: "Acme".into(),
@@ -138,7 +138,7 @@ fn changed(h: &mut Harness, status: plait_client::linear_issues::ChangeStatus) {
 }
 
 /// A host that creates and edits issues and reads their images.
-fn writable(h: &mut Harness, selected: bool) {
+pub(super) fn writable(h: &mut Harness, selected: bool) {
     linked(h, false, selected);
     h.update(|p, _, _| {
         p.issues.view.writes = Some(true);
@@ -250,7 +250,7 @@ fn scenes() -> [Scene; 11] {
                         Some("Linear could not be reached. Try again.".into());
                 })
             },
-            &["Try again", "Refresh"],
+            &["Try again"],
         ),
         (
             "issues-list",
@@ -260,14 +260,13 @@ fn scenes() -> [Scene; 11] {
                 "Active",
                 "PLA-142 Retry rate-limited requests with backoff, In Progress",
                 "Load more",
-                "Refresh",
             ],
         ),
         (
             "issues-detail",
             |h| linked(h, false, true),
             &[
-                "Open in Linear",
+                "Actions for PLA-142",
                 "Start thread",
                 "Add to thread…",
                 "Status: In Progress",
@@ -296,13 +295,7 @@ fn scenes() -> [Scene; 11] {
         (
             "issues-new",
             new_issue,
-            &[
-                "Issue title",
-                "Issue description",
-                "Save",
-                "Discard",
-                "Refresh",
-            ],
+            &["Issue title", "Issue description", "Save", "Discard"],
         ),
         (
             "issues-edit-changed",
@@ -312,7 +305,11 @@ fn scenes() -> [Scene; 11] {
         (
             "issues-image",
             image_read,
-            &["Image: Failure in the thread", "Edit", "New issue"],
+            &[
+                "Image: Failure in the thread",
+                "Actions for PLA-142",
+                "New issue",
+            ],
         ),
         (
             "issues-status-unknown",
@@ -322,7 +319,7 @@ fn scenes() -> [Scene; 11] {
     ]
 }
 
-fn thread_from_issue(h: &mut Harness) {
+pub(super) fn thread_from_issue(h: &mut Harness) {
     h.update(|p, _, _| {
         let id = p.host.thread.selected.clone().expect("a thread is open");
         p.issues.links.insert(

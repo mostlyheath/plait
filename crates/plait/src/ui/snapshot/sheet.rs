@@ -263,12 +263,13 @@ pub(super) fn update_offer() -> super::super::update::UpdateState {
     }))
 }
 
-/// Whether the machine menu's search field has keyboard focus.
+/// Whether the machine menu's search field has keyboard focus, or, with few
+/// machines and so no field, the menu itself does.
 fn search_focused(p: &super::super::Plait, window: &Window, cx: &App) -> bool {
-    p.machines
-        .search
-        .as_ref()
-        .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+    match &p.machines.search {
+        Some(field) => field.focus_handle(cx).is_focused(window),
+        None => p.machine_menu_focus.is_focused(window),
+    }
 }
 
 fn picker_harness(test: &str) -> Option<(Harness, PathBuf)> {
@@ -603,6 +604,18 @@ fn typing_in_the_machine_menu_filters_it() {
                 },
             )
             .unwrap();
+        // Nine machines in all: one more than the menu's field needs.
+        for n in 1..=6 {
+            machines
+                .add(
+                    format!("spare {n}"),
+                    Transport::Tailnet {
+                        host: format!("spare-{n}"),
+                        port: 7744,
+                    },
+                )
+                .unwrap();
+        }
         p.open_machine_picker(window, cx);
     });
     h.draw();
@@ -641,7 +654,8 @@ fn typing_in_the_machine_menu_filters_it() {
     });
     #[cfg(debug_assertions)]
     {
-        assert_eq!(rows(&mut h), ["This Mac", "studio", "build"]);
+        assert_eq!(rows(&mut h).len(), 9);
+        assert_eq!(rows(&mut h)[..3], ["This Mac", "studio", "build"]);
         assert!(
             h.draw_a11y()
                 .has_node(Role::SearchInput, |n| n.label.as_deref()
@@ -682,7 +696,7 @@ fn typing_in_the_machine_menu_filters_it() {
     type_in(&mut h, "");
     h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(local.clone()))));
     #[cfg(debug_assertions)]
-    assert_eq!(rows(&mut h).len(), 3);
+    assert_eq!(rows(&mut h).len(), 9);
 
     // Escape closes the menu and hands focus back to the control. The next
     // time it opens, the field is empty again.

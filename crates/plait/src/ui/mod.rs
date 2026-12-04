@@ -225,6 +225,8 @@ pub struct Plait {
     machines: settings_machines::MachinesUi,
     machine_trigger: FocusHandle,
     machine_menu_focus: FocusHandle,
+    /// The shown issue holds focus: its label chips show while it does.
+    issue_detail_focus: FocusHandle,
     /// A thread was created at once (a worktree thread): open it when the host
     /// confirms creation, unless the user has gone elsewhere in the meantime.
     new_thread_open: bool,
@@ -460,6 +462,7 @@ impl Plait {
             machines: Default::default(),
             machine_trigger: cx.focus_handle(),
             machine_menu_focus: cx.focus_handle(),
+            issue_detail_focus: cx.focus_handle(),
             new_thread_open: false,
             draft: Default::default(),
             admission: Default::default(),
@@ -1932,7 +1935,11 @@ impl Render for Plait {
                                     } else if self.worktrees_visible() {
                                         self.worktrees_view(wide, cx)
                                     } else if self.issues_visible() {
-                                        self.issues_tab(wide, cx)
+                                        self.issues_tab(
+                                            wide,
+                                            self.issue_detail_focus.contains_focused(window, cx),
+                                            cx,
+                                        )
                                     } else if self.graph_visible() {
                                         self.graph_view(wide, cx)
                                     } else if real {

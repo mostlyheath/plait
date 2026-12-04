@@ -103,6 +103,13 @@ impl IssuesUi {
     }
 
     #[cfg(test)]
+    /// Edit asked the host for the issue's text: it is being read, or the
+    /// read already ended with a note.
+    pub(super) fn edit_asked_for_scene(&self) -> bool {
+        self.reading_text.is_some() || self.edit_note.is_some()
+    }
+
+    #[cfg(test)]
     pub(super) fn saved_drafts_for_scene(&self) -> Option<&Drafts> {
         self.drafts.as_ref()
     }
@@ -1445,9 +1452,15 @@ impl Plait {
         );
     }
 
+    /// Whether a read could help: not when the view is blocked by being
+    /// offline, signed out, or on an older host.
+    pub(super) fn issues_refreshable(&self) -> bool {
+        !self.issues_blocked().is_some_and(|b| !b.refreshable())
+    }
+
     /// Reads the link too: it may have changed on another device, or the last
     /// read failed. A new team replaces the list once the host answers.
-    fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
         if let Some(generation) = self.issues.view.reread_binding() {
             let checkout = self.visible_project_checkout().to_owned();
             self.load_issue_binding(checkout, generation, cx);
@@ -1726,7 +1739,13 @@ impl Plait {
             )
     }
 
-    fn issue_detail(&self, detail: &IssueDetail, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn issue_detail(
+        &self,
+        detail: &IssueDetail,
+        wide: bool,
+        labels_shown: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let issue = &detail.summary;
         let text = self
             .issues
@@ -1748,30 +1767,12 @@ impl Plait {
                     .text_color(rgb(colors().text))
                     .child(issue.title.clone()),
             )
-            .child(self.issue_facts(issue, cx))
+            .child(self.issue_facts(issue, labels_shown, cx))
             .when_some(self.edit_note(&issue.id), |el, note| {
                 el.child(tag("issue-edit-note", note, colors().amber).line_height(px(18.)))
             })
             .children(self.state_change_note(cx))
             .child(issue_description(detail, text, &|url| self.picture(url)))
-            .when(!detail.attachments.is_empty(), |el| {
-                el.child(
-                    tag(
-                        "issue-attachments",
-                        format!(
-                            "Attachments, open in Linear: {}",
-                            detail
-                                .attachments
-                                .iter()
-                                .map(|a| a.title.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                        colors().subtle,
-                    )
-                    .line_height(px(18.)),
-                )
-            })
             .when(!detail.comments.is_empty(), |el| {
                 el.child(issue_comments(detail, text, &|url| self.picture(url)))
             })
@@ -1779,7 +1780,6 @@ impl Plait {
 
     /// The issue's identifier and what can be done with it.
     fn issue_actions(&self, issue: &IssueSummary, wide: bool, cx: &mut Context<Self>) -> Div {
-        let url = issue.url.clone();
         row()
             .gap_2()
             .w_full()
@@ -1795,28 +1795,11 @@ impl Plait {
                 colors().subtle,
             ))
             .child(div().flex_1())
-            .when(
-                self.issues.view.issue_writes
-                    && self.issues.view.not_editable.as_deref() != Some(issue.id.as_str()),
-                |el| {
-                    el.child(
-                        button(
-                            "issue-edit",
-                            if self.issues.reading_text.is_some() {
-                                "Reading…"
-                            } else {
-                                "Edit"
-                            },
-                        )
-                        .disabled(self.issues.reading_text.is_some() || !self.forms_ready())
-                        .on_activate(cx, |this, window, cx| this.edit_issue(window, cx)),
-                    )
-                },
-            )
-            .child(
-                button("issue-open-linear", "Open in Linear")
-                    .on_activate(cx, move |_, _, cx| cx.open_url(&url)),
-            )
+            // Edit closes its menu while the text is read; say so here.
+            .when(self.issues.reading_text.is_some(), |el| {
+                el.child(tag("issue-reading", "Reading…", colors().muted))
+            })
+            .child(self.issue_menu(issue, cx))
             .child(
                 button("issue-add-to-thread", "Add to thread…")
                     .on_activate(cx, |this, window, cx| {
@@ -1831,9 +1814,62 @@ impl Plait {
             )
     }
 
+    /// `Edit` and `Open in Linear`, in one menu. Drawn at rest: it is the only
+    /// way to either, and there is one of it in the view.
+    fn issue_menu(&self, issue: &IssueSummary, cx: &mut Context<Self>) -> Div {
+        use super::settings::MenuEntry;
+        let owner = "issue-actions".to_owned();
+        let open = self.navigation.menu.as_deref() == Some(owner.as_str());
+        let mut entries = Vec::new();
+        if self.issues.view.issue_writes
+            && self.issues.view.not_editable.as_deref() != Some(issue.id.as_str())
+        {
+            entries.push(
+                MenuEntry::new(
+                    if self.issues.reading_text.is_some() {
+                        "Reading…"
+                    } else {
+                        "Edit"
+                    },
+                    |this, window, cx| this.edit_issue(window, cx),
+                )
+                .enabled(self.issues.reading_text.is_none() && self.forms_ready()),
+            );
+        }
+        let url = issue.url.clone();
+        entries.push(MenuEntry::new("Open in Linear", move |_, _, cx| {
+            cx.open_url(&url)
+        }));
+        row()
+            .relative()
+            .child(
+                icon_button(
+                    "issue-actions",
+                    "more",
+                    format!("Actions for {}", issue.identifier),
+                )
+                .size(px(22.))
+                .on_activate(cx, {
+                    let owner = owner.clone();
+                    move |this, window, cx| {
+                        this.open_row_menu(owner.clone(), window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .when(open, |el| {
+                el.child(super::settings::menu_anchor(self.settings_menu(
+                    owner.clone(),
+                    None,
+                    entries,
+                    cx,
+                )))
+            })
+    }
+
     /// Status, priority, assignee and labels. Status is a menu when the host
     /// can record the change and the team's states are known.
-    fn issue_facts(&self, issue: &IssueSummary, cx: &mut Context<Self>) -> Div {
+    fn issue_facts(&self, issue: &IssueSummary, labels_shown: bool, cx: &mut Context<Self>) -> Div {
         let view = &self.issues.view;
         let sending = view
             .state_change
@@ -1871,12 +1907,21 @@ impl Plait {
             .w_full()
             .child(status)
             .child(tag("issue-facts", facts.join(" · "), colors().muted))
+            // Labels are not controls and are never the only carrier of
+            // status or priority. They keep their place and show when the
+            // pointer is over the issue or focus is inside it.
             .children(issue.labels.iter().enumerate().map(|(index, label)| {
-                tag(("issue-label", index), label.name.clone(), colors().muted)
-                    .px_2()
-                    .rounded(px(ITEM_CORNER))
-                    .border_1()
-                    .border_color(rgb(colors().border))
+                div()
+                    .id(("issue-label-chip", index))
+                    .opacity(if labels_shown { 1. } else { 0. })
+                    .group_hover("issue-detail", |s| s.opacity(1.))
+                    .child(
+                        tag(("issue-label", index), label.name.clone(), colors().muted)
+                            .px_2()
+                            .rounded(px(ITEM_CORNER))
+                            .border_1()
+                            .border_color(rgb(colors().border)),
+                    )
             }))
     }
 
@@ -1922,7 +1967,12 @@ impl Plait {
         )
     }
 
-    fn issue_detail_pane(&self, wide: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn issue_detail_pane(
+        &self,
+        wide: bool,
+        labels_shown: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let view = &self.issues.view;
         let form = self.issue_form(cx);
         if form.is_none() {
@@ -1931,7 +1981,7 @@ impl Plait {
         let body = match (&view.detail, view.detail_load) {
             _ if form.is_some() => form.unwrap_or_else(column),
             (Some(reply), _) => self
-                .issue_detail(&reply.issue, wide, cx)
+                .issue_detail(&reply.issue, wide, labels_shown, cx)
                 .when_some(linear_issues::freshness(&reply.cache), |el, note| {
                     el.child(tag("issue-freshness", note, colors().amber))
                 }),
@@ -1953,6 +2003,8 @@ impl Plait {
         Some(
             div()
                 .id("issue-detail")
+                .group("issue-detail")
+                .track_focus(&self.issue_detail_focus)
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -1966,7 +2018,12 @@ impl Plait {
         )
     }
 
-    pub(super) fn issues_tab(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn issues_tab(
+        &self,
+        wide: bool,
+        labels_shown: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let team = self.issues.view.team().map(|binding| {
             format!(
                 "{}{}",
@@ -2016,15 +2073,19 @@ impl Plait {
                     )
                 },
             )
-            .child(
-                button("issues-refresh", "Refresh")
-                    .disabled(self.issues_blocked().is_some_and(|b| !b.refreshable()))
-                    .on_activate(cx, |this, _, cx| this.refresh_issues(cx)),
-            );
+            // Refresh is in the palette; the view keeps it only where the list
+            // failed to load.
+            .when(self.issues.view.list == Load::Failed, |el| {
+                el.child(
+                    button("issues-refresh", "Refresh")
+                        .disabled(!self.issues_refreshable())
+                        .on_activate(cx, |this, _, cx| this.refresh_issues(cx)),
+                )
+            });
         let body = if let Some(blocked) = self.issues_blocked() {
             self.issues_blocked_view(blocked, cx)
         } else {
-            let detail = self.issue_detail_pane(wide, cx);
+            let detail = self.issue_detail_pane(wide, labels_shown, cx);
             match (wide, detail) {
                 (true, detail) => row()
                     .items_stretch()
