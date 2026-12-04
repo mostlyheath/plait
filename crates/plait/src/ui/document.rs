@@ -107,23 +107,18 @@ impl Plait {
         }
     }
 
-    pub(super) fn checkout_document_buttons(&self, path: PathBuf, cx: &mut Context<Self>) -> Div {
-        let mut modes = segmented();
-        for (id, label, source) in [
-            ("checkout-rendered", "Rendered", false),
-            ("checkout-source", "Source", true),
-        ] {
-            let path = path.clone();
-            modes = modes.child(
-                segment(id, label, false)
-                    .aria_label(format!("Open checkout file in {label}"))
-                    .on_activate(cx, move |this, window, cx| {
-                        this.remember_document_mode(&path, source);
-                        this.open_file_in_view(path.clone(), window, cx);
-                    }),
-            );
-        }
-        modes
+    /// One Open for a Markdown file. Files opens it in the view remembered
+    /// for that file and offers the other one there.
+    pub(super) fn checkout_document_button(
+        &self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Control {
+        button("checkout-open", "Open")
+            .aria_label(format!("Open {} in Files", path.display()))
+            .on_activate(cx, move |this, window, cx| {
+                this.open_file_in_view(path.clone(), window, cx)
+            })
     }
 
     pub(super) fn load_document_images(&mut self, cx: &mut Context<Self>) {

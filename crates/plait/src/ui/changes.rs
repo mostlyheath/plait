@@ -539,7 +539,7 @@ impl Plait {
             // A deleted file has nothing left to open.
             .when(super::ways_out::on_disk(change), |el| {
                 if plait_client::markdown::document::markdown_path(&change.path) {
-                    el.child(self.checkout_document_buttons(change.path.clone(), cx))
+                    el.child(self.checkout_document_button(change.path.clone(), cx))
                 } else if !in_panel {
                     let path = change.path.clone();
                     el.child(
@@ -1236,11 +1236,14 @@ impl Plait {
                     .flex_wrap()
                     .gap_1()
                     .child(switch)
-                    .child(tag(
-                        "panel-count",
-                        format!("{count} {}", if count == 1 { "file" } else { "files" }),
-                        colors().muted,
-                    ))
+                    // The Changes tab already carries the uncommitted count.
+                    .when(recorded, |el| {
+                        el.child(tag(
+                            "panel-count",
+                            format!("{count} {}", if count == 1 { "file" } else { "files" }),
+                            colors().muted,
+                        ))
+                    })
                     .when_some(
                         self.workspace
                             .turn_review
