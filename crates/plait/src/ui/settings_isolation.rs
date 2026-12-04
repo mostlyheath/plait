@@ -123,7 +123,6 @@ impl Plait {
             .into_any_element()
         };
         settings::section("New threads")
-            .child(self.build_settings(cx))
             .child(settings::setting("When this project is busy", "Applies only to new threads in this project. Worktrees start from HEAD; cleanup is manual.", control))
             .when(self.admission.settings_busy, |el| el.child(tag("isolation-setting-loading", "Loading isolation setting…",colors().muted)))
             .when_some(self.admission.note.clone(),|el,note| el.child(tag("isolation-setting-note", note,colors().amber)))

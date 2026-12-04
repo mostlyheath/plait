@@ -80,6 +80,7 @@ mod saved_work;
 mod settings_lists;
 mod settings_modal;
 mod settings_pages;
+mod settings_project;
 mod sheet;
 mod showcase;
 mod sidebar;
@@ -2335,8 +2336,9 @@ fn keys_drive_the_palette_and_picker() {
             + 1
             + 5
             + 1
+            + 1
             + 1,
-        "threads, commands, projects, models, the saved local machine, and Reload providers"
+        "threads, commands, projects, models, the saved local machine, Reload providers, and Refresh agent setup"
     );
     assert!(shown(&mut harness).contains(&"Switch to This Mac".to_owned()));
     press(&mut harness, "escape");
@@ -2617,6 +2619,7 @@ fn walk(output: Option<&Path>) {
         linear_settings::walk(&repository, output, suffix, width, height);
         machines::walk(&repository, output, suffix, width, height);
         settings_lists::walk(&repository, output, suffix, width, height);
+        settings_project::walk(&repository, output, suffix, width, height);
         linear_settings::walk_project(&repository, output, suffix, width, height);
         issues::walk(&repository, output, suffix, width, height);
         graph::walk(&repository, output, suffix, width, height);
@@ -4824,9 +4827,15 @@ fn settings_controls_walk(harness: &mut Harness, repository: &Path, suffix: &str
         plait.agent.view = Some(std::sync::Arc::new(super::settings_agent::AgentView::new(sample)));
     });
     harness.capture(&format!("project-settings-{suffix}"));
-    // The Pi setup's lists, below the command policy.
+    // The Pi setup's lists are under Advanced, below the command policy.
+    harness.update(|plait, _, _| plait.settings_project_advanced = true);
+    harness.draw();
     harness.update(|plait, _, _| plait.settings_scroll.set_offset(point(px(0.), px(-260.))));
     harness.capture(&format!("agent-settings-{suffix}"));
+    harness.update(|plait, _, _| {
+        plait.settings_project_advanced = false;
+        plait.settings_scroll.set_offset(point(px(0.), px(0.)));
+    });
     harness.update(|plait, window, cx| {
         // Cmd-comma from the project's page opens the application's, not closes.
         plait.toggle_settings(window, cx);

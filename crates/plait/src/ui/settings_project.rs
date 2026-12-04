@@ -1,5 +1,5 @@
 //! Project settings has a fixed target independent of the selected thread.
-use super::theme::ButtonAction;
+use super::theme::column;
 use super::{Plait, settings, settings_agent::AgentState, settings_policy::PolicyState};
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
@@ -118,13 +118,28 @@ impl Plait {
                     .child(self.agent_settings(cx))
                     .child(self.isolation_settings(cx))
                     .child(self.project_linear_settings(cx))
-                    .child(
-                        super::theme::button("project-settings-worktrees", "Worktrees")
-                            .on_activate(cx, |this, window, cx| {
-                                this.open_worktrees(this.settings_checkout().to_owned(), window, cx)
-                            }),
-                    ),
+                    .child(self.project_advanced(cx)),
             ),
+        )
+    }
+
+    /// Build output and the Pi agent's lists, out of sight until opened.
+    /// Worktrees are not here: File → Worktrees and the sidebar's project
+    /// menu open them.
+    fn project_advanced(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.settings_project_advanced;
+        let body = open.then(|| {
+            column()
+                .gap_4()
+                .child(self.build_settings(cx))
+                .children(self.agent_lists(cx))
+        });
+        settings::advanced_section(
+            ("project-advanced", 0usize),
+            open,
+            move |this| this.settings_project_advanced = !open,
+            body,
+            cx,
         )
     }
 
@@ -215,6 +230,8 @@ impl Plait {
                         .to_string_lossy()
                         .into_owned()
                 });
+            // Another project's page opens closed, too.
+            self.settings_project_advanced = false;
             self.settings_project = Some(ProjectSettings {
                 checkout: checkout.clone(),
                 #[cfg(test)]
