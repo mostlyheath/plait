@@ -165,7 +165,7 @@ class HarnessTests(unittest.TestCase):
             ax.assert_any_call('fullscreen', 'off', '--timeout', '10')
             ax.assert_any_call('press', '--name', 'Close find', '--role', 'control')
             ax.assert_any_call('select', '--prefix', 'Thread seed ·', '--role', 'AXRow')
-            ax.assert_any_call('select', '--name', 'Files', '--role', 'control')
+            ax.assert_any_call('select', '--prefix', 'Files', '--role', 'control')
 
     def test_reset_skips_unnecessary_files_trip_when_files_not_visited(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -316,7 +316,7 @@ class HarnessTests(unittest.TestCase):
             with patch.object(runner, 'ax', return_value='0') as ax, patch.object(runner, 'field'), patch.object(runner, 'sidebar'):
                 runner.tab('Conversation')
                 runner.select_thread()
-            ax.assert_any_call('select', '--name', 'Conversation', '--role', 'control')
+            ax.assert_any_call('key', 'cmd+shift+1')
             ax.assert_any_call('select', '--prefix', 'Thread seed ·', '--role', 'AXRow')
             self.assertFalse(any(call.args[0] == 'press' for call in ax.call_args_list))
 
@@ -422,7 +422,7 @@ class HarnessTests(unittest.TestCase):
                 ax.assert_called_once_with('place', '1380', '860')
             # A wide window missing the control is an app/check failure, not a skip.
             with patch.object(runner, 'tab'), patch.object(runner, 'window', return_value=[20, 51, 1380, 860]), \
-                 patch.object(runner, 'ax'), patch.object(runner, 'find', side_effect=AssertionError('missing Toggle Git inspector')):
+                 patch.object(runner, 'ax'), patch.object(runner, 'find', side_effect=AssertionError('missing Toggle Panel')):
                 with self.assertRaisesRegex(AssertionError, 'missing Toggle'):
                     runner.inspector(True)
 

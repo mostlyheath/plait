@@ -226,7 +226,12 @@ class Acceptance:
         return [float(v) for v in self.ax('window').split()]
 
     def selected(self, name):
-        self.ax('wait-selected', '--name', name, '--role', 'control')
+        if name == 'Conversation':
+            # The header has no view switcher; Conversation is the panel closed.
+            self.ax('absent', '--name', 'Review panel')
+        else:
+            # A panel tab's name carries a count, as in Changes 2.
+            self.ax('wait-selected', '--prefix', name, '--role', 'control')
 
     def tab(self, name):
         # A finished sidebar thread also has static text named Done.
@@ -235,7 +240,12 @@ class Acceptance:
             self.ax('absent', '--name', 'Done', '--role', 'AXButton')
         if self.phase == 'check' and name == 'Files':
             self.files_dirty = True
-        self.ax('select', '--name', name, '--role', 'control')
+        if name == 'Conversation':
+            self.key('cmd+shift+1')  # View > Conversation closes the panel.
+        else:
+            if not self.exists('Review panel'):
+                self.key('cmd+shift+2')  # View > Changes opens the panel; Files and History are its tabs.
+            self.ax('select', '--prefix', name, '--role', 'control')
 
     def sidebar(self, wanted):
         if self.exists('Resize sidebar') != wanted:
@@ -248,10 +258,10 @@ class Acceptance:
         reason = inspector_skip(self.window()[2])
         if reason:
             raise Skipped(reason)
-        self.find('Toggle Git inspector', 'control')
-        if self.exists('Resize Git inspector') != wanted:
-            self.press('Toggle Git inspector')
-        self.find('Resize Git inspector') if wanted else self.ax('absent', '--name', 'Resize Git inspector')
+        self.find('Toggle Panel', 'control')
+        if self.exists('Resize panel') != wanted:
+            self.press('Toggle Panel')
+        self.find('Resize panel') if wanted else self.ax('absent', '--name', 'Resize panel')
 
     def pointer(self):
         if self.args.no_pointer:
@@ -545,9 +555,9 @@ class Acceptance:
         return 'AXFullScreen entered and exited; header control responds afterwards'
 
     def toggle(self, panel):
-        name, key = ('Resize sidebar', 'cmd+b') if panel == 'sidebar' else ('Resize Git inspector', 'cmd+l')
+        name, key = ('Resize sidebar', 'cmd+b') if panel == 'sidebar' else ('Resize panel', 'cmd+l')
         ensure = self.sidebar if panel == 'sidebar' else self.inspector
-        button = 'Toggle sidebar' if panel == 'sidebar' else 'Toggle Git inspector'
+        button = 'Toggle sidebar' if panel == 'sidebar' else 'Toggle Panel'
         ensure(True)
         self.press(button)
         self.ax('absent', '--name', name)
@@ -563,15 +573,16 @@ class Acceptance:
         self.pointer()
         self.ax('place', '1380', '860')
         (self.sidebar if panel == 'sidebar' else self.inspector)(True)
-        name = 'Resize sidebar' if panel == 'sidebar' else 'Resize Git inspector'
+        name = 'Resize sidebar' if panel == 'sidebar' else 'Resize panel'
+        width_key = 'sidebar_width' if panel == 'sidebar' else 'panel_width'
         before = self.frame(name)
-        old_width = json.loads(self.fixture.preferences.read_text()).get(f'{panel}_width')
+        old_width = json.loads(self.fixture.preferences.read_text()).get(width_key)
         x, y = before[0] + before[2] / 2, before[1] + before[3] / 2
         delta = 50 if panel == 'sidebar' else -50
         self.ax('drag', x, y, x + delta, y)
         after = self.ax_until(lambda: self.frame(name), lambda rect: abs(rect[0] - before[0]) >= 20, description=f'{name} edge to move at least 20 points from {before}')
-        saved = until(lambda: json.loads(self.fixture.preferences.read_text()), lambda prefs: prefs.get(f'{panel}_width') is not None and prefs[f'{panel}_width'] != old_width, description=f'{panel} width preference to change from {old_width}')
-        return f'edge moved {after[0] - before[0]:.1f} pt; saved width {saved[f"{panel}_width"]}'
+        saved = until(lambda: json.loads(self.fixture.preferences.read_text()), lambda prefs: prefs.get(width_key) is not None and prefs[width_key] != old_width, description=f'{panel} width preference to change from {old_width}')
+        return f'edge moved {after[0] - before[0]:.1f} pt; saved width {saved[width_key]}'
 
     def workspace(self, name):
         self.tab(name)
@@ -656,7 +667,7 @@ class Acceptance:
         self.field('Message to agent', 'focus routing draft', typed=True)
         self.key('cmd+shift+2')
         self.selected('Changes')
-        self.key('cmd+shift+3')
+        self.key('cmd+y')
         self.selected('History')
         self.key('cmd+shift+1')
         self.selected('Conversation')
@@ -691,7 +702,7 @@ class Acceptance:
 
     def stage(self):
         self.tab('Changes')
-        self.ax('press', '--prefix', 'review.txt, Modified,', '--role', 'control')
+        self.ax('press', '--prefix', 'review.txt', '--role', 'control')
         self.press('Stage hunk')
         staged = until(lambda: self.fixture.git('diff', '--cached', '--no-ext-diff', '--no-textconv'), lambda diff: '+first new' in diff, description='Git index to contain the first review.txt hunk')
         unstaged = self.fixture.git('diff', '--no-ext-diff', '--no-textconv')
@@ -747,8 +758,11 @@ class Acceptance:
 
     def finder(self):
         self.open_file()
-        self.find('Show find me.txt in Finder', 'control')
-        raise Skipped('control is accessible; activation uses hardcoded /usr/bin/open -R, with no custom command; would open Finder')
+        self.key('cmd+k')
+        self.field('Command palette', 'Show in Finder', typed=True)
+        self.ax('find', '--prefix', 'Show in Finder', '--role', 'AXStaticText')
+        self.key('escape')
+        raise Skipped('palette lists Show in Finder; activation uses hardcoded /usr/bin/open -R, with no custom command; would open Finder')
 
     def long_message(self):
         self.tab('Conversation')
