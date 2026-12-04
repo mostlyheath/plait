@@ -419,22 +419,34 @@ impl Plait {
                                     unreachable!()
                                 };
                                 let label = heading.text.clone();
-                                button(("document-heading", i), label)
-                                    .role(Role::MenuItem)
-                                    .aria_selected(i == current)
-                                    .w_full()
-                                    .justify_start()
-                                    .pl(px(8. + 10. * f32::from(level - 1)))
-                                    .border_l_2()
-                                    .border_color(rgb(if i == current {
-                                        colors().blue
+                                // The selected tone keeps its fill under the pointer.
+                                toned_button(
+                                    ("document-heading", i),
+                                    label,
+                                    if i == current {
+                                        Tone::Selected
                                     } else {
-                                        colors().raised
-                                    }))
-                                    .when(i == cursor, |el| el.bg(rgb(colors().selected)))
-                                    .on_activate(cx, move |this, _, cx| {
-                                        this.choose_document_heading(block, cx)
-                                    })
+                                        Tone::Ghost
+                                    },
+                                )
+                                .role(Role::MenuItem)
+                                .aria_selected(i == current)
+                                .w_full()
+                                .justify_start()
+                                // The control's 1-point border is part of the offset.
+                                .pl(px(9. + 10. * f32::from(level - 1)))
+                                // The outline, as on the sidebar's selected row: the fill
+                                // alone is too near a menu's own in the dark themes.
+                                .when(i == current, |el| {
+                                    el.text_color(rgb(colors().strong))
+                                        .border_color(rgb(colors().edge))
+                                })
+                                .when(i == cursor && i != current, |el| {
+                                    el.bg(rgba(colors().hover))
+                                })
+                                .on_activate(cx, move |this, _, cx| {
+                                    this.choose_document_heading(block, cx)
+                                })
                             })
                             .collect::<Vec<_>>()
                     }),
@@ -675,14 +687,24 @@ impl Plait {
                         .pt_3()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(if *level == 1 { 20. } else { 16. })),
-                    Kind::Quote => line
-                        .border_l_2()
-                        .border_color(rgb(colors().edge))
-                        .text_color(rgb(colors().muted)),
+                    Kind::Quote => line.relative().pl(px(29.)).text_color(rgb(colors().muted)),
                     Kind::List { depth, .. } => line.pl(px(16. + *depth as f32 * 20.)),
                     _ => line,
                 }
                 .child(text(fragment.bytes.clone(), cx));
+                if matches!(kind, Kind::Quote) {
+                    // The hairline stands on the paragraphs' text edge, as in a
+                    // conversation, and runs the row's height so quoted lines join.
+                    line = line.child(
+                        div()
+                            .absolute()
+                            .left(px(16.))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.))
+                            .bg(rgb(colors().border)),
+                    );
+                }
             }
         }
         if let Some((start, layout)) = first_span {

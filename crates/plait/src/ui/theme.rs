@@ -630,15 +630,15 @@ pub fn prose() -> Div {
 /// Pulls a disclosure row left so its chevron sits on the text edge.
 pub const TOOL_INSET: f32 = 5.;
 
-/// Indented monospace block for tool input, output, and exact arguments.
+/// Monospace box for tool input, output, and exact arguments: the panel fill, no border.
 pub fn code_block() -> Div {
     column()
         .gap_1()
         .ml(px(6.))
-        .pl_4()
-        .py_1()
-        .border_l_1()
-        .border_color(rgb(colors().border))
+        .px_3()
+        .py_2()
+        .rounded(px(CONTROL_CORNER))
+        .bg(rgb(colors().panel))
         .font_family(mono())
         .text_size(px(code_size()))
         .line_height(px(code_line_height()))

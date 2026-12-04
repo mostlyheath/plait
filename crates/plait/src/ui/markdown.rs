@@ -383,8 +383,8 @@ impl Plait {
                 .w_full()
                 .min_w_0()
                 .pl_3()
-                .border_l_2()
-                .border_color(rgb(colors().edge))
+                .border_l_1()
+                .border_color(rgb(colors().border))
                 .text_color(rgb(colors().muted))
                 .child(self.block_text(site, block, whole, false))
                 .into_any_element(),
@@ -427,7 +427,7 @@ impl Plait {
                 .when(matches!(block.kind, Kind::Quote), |el| {
                     el.pl_3()
                         .border_l_1()
-                        .border_color(rgb(colors().edge))
+                        .border_color(rgb(colors().border))
                         .text_color(rgb(colors().muted))
                 })
                 .child(self.block_text(&site, block, 0..block.text.len(), false))

@@ -827,8 +827,6 @@ impl Plait {
                     div()
                         .id(SharedString::from(format!("reasoning-body-{id}")))
                         .pl_3()
-                        .border_l_1()
-                        .border_color(rgb(colors().border))
                         .when(live, |el| el.max_h(px(180.)).overflow_y_scroll())
                         .when_some(parsed, |el, parsed| {
                             let (whole, tail) = if live {
@@ -1289,9 +1287,7 @@ impl Plait {
                         div()
                             .w_full()
                             .min_w_0()
-                            .border_l_1()
-                            .border_color(rgb(colors().edge))
-                            .pl(px(18.))
+                            .pl(px(16.))
                             .pt(px(if bubble { 4. } else { top }))
                             .pb(px(bottom))
                             .child(content),
