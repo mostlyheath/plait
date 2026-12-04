@@ -225,6 +225,9 @@ def stage_host(work, version, revision):
     environment = {**os.environ, "NPM_CONFIG_USERCONFIG": "/dev/null"}
     run("npm", "ci", "--omit=dev", "--ignore-scripts", cwd=runtime, env=environment)
     prune_runtime(runtime, "darwin", "arm64")
+    # The notices hold each runtime binary to its reviewed hash, so they are
+    # read before signing rewrites those files.
+    notices = host_notices(ROOT, host, node_version)
     if signing.enabled():
         # Node ships signed by its project; a notarized release needs every binary under our Developer ID.
         signing.sign_code(host / "bin/node", "node")
@@ -232,7 +235,7 @@ def stage_host(work, version, revision):
         verify_macho(host / "bin/node")
     shutil.copy2(ROOT / "LICENSE", host / "LICENSE")
     shutil.copy2(ROOT / "Cargo.lock", host / "Cargo.lock")
-    (host / "THIRD_PARTY_NOTICES.txt").write_text(host_notices(ROOT, host, node_version), encoding="utf-8")
+    (host / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
     check_host_binaries(host)
     normalize_modes(host)
     metadata = manifest("host", version, revision)
