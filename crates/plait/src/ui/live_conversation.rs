@@ -1576,7 +1576,7 @@ impl Plait {
         let harness_name = self
             .harness_row(harness)
             .map_or_else(|| harness.label().into(), |row| row.name.clone());
-        let waiting = format!("{harness_name} is waiting");
+        let exact_call = exact_call(&approval.details);
         let dirty = approval.dirty_paths.join(", ");
         // Pi refuses to write files that had changes before the run; another
         // harness only lists them, and nothing stops it writing them.
@@ -1621,16 +1621,17 @@ impl Plait {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(colors().strong))
-                            .child(approval_question(approval.kind)),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(12.))
-                            .text_color(rgb(colors().subtle))
-                            .child(waiting),
+                            .child(a11y_text("approval-question", approval_question(approval.kind))),
                     ),
             )
+            .when(!approval.summary.is_empty(), |el| {
+                // The host's own description leads; the exact call follows at once.
+                el.child(
+                    div()
+                        .text_color(rgb(colors().text))
+                        .child(a11y_text("approval-summary", approval.summary.clone())),
+                )
+            })
             .when(!approval.details.is_empty(), |el| {
                 el.child(
                     div()
@@ -1653,12 +1654,11 @@ impl Plait {
                         .text_size(px(code_size()))
                         .line_height(px(code_line_height()))
                         .text_color(rgb(colors().text))
-                        .child(approval.details.clone()),
+                        .child(a11y_text("approval-exact", exact_call)),
                 )
             })
             .when(
-                !approval.summary.is_empty()
-                    || !approval.risk.is_empty()
+                !approval.risk.is_empty()
                     || !approval.dirty_paths.is_empty()
                     || !exact,
                 |el| {
@@ -1666,13 +1666,6 @@ impl Plait {
                         column()
                             .gap_1()
                             .text_size(px(12.))
-                            .when(!approval.summary.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_color(rgb(colors().muted))
-                                        .child(approval.summary.clone()),
-                                )
-                            })
                             .when(!approval.risk.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -1929,6 +1922,11 @@ Tone::Filled,
                         self.legacy_record_tip_for(summary),
                     )
                 });
+                // Only while the card is drawn, and only the wait itself.
+                let said_by_card = snapshot.status == ThreadStatus::AwaitingApproval
+                    && snapshot.pending_approval.is_some()
+                    && snapshot.retry.is_none()
+                    && self.preparation_label().is_none();
                 let legacy_line =
                     record.is_some() && self.preferences.value.turns == Turns::Bubbles;
                 let (name, parts, tip) =
@@ -1992,17 +1990,22 @@ Tone::Filled,
                                     el.children(strand_mark(style, center, NODE, tint, false))
                                 }
                             })
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .line_height(px(CLOSING_LINE))
-                                    .text_color(rgb(if failed {
-                                        colors().red
-                                    } else {
-                                        colors().muted
-                                    }))
-                                    .child(state),
-                            )
+                            // The approval card below says it is waiting. The node and
+                            // the line's height stay, so the card moves nothing; the
+                            // words stay in the row's accessible name.
+                            .when(!said_by_card, |el| {
+                                el.child(
+                                    div()
+                                        .min_w_0()
+                                        .line_height(px(CLOSING_LINE))
+                                        .text_color(rgb(if failed {
+                                            colors().red
+                                        } else {
+                                            colors().muted
+                                        }))
+                                        .child(state),
+                                )
+                            })
                             .when(!parts.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -2139,6 +2142,32 @@ fn row_group(row: usize) -> SharedString {
     format!("conversation-row-{row}").into()
 }
 
+/// What the exact-arguments box draws. A call whose only argument is a plain
+/// one-line `command` is drawn as that command. Anything else is drawn as the
+/// host sent it: a second argument, a backslash, a tab, a newline, space at
+/// either end, any character outside printable ASCII, or JSON that is not
+/// exactly what the host writes for one command. So no escape is decoded and
+/// nothing invisible or lookalike reads as text.
+fn exact_call(details: &str) -> String {
+    let plain = |c: char| c == ' ' || (c.is_ascii_graphic() && c != '\\');
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(details) else {
+        return details.to_owned();
+    };
+    match map.get("command") {
+        Some(serde_json::Value::String(command))
+            if map.len() == 1
+                && !command.is_empty()
+                && command == command.trim()
+                && command.chars().all(plain)
+                // Rules out repeated keys and spacing the host does not write.
+                && serde_json::to_string(&map).is_ok_and(|text| text == details) =>
+        {
+            command.clone()
+        }
+        _ => details.to_owned(),
+    }
+}
+
 fn approval_question(kind: ApprovalKind) -> &'static str {
     match kind {
         ApprovalKind::Command => "Run this command?",
@@ -2158,7 +2187,7 @@ fn approval_shadows() -> Vec<BoxShadow> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Approval, HarnessId, approvable, folded_turn_summary};
+    use super::{Approval, HarnessId, approvable, exact_call, folded_turn_summary};
     use plait_client::{
         history::{
             TurnSummary,
@@ -2315,5 +2344,53 @@ mod tests {
         assert!(approvable(&approval(""), HarnessId::Codex));
         let long = "x".repeat(16385);
         assert!(!approvable(&approval(&long), HarnessId::Claude));
+    }
+
+    #[test]
+    fn a_lone_plain_command_is_drawn_as_itself_and_everything_else_as_sent() {
+        let plain = |command: &str| serde_json::json!({ "command": command }).to_string();
+        assert_eq!(
+            exact_call(&plain("cargo test --workspace -- \"a b\" 'c'")),
+            "cargo test --workspace -- \"a b\" 'c'"
+        );
+        // Each of these would be changed, lost or disguised if decoded.
+        for command in [
+            "echo done\nrm -rf build",
+            "grep café src",
+            "ls a\u{1c0}b",
+            "a\tb",
+            "a\r",
+            "echo \\u202e",
+            "echo \u{202e}evil",
+            "echo a\u{200b}b",
+            "echo a\u{a0}b",
+            "echo \u{2028}b",
+            "echo \u{7f}",
+            " leading",
+            "trailing ",
+            "",
+            "   ",
+        ] {
+            let sent = plain(command);
+            assert_eq!(exact_call(&sent), sent, "{command:?}");
+        }
+        // The host's own escapes arrive as text and are never decoded.
+        let escaped = r#"{"command":"echo \u202eevil"}"#;
+        assert_eq!(exact_call(escaped), escaped);
+        // Any other argument keeps the whole call as JSON.
+        for sent in [
+            r#"{"command":"cargo test","cwd":"crates"}"#,
+            r#"{"command":"a","timeout":5}"#,
+            r#"{"command":["a"]}"#,
+            r#"{"command":"first","command":"second"}"#,
+            r#"{ "command": "spaced" }"#,
+            r#"{"query":"setup guide"}"#,
+            r#"{"path":"a.rs","old_text":"x","new_text":"y"}"#,
+            "In /work\nReason: needs the network",
+            r#""command""#,
+            "",
+        ] {
+            assert_eq!(exact_call(sent), sent);
+        }
     }
 }
