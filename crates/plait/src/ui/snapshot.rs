@@ -49,6 +49,7 @@ mod automations;
 mod branches;
 mod bubbles;
 mod cards;
+mod changes_panel;
 mod code_size;
 mod documents;
 mod elsewhere;
@@ -2552,6 +2553,7 @@ fn walk(output: Option<&Path>) {
         find::find_walk(&mut harness, &repository, suffix);
         folded_turns::walk(&mut harness, &repository, suffix);
         panel::scenes(&mut harness, &repository, suffix);
+        changes_panel::walk(&repository, output, suffix, width, height);
         undo::undo_walk(&mut harness, &repository, suffix);
         turn_review::walk(&mut harness, &repository, suffix);
         history_walk(&mut harness, &repository, suffix);

@@ -76,6 +76,8 @@ pub struct CheckoutRepositoryData {
     pub write: WriteState,
     /// Count behind `RepositoryState::staged()`; set when a status arrives.
     pub(crate) staged: usize,
+    /// Count behind `RepositoryState::unstaged()`, set the same way.
+    pub(crate) unstaged: usize,
     /// Commit history pages and immutable patch cache.
     pub commits: CommitLogData,
     /// Count behind `RepositoryState::conflicts()`; set when a status arrives.
@@ -104,6 +106,7 @@ impl CheckoutRepositoryData {
             prefetch: None,
             write: WriteState::default(),
             staged: 0,
+            unstaged: 0,
             commits: CommitLogData::default(),
             conflicts: 0,
             root: None,

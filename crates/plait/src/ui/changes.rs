@@ -50,6 +50,35 @@ impl LinePick {
     }
 }
 
+/// The line-number hint under the Changes diff. It is offered the first time
+/// the panel shows the diff in a run of the app, and stays for that visit;
+/// after that only Counts and Hints brings it back. Memory only, never stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ChangesHint {
+    #[default]
+    Unseen,
+    Showing,
+    Spent,
+}
+
+impl ChangesHint {
+    /// The diff is drawn: the first drawing starts the visit.
+    fn drawn(self) -> Self {
+        match self {
+            Self::Unseen => Self::Showing,
+            other => other,
+        }
+    }
+
+    /// The panel moved to another tab or closed: the visit is over.
+    pub(super) fn left(self) -> Self {
+        match self {
+            Self::Showing => Self::Spent,
+            other => other,
+        }
+    }
+}
+
 /// What a diff offers beyond reading. History passes the default: none.
 #[derive(Default)]
 pub(super) struct DiffControls {
@@ -148,21 +177,9 @@ fn discard_hunk_button(
         })
 }
 
-/// A patch line's text. A hunk header's ranges are quieter than the context
-/// Git adds after them, which usually names the enclosing function.
+/// A patch line's text.
 fn line_text(line: &DiffLine) -> AnyElement {
-    let text = SharedString::from(line.text.clone());
-    if line.kind != DiffKind::Hunk {
-        return text.into_any_element();
-    }
-    let ranges = HighlightStyle {
-        color: Some(rgb(colors().subtle).into()),
-        ..Default::default()
-    };
-    let end = plait_client::patch::hunk_ranges_end(&text);
-    StyledText::new(text)
-        .with_highlights([(0..end, ranges)])
-        .into_any_element()
+    SharedString::from(line.text.clone()).into_any_element()
 }
 
 /// Where one file of a commit's patch begins: its name, then its directory,
@@ -214,6 +231,11 @@ impl Plait {
                 cx.listener(move |this, _, window, cx| this.select_file(index, mode, window, cx)),
             )
         };
+        let shown_side_present = if key.mode == DiffMode::Unstaged {
+            change.unstaged()
+        } else {
+            change.staged()
+        };
         /// Room the path and the side switch need before the actions wrap.
         const LEAD: f32 = 260.;
         // The file and the side being shown come first, then what can be
@@ -251,11 +273,19 @@ impl Plait {
             .when(self.workspace.turn_review.target.is_some(), |el| {
                 el.child(self.recorded_switch(cx))
             })
-            .child(
-                segmented()
-                    .flex_shrink_0()
-                    .child(mode("unstaged", "Unstaged", DiffMode::Unstaged))
-                    .child(mode("staged", "Staged", DiffMode::Staged)),
+            // The switch is for a file with both sides, or one whose shown side
+            // has gone, so the other is always one click away. With one side
+            // the diff is that side and there is nothing to choose.
+            .when(
+                (change.staged() && change.unstaged()) || !shown_side_present,
+                |el| {
+                    el.child(
+                        segmented()
+                            .flex_shrink_0()
+                            .child(mode("unstaged", "Unstaged", DiffMode::Unstaged))
+                            .child(mode("staged", "Staged", DiffMode::Staged)),
+                    )
+                },
             );
         let actions = row()
             .flex_shrink_0()
@@ -311,15 +341,17 @@ impl Plait {
                 key.mode == DiffMode::Unstaged && change.unstaged() && !change.conflicted(),
                 |el| {
                     el.child(
-                        button(
+                        toned_button(
                             "diff-discard",
                             if change.index == b'?' {
                                 "Delete…"
                             } else {
                                 "Discard…"
                             },
+                            Tone::Danger,
                         )
-                        .text_color(rgb(colors().red))
+                        // Plain text; red only when the pointer or focus is on
+                        // it. It still asks before it discards.
                         .disabled(repo.write().busy())
                         .on_activate(cx, move |this, window, cx| {
                             this.discard_file(index, window, cx)
@@ -369,7 +401,8 @@ impl Plait {
                     "diff-lines",
                     diff.clone(),
                     &self.workspace.diff_scroll,
-                    Some("Click line numbers to ask · ⌥↑ ⌥↓ switch file"),
+                    self.changes_hint_visible()
+                        .then_some("Click line numbers to ask · ⌥↑ ⌥↓ switch file"),
                     DiffControls {
                         hunks: self.hunk_target(),
                         pick: Some(picked.map(|pick| pick.range())),
@@ -379,6 +412,14 @@ impl Plait {
                 )
             }
         }
+    }
+
+    /// Counts and Hints always brings the hint; otherwise it is the first
+    /// visit's. Drawing the diff is what starts that visit.
+    fn changes_hint_visible(&self) -> bool {
+        let state = self.changes_hint.get().drawn();
+        self.changes_hint.set(state);
+        self.preferences.value.shown().counts_and_hints || state == ChangesHint::Showing
     }
 
     /// The pick, if it belongs to the file and side on screen.
@@ -615,7 +656,10 @@ impl Plait {
                                             DiffKind::Added => (c.mint, tint(c.mint)),
                                             DiffKind::Removed => (c.red, tint(c.red)),
                                             // Neutral: blue is kept for links and focus.
-                                            DiffKind::Hunk => (c.muted, c.rail),
+                                            // A hint-tone line on the rail: it still
+                                            // parts the hunks. It brightens under the
+                                            // pointer; keyboard focus cannot reach it.
+                                            DiffKind::Hunk => (c.subtle, c.rail),
                                             DiffKind::Header => (c.muted, c.rail),
                                             DiffKind::Context => (c.text, c.bg),
                                         };
@@ -665,6 +709,9 @@ impl Plait {
                                             .gap_0()
                                             .w_full()
                                             .h(px(line_height))
+                                            .when(line.kind == DiffKind::Hunk, |el| {
+                                                el.group("diff-hunk")
+                                            })
                                             .bg(rgb(if picked {
                                                 mix(c.bg, c.blue, 0.22)
                                             } else {
@@ -685,10 +732,16 @@ impl Plait {
                                             .child(numbers)
                                             .child(
                                                 div()
+                                                    .id(("diff-text", index))
                                                     .flex_shrink_0()
                                                     .pr_3()
                                                     .whitespace_nowrap()
                                                     .text_color(rgb(fg))
+                                                    .when(line.kind == DiffKind::Hunk, |el| {
+                                                        el.group_hover("diff-hunk", |s| {
+                                                            s.text_color(rgb(c.muted))
+                                                        })
+                                                    })
                                                     .child(line_text(line)),
                                             )
                                             .when_some(
@@ -747,7 +800,7 @@ impl Plait {
                                             elapsed.as_millis()
                                         ))
                                     })
-                                    .children(hint),
+                                    .children(hint.map(|hint| a11y_text("changes-hint", hint))),
                             )
                         },
                     )
@@ -964,7 +1017,8 @@ impl Plait {
                     .flex_wrap()
                     .gap_1()
                     .child(switch)
-                    // The Changes tab already carries the uncommitted count.
+                    // The Changes tab carries the uncommitted file count; this is
+                    // the turn's own.
                     .when(recorded, |el| {
                         el.child(tag(
                             "panel-count",
@@ -980,25 +1034,14 @@ impl Plait {
                             .filter(|_| recorded),
                         |el, r| el.child(tag("panel-totals", r.counts.clone(), colors().subtle)),
                     )
-                    .when(!recorded, |el| {
+                    // The header's toggle says the uncommitted totals when it can;
+                    // only where it cannot (no thread selected) does the panel.
+                    .when(!recorded && self.header_totals().is_none(), |el| {
                         el.when_some(self.workspace.panel_change_total.clone(), |el, total| {
                             el.child(tag("panel-working-totals", total, colors().subtle))
                         })
                     })
-                    .when(recorded, |el| el.children(self.panel_turn_heading(cx)))
-                    .when_some(self.way_out_target(), |el, target| {
-                        el.child(
-                            super::ways_out::editor_button(
-                                "panel-editor",
-                                &target.display,
-                                self.shortcut_aria("file.open_in_editor"),
-                                self.host_is_local(),
-                                true,
-                                cx,
-                            )
-                            .ml_auto(),
-                        )
-                    }),
+                    .when(recorded, |el| el.children(self.panel_turn_heading(cx))),
             )
             .when(recorded, |el| {
                 let records = &self.workspace.turn_records;

@@ -122,12 +122,29 @@ pub struct WriteState {
     pub committed: Option<String>,
     /// The last discard's saved copy, offered as Undo until the next write.
     pub undo: Option<git::Backup>,
+    /// Which result `note` is, so a timer set for an earlier one does nothing.
+    pub note_seq: u64,
+    /// The note has been on screen long enough. Only a plain success expires:
+    /// a failure stays, and so does a note that offers Undo.
+    pub note_expired: bool,
 }
 
 impl WriteState {
     /// A write is waiting or running, so controls that start one are disabled.
     pub fn busy(&self) -> bool {
         self.queued.is_some() || self.running
+    }
+
+    /// Whether `note` is a success with nothing to act on, so it may leave.
+    pub fn note_is_transient(&self) -> bool {
+        matches!(self.note, Some((_, false))) && self.undo.is_none()
+    }
+
+    /// Retire result `seq` if it is still the one shown and may leave.
+    pub fn expire_note(&mut self, seq: u64) -> bool {
+        let expire = seq == self.note_seq && !self.note_expired && self.note_is_transient();
+        self.note_expired |= expire;
+        expire
     }
 }
 
@@ -290,6 +307,7 @@ impl RepositoryState {
         self.data.epoch += 1;
         self.data.snapshot = Load::Loading;
         self.data.staged = 0;
+        self.data.unstaged = 0;
         self.data.conflicts = 0;
         self.view.changes.diff = Load::Empty;
         self.view.changes.selected = None;
@@ -323,6 +341,12 @@ impl RepositoryState {
     /// Changed files with something staged, counted once per status read.
     pub fn staged(&self) -> usize {
         self.data.staged
+    }
+
+    /// Changed files with something unstaged (untracked files count), counted
+    /// once per status read. A file with both sides is in both counts.
+    pub fn unstaged(&self) -> usize {
+        self.data.unstaged
     }
 
     /// Changed files Git reports as unmerged, counted once per status read.
@@ -451,6 +475,7 @@ impl RepositoryState {
         // Keep the file in view across the refresh the write causes.
         self.data.write.reselect = self.selected_change();
         self.data.write.note = None;
+        self.data.write.note_expired = false;
         self.data.write.undo = None;
         self.data.write.queued = Some(op);
         true
@@ -614,6 +639,8 @@ impl RepositoryState {
                             Some((file, mode))
                         });
                         self.data.staged = snapshot.changes.iter().filter(|c| c.staged()).count();
+                        self.data.unstaged =
+                            snapshot.changes.iter().filter(|c| c.unstaged()).count();
                         self.data.conflicts =
                             snapshot.changes.iter().filter(|c| c.conflicted()).count();
                         self.data.root = Some(snapshot.root.clone());
@@ -677,6 +704,8 @@ impl RepositoryState {
                     Ok(outcome) => (outcome.summary.clone(), false),
                     Err(error) => (error.clone(), true),
                 });
+                self.data.write.note_seq += 1;
+                self.data.write.note_expired = false;
                 // The repository changed on disk whatever the view shows now.
                 // Only a commit changes history; staging rereads status alone.
                 if self.data.root.as_ref().is_none_or(|known| *known == root) {
@@ -1438,6 +1467,42 @@ mod tests {
         assert!(matches!(s.commit_patch(), Load::Empty));
         assert!(s.view.history.wanted);
         assert!(matches!(s.commit_list(), Load::Loading));
+    }
+
+    #[test]
+    fn only_a_plain_success_note_expires_and_only_its_own_timer_does_it() {
+        let mut write = WriteState {
+            note: Some(("Staged 1 file".into(), false)),
+            note_seq: 2,
+            ..Default::default()
+        };
+        assert!(!write.expire_note(1), "an older result's timer");
+        assert!(write.expire_note(2));
+        assert!(write.note_expired);
+        assert!(!write.expire_note(2), "once");
+
+        write.note_expired = false;
+        write.note = Some(("Cannot stage".into(), true));
+        assert!(!write.expire_note(2), "a failure stays");
+        write.note = Some(("Discarded changes to a.rs".into(), false));
+        write.undo = Some(git::Backup {
+            path: "a.rs".into(),
+            blob: "0".repeat(40),
+            executable: false,
+            after: None,
+        });
+        assert!(!write.expire_note(2), "Undo stays");
+    }
+
+    #[test]
+    fn unstaged_counts_every_file_with_a_working_side() {
+        let s = ready("repo");
+        let snapshot = s.snapshot().ready().unwrap().clone();
+        assert_eq!(
+            s.unstaged(),
+            snapshot.changes.iter().filter(|c| c.unstaged()).count()
+        );
+        assert!(s.unstaged() > 0 && s.staged() > 0);
     }
 
     #[test]

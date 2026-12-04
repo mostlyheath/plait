@@ -218,7 +218,7 @@ impl Plait {
         )?;
         let mut heading = row()
             .gap_1()
-            .child(tag("turn-heading", model.heading, colors().muted))
+            .child(tag("turn-heading", model.heading, colors().subtle))
             .child(tag("turn-state", model.state, colors().subtle));
         if let Some(line) = model.line {
             heading = heading.child(tag(

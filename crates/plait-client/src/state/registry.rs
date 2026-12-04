@@ -204,6 +204,7 @@ impl AppState {
             return false;
         }
         data.write.note = None;
+        data.write.note_expired = false;
         data.write.undo = None;
         data.write.queued = Some(op);
         true

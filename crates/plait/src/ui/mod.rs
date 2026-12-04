@@ -188,6 +188,8 @@ pub struct Plait {
     workspace: thread_workspace::ThreadWorkspace,
     commit_sends:
         std::collections::HashMap<plait_client::state::CheckoutId, commit_panel::CommitAttempt>,
+    /// Whether the line-number hint has been offered in this run of the app.
+    changes_hint: std::cell::Cell<changes::ChangesHint>,
     /// Window modal, independent of the thread workspace.
     settings_open: bool,
     settings_page: settings::SettingsPage,
@@ -426,6 +428,7 @@ impl Plait {
             },
             workspace: thread_workspace::ThreadWorkspace::new(commit_message),
             commit_sends: Default::default(),
+            changes_hint: Default::default(),
             settings_open: false,
             settings_page: Default::default(),
             settings_focus: cx.focus_handle(),
@@ -970,6 +973,9 @@ impl Plait {
         if tab != Workspace::Conversation && !self.panel_is_open() {
             self.leave_conversation_focus(window, cx);
         }
+        if tab != Workspace::Changes {
+            self.changes_hint.set(self.changes_hint.get().left());
+        }
         let Some(panel) = self.tabs.model.panel_mut() else {
             return;
         };
@@ -1319,20 +1325,32 @@ impl Plait {
         }
     }
 
+    /// The uncommitted `+A −R` the header's toggle says, when it says them.
+    /// The panel leaves its own copy out exactly when this is `Some`.
+    pub(super) fn header_totals(&self) -> Option<&String> {
+        let on_thread = !self.worktrees_visible()
+            && !self.issues_visible()
+            && !self.graph_visible()
+            && self.host.thread.selected.is_some();
+        self.workspace.panel_change_total.as_ref().filter(|_| {
+            on_thread
+                && self
+                    .state
+                    .repository
+                    .snapshot()
+                    .ready()
+                    .is_some_and(|snapshot| {
+                        snapshot.root == self.host.creation.checkout
+                            && !snapshot.plain
+                            && !snapshot.changes.is_empty()
+                    })
+        })
+    }
+
     fn header_panel_toggle(&self, cx: &mut Context<Self>) -> Control {
         let open = self.panel_is_open();
         let keys = self.shortcut_label("view.toggle_inspector");
-        let totals = self.workspace.panel_change_total.as_ref().filter(|_| {
-            self.state
-                .repository
-                .snapshot()
-                .ready()
-                .is_some_and(|snapshot| {
-                    snapshot.root == self.host.creation.checkout
-                        && !snapshot.plain
-                        && !snapshot.changes.is_empty()
-                })
-        });
+        let totals = self.header_totals();
         let tip = format!("Toggle Panel  {keys}").trim_end().to_owned();
         toned_button(
             "header-panel-toggle",
@@ -1446,6 +1464,12 @@ impl Render for Plait {
             self.switch_us = interaction.elapsed().as_micros();
         }
         let wide = Self::wide(window);
+        // Any way out of Changes ends the first visit, not only a tab key.
+        if !(self.panel_is_open()
+            && self.panel_kind() == Some(plait_client::panel::PanelKind::Changes))
+        {
+            self.changes_hint.set(self.changes_hint.get().left());
+        }
         self.cover_workspace(window, cx);
         self.panels.viewport = f32::from(window.viewport_size().width);
         self.advance_reveals(window);
