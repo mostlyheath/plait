@@ -21,6 +21,7 @@ use super::{
     ways_out::{OpenInEditor, OpenTerminal, ShowInFinder},
     *,
 };
+use plait_client::preferences::Shown;
 use std::{collections::BTreeMap, rc::Rc};
 
 /// Where an action appears besides its shortcut.
@@ -32,6 +33,8 @@ pub(super) enum Place {
     Palette,
     /// The same, starting a new group in its menu.
     MenuGroup,
+    /// A Show switch: a checked item in View's Show group and a palette entry.
+    Show,
     /// Shortcut only: movement that needs no menu item.
     Hidden,
 }
@@ -88,7 +91,7 @@ const fn entry(
     }
 }
 
-use Place::{Hidden, Menu as Item, MenuGroup as Group};
+use Place::{Hidden, Menu as Item, MenuGroup as Group, Show};
 
 // Saved machines are ordered slots. Only the first nine have default keys.
 macro_rules! machine_slot {
@@ -139,7 +142,8 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("pane.previous", "Focus Previous Pane", "View", Some("cmd-alt-left"), Item, || Box::new(FocusPreviousPane)),
     entry("view.toggle_inspector", "Toggle Panel", "View", Some("cmd-l"), Item, || Box::new(ToggleInspector)),
     entry("view.toggle_changed_files", "Toggle Changed Files", "View", None, Item, || Box::new(ToggleChangedFiles)),
-    entry("view.toggle_diagnostics", "Toggle Diagnostics", "View", Some("cmd-shift-d"), Item, || Box::new(ToggleDiagnostics)),
+    // The other Show switches return, each with the thing it controls, in later steps.
+    entry("view.toggle_diagnostics", "Diagnostics", "View", Some("cmd-shift-d"), Show, || Box::new(ToggleDiagnostics)),
     entry("view.conversation", "Conversation", "View", Some("cmd-shift-1"), Item, || Box::new(Conversation)),
     entry("view.changes", "Changes", "View", Some("cmd-shift-2"), Item, || Box::new(Changes)),
     entry("view.history", "History", "View", Some("cmd-y"), Item, || Box::new(CommitHistory)),
@@ -303,16 +307,36 @@ struct GraphMenuEnabled(bool);
 
 impl Global for GraphMenuEnabled {}
 
+/// The Show switches as the menu and palette draw them.
+struct ShownMenu(Shown);
+
+impl Global for ShownMenu {}
+
+/// Whether the Show switch `id` is on. Actions that are not switches are not.
+pub(super) fn is_shown(id: &str, shown: Shown) -> bool {
+    match id {
+        "view.toggle_diagnostics" => shown.diagnostics,
+        _ => false,
+    }
+}
+
+/// Record the switches for the next menu build. `install` rebuilds the menus.
+pub(super) fn set_shown_menu(cx: &mut App, shown: Shown) {
+    cx.set_global(ShownMenu(shown));
+}
+
 /// The menu bar: one menu per category, in table order.
 #[cfg(test)]
 fn menus() -> Vec<Menu> {
-    menus_with_graph(false)
+    menus_with_graph(false, Shown::default())
 }
 
-fn menus_with_graph(include_graph: bool) -> Vec<Menu> {
+fn menus_with_graph(include_graph: bool, shown: Shown) -> Vec<Menu> {
     let mut menus: Vec<(&str, Vec<MenuItem>)> = Vec::new();
+    // The Show switches sit together, in a group at the foot of View.
+    let mut switches: Vec<MenuItem> = Vec::new();
     for action in ACTIONS.iter().filter(|action| {
-        matches!(action.place, Item | Group) || (include_graph && action.id == "view.graph")
+        matches!(action.place, Item | Group | Show) || (include_graph && action.id == "view.graph")
     }) {
         if menus
             .last()
@@ -323,6 +347,16 @@ fn menus_with_graph(include_graph: bool) -> Vec<Menu> {
         let Some((_, items)) = menus.last_mut() else {
             continue;
         };
+        if action.place == Show {
+            switches.push(MenuItem::Action {
+                name: action.title.into(),
+                action: action.action(),
+                os_action: None,
+                checked: is_shown(action.id, shown),
+                disabled: false,
+            });
+            continue;
+        }
         if action.place == Group && !items.is_empty() {
             items.push(MenuItem::separator());
         }
@@ -334,6 +368,10 @@ fn menus_with_graph(include_graph: bool) -> Vec<Menu> {
             disabled: false,
         });
     }
+    if let Some((_, items)) = menus.iter_mut().find(|(name, _)| *name == "View") {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::submenu(Menu::new("Show").items(switches)));
+    }
     menus
         .into_iter()
         .map(|(name, items)| Menu::new(name).items(items))
@@ -343,7 +381,12 @@ fn menus_with_graph(include_graph: bool) -> Vec<Menu> {
 /// Shows or hides `View → Graph` in the native menu bar based on host support.
 pub(super) fn set_graph_menu(cx: &mut App, enabled: bool) {
     cx.set_global(GraphMenuEnabled(enabled));
-    cx.set_menus(menus_with_graph(enabled));
+    cx.set_menus(menus_with_graph(enabled, shown_menu(cx)));
+}
+
+fn shown_menu(cx: &App) -> Shown {
+    cx.try_global::<ShownMenu>()
+        .map_or_else(Shown::default, |s| s.0)
 }
 
 /// Bind all keys and build the menus. Call again with a new keymap to rebind:
@@ -368,7 +411,7 @@ pub(super) fn install(cx: &mut App, overrides: &KeyOverrides) {
     selection::bind_keys(cx);
     bind(cx, overrides);
     let include_graph = cx.try_global::<GraphMenuEnabled>().is_some_and(|g| g.0);
-    cx.set_menus(menus_with_graph(include_graph));
+    cx.set_menus(menus_with_graph(include_graph, shown_menu(cx)));
 }
 
 /// The keys the composer and text fields bind for themselves, read from their
@@ -945,6 +988,35 @@ mod tests {
             names,
             vec!["Plait", "File", "View", "Thread", "Git", "Window"]
         );
+    }
+
+    #[test]
+    fn show_switches_sit_in_a_checked_group_at_the_foot_of_view() {
+        use super::{MenuItem, Shown, is_shown, menus_with_graph};
+        let id = "view.toggle_diagnostics";
+        let action = ACTIONS.iter().find(|a| a.id == id).unwrap();
+        assert_eq!((action.title, action.category), ("Diagnostics", "View"));
+        // Diagnostics keeps its key.
+        assert_eq!(action.key, Some("cmd-shift-d"));
+        for on in [false, true] {
+            let shown = Shown {
+                diagnostics: on,
+                ..Shown::default()
+            };
+            assert_eq!(is_shown(id, shown), on);
+            let menus = menus_with_graph(false, shown);
+            let view = menus.iter().find(|m| m.name == "View").unwrap();
+            let Some(MenuItem::Submenu(show)) = view.items.last() else {
+                panic!("Show is the last item of View");
+            };
+            assert_eq!(show.name, "Show");
+            assert_eq!(show.items.len(), 1);
+            assert_eq!(show.items[0].is_checked(), on);
+        }
+        // Nothing else in any menu is checked.
+        for menu in menus_with_graph(true, Shown::default()).iter() {
+            assert!(menu.items.iter().all(|item| !item.is_checked()));
+        }
     }
 
     #[test]

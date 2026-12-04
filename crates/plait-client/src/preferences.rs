@@ -226,6 +226,28 @@ pub struct Preferences {
         skip_serializing_if = "Option::is_none"
     )]
     pub show_reasoning_traces: Option<bool>,
+    /// The four Show switches, off until chosen. Read them through `shown`
+    /// and change them through `set_shown`.
+    #[serde(
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_thread_models: Option<bool>,
+    #[serde(
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_header_chips: Option<bool>,
+    #[serde(
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_diagnostics: Option<bool>,
+    #[serde(
+        deserialize_with = "lenient_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_counts_and_hints: Option<bool>,
     /// The harness a new thread's draft starts in, when it is ready. Never `Other`:
     /// one this client does not know reads, and is written, as Pi.
     #[serde(deserialize_with = "lenient_harness", serialize_with = "known_harness")]
@@ -236,6 +258,15 @@ pub struct Preferences {
     /// What Open Terminal Here runs. Set it through `set_open_terminals_with`.
     #[serde(deserialize_with = "lenient")]
     pub open_terminals_with: TerminalChoice,
+}
+
+/// What the Show switches bring back. Each is off by default and kept per device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub thread_models: bool,
+    pub header_chips: bool,
+    pub diagnostics: bool,
+    pub counts_and_hints: bool,
 }
 
 /// A value this client does not know (written by a newer one) reads as the
@@ -349,6 +380,49 @@ impl Preferences {
     /// for files saved before the preference existed.
     pub fn fold_earlier_turns(&self) -> bool {
         self.fold_earlier_turns.unwrap_or(true)
+    }
+
+    /// The Show switches. Only Diagnostics has a menu item and a view so far;
+    /// the other three are stored for the steps that put things behind them.
+    pub fn shown(&self) -> Shown {
+        Shown {
+            thread_models: self.show_thread_models.unwrap_or(false),
+            header_chips: self.show_header_chips.unwrap_or(false),
+            diagnostics: self.show_diagnostics.unwrap_or(false),
+            counts_and_hints: self.show_counts_and_hints.unwrap_or(false),
+        }
+    }
+
+    /// Store the switches. A switch that changes is stored explicitly, off
+    /// included, so a choice made while preferences load beats the saved one;
+    /// one that does not change stays as it was.
+    pub fn set_shown(&mut self, shown: Shown) {
+        let now = self.shown();
+        let store = |slot: &mut Option<bool>, was: bool, value: bool| {
+            if was != value {
+                *slot = Some(value);
+            }
+        };
+        store(
+            &mut self.show_thread_models,
+            now.thread_models,
+            shown.thread_models,
+        );
+        store(
+            &mut self.show_header_chips,
+            now.header_chips,
+            shown.header_chips,
+        );
+        store(
+            &mut self.show_diagnostics,
+            now.diagnostics,
+            shown.diagnostics,
+        );
+        store(
+            &mut self.show_counts_and_hints,
+            now.counts_and_hints,
+            shown.counts_and_hints,
+        );
     }
 
     pub fn show_reasoning_traces(&self) -> bool {
@@ -913,6 +987,102 @@ mod tests {
         let restored: Preferences =
             serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
         assert_eq!(restored.show_reasoning_traces, Some(true));
+    }
+
+    #[test]
+    fn show_switches_are_off_until_chosen_and_round_trip() {
+        assert_eq!(Preferences::default().shown(), Shown::default());
+        let old: Preferences = serde_json::from_str(r#"{"hide_changed_files":true}"#).unwrap();
+        assert_eq!(old.shown(), Shown::default());
+        assert!(old.hide_changed_files);
+        // Off is not written, so a default file does not grow.
+        let text = serde_json::to_string(&Preferences::default()).unwrap();
+        assert!(!text.contains("show_thread_models") && !text.contains("show_diagnostics"));
+        for index in 0..4 {
+            let mut shown = Shown::default();
+            match index {
+                0 => shown.thread_models = true,
+                1 => shown.header_chips = true,
+                2 => shown.diagnostics = true,
+                _ => shown.counts_and_hints = true,
+            }
+            let mut saved = Preferences::default();
+            saved.set_shown(shown);
+            let restored: Preferences =
+                serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+            assert_eq!(restored.shown(), shown);
+            // Turned back off, it is still remembered as a choice.
+            saved.set_shown(Shown::default());
+            assert_eq!(saved.shown(), Shown::default());
+            let restored: Preferences =
+                serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+            assert_eq!(restored, saved);
+        }
+    }
+
+    #[test]
+    fn a_bad_show_switch_reads_off_and_keeps_the_rest() {
+        let loaded: Preferences = serde_json::from_str(
+            r#"{"show_thread_models":"yes","show_header_chips":true,"show_diagnostics":7,"show_counts_and_hints":null,"hide_changed_files":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.shown(),
+            Shown {
+                header_chips: true,
+                ..Shown::default()
+            }
+        );
+        assert!(loaded.hide_changed_files);
+    }
+
+    #[test]
+    fn show_switches_survive_an_older_build_reading_the_file() {
+        // An older build has no such fields and, like this one, ignores
+        // unknown ones: the same reader with the fields removed.
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Older {
+            hide_changed_files: bool,
+        }
+        let mut newer = Preferences {
+            hide_changed_files: true,
+            ..Default::default()
+        };
+        newer.set_shown(Shown {
+            diagnostics: true,
+            ..Shown::default()
+        });
+        let older: Older = serde_json::from_str(&serde_json::to_string(&newer).unwrap()).unwrap();
+        assert!(older.hide_changed_files);
+    }
+
+    #[test]
+    fn a_show_switch_chosen_at_startup_merges_with_the_saved_ones() {
+        let saved: Preferences =
+            serde_json::from_str(r#"{"show_thread_models":true,"hide_changed_files":true}"#)
+                .unwrap();
+        let mut edited = Preferences::default();
+        edited.set_shown(Shown {
+            diagnostics: true,
+            ..Shown::default()
+        });
+        let merged = merge_startup(saved.clone(), &edited).unwrap();
+        assert_eq!(
+            merged.shown(),
+            Shown {
+                thread_models: true,
+                diagnostics: true,
+                ..Shown::default()
+            }
+        );
+        assert!(merged.hide_changed_files);
+        // Turning a saved switch off before the file loads is not undone by it.
+        let mut off = Preferences::default();
+        off.set_shown(Shown::default());
+        off.show_thread_models = Some(false);
+        let merged = merge_startup(saved, &off).unwrap();
+        assert!(!merged.shown().thread_models);
     }
 
     #[test]

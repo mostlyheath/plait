@@ -2601,7 +2601,7 @@ fn walk(output: Option<&Path>) {
             plait.jump_to(9, window, cx);
             assert_eq!(plait.host.thread.selected.as_deref(), Some("thr_0c44a9d1"));
             plait.sidebar = false;
-            plait.diagnostics = true;
+            plait.preferences.value.show_diagnostics = Some(true);
         });
         harness.capture(&format!("no-sidebar-{suffix}"));
         ownership_scenes(&repository, output, suffix, width, height);

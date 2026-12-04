@@ -134,7 +134,9 @@ impl Plait {
                             Some("No home directory; preferences last until Plait quits.".into())
                     }
                 }
+                super::actions::set_shown_menu(cx, this.preferences.value.shown());
                 super::actions::install(cx, &this.preferences.value.keymap);
+                this.refresh_command_palette(window, cx);
                 this.apply_theme(cx);
                 this.apply_code_size(cx);
                 if edited.show_reasoning_traces != this.preferences.value.show_reasoning_traces {
@@ -181,6 +183,7 @@ impl Plait {
         if state.value == value && state.revision > 0 {
             return;
         }
+        super::actions::set_shown_menu(cx, value.shown());
         super::actions::install(cx, &value.keymap);
         state.replace_value(value.clone());
         state.revision += 1;
@@ -201,6 +204,37 @@ impl Plait {
             self.sync_machine_links(cx);
         }
         cx.notify();
+    }
+
+    /// Flip one Show switch. It is remembered, and the menu check follows
+    /// through `set_preferences`.
+    pub(super) fn toggle_shown(
+        &mut self,
+        switch: fn(&mut plait_client::preferences::Shown) -> &mut bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut value = self.preferences.value.clone();
+        let mut shown = value.shown();
+        let on = switch(&mut shown);
+        *on = !*on;
+        value.set_shown(shown);
+        self.set_preferences(value, PreferenceGroup::View, cx);
+        self.refresh_command_palette(window, cx);
+    }
+
+    /// An open command palette shows each switch's state, so it follows it.
+    pub(super) fn refresh_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = self
+            .overlay
+            .as_ref()
+            .filter(|overlay| overlay.purpose.is_none())
+            .map(|overlay| overlay.palette.clone())
+        else {
+            return;
+        };
+        let items = self.command_items(window, cx);
+        palette.update(cx, |palette, cx| palette.set_items(items, cx));
     }
 
     /// Background activity may update memory before loading, but cannot replace

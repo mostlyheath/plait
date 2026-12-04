@@ -1005,24 +1005,27 @@ impl Plait {
                         .min_h_0(),
                     )
                     .children(bar)
-                    .when(self.diagnostics || hint.is_some(), |el| {
-                        el.child(
-                            row()
-                                .h(px(28.))
-                                .px_4()
-                                .flex_shrink_0()
-                                .justify_between()
-                                .text_size(px(11.))
-                                .text_color(rgb(colors().subtle))
-                                .when(self.diagnostics, |el| {
-                                    el.child(format!(
-                                        "{count} patch lines · {} ms",
-                                        elapsed.as_millis()
-                                    ))
-                                })
-                                .children(hint),
-                        )
-                    })
+                    .when(
+                        self.preferences.value.shown().diagnostics || hint.is_some(),
+                        |el| {
+                            el.child(
+                                row()
+                                    .h(px(28.))
+                                    .px_4()
+                                    .flex_shrink_0()
+                                    .justify_between()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(colors().subtle))
+                                    .when(self.preferences.value.shown().diagnostics, |el| {
+                                        el.child(format!(
+                                            "{count} patch lines · {} ms",
+                                            elapsed.as_millis()
+                                        ))
+                                    })
+                                    .children(hint),
+                            )
+                        },
+                    )
                     .into_any_element()
             }
         }
