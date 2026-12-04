@@ -5,6 +5,8 @@ use plait_protocol::build_output::Outcome;
 fn choice(h: &mut Harness) {
     h.update(|p, w, cx| {
         p.show_project_settings(w, cx);
+        // Build output is under Advanced.
+        p.settings_project_advanced = true;
         p.prepare_build_settings(cx);
         p.build_output.info = Some(Info {
             schema: 1,

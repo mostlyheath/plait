@@ -245,6 +245,40 @@ fn state_line(id: impl Into<ElementId>, text: impl Into<SharedString>, tint: u32
         .child(tag(id, text, tint).flex_1().min_w_0().line_height(px(17.)))
 }
 
+/// The disclosure both Settings surfaces share: a ruled-off `Advanced` toggle
+/// with `body` below it while open.
+pub(super) fn advanced_section(
+    id: impl Into<ElementId>,
+    open: bool,
+    toggle_state: impl Fn(&mut Plait) + 'static,
+    body: Option<Div>,
+    cx: &mut Context<Plait>,
+) -> Div {
+    let toggle = button(id, "")
+        .aria_label("Advanced")
+        .aria_expanded(open)
+        .gap(px(6.))
+        .px(px(6.))
+        .child(
+            icon(if open { "down" } else { "right" })
+                .size(px(11.))
+                .text_color(rgb(colors().muted)),
+        )
+        .child("Advanced")
+        .on_activate(cx, move |this, _, cx| {
+            toggle_state(this);
+            cx.notify();
+        });
+    column()
+        .gap_3()
+        .flex_shrink_0()
+        .pt_4()
+        .border_t_1()
+        .border_color(rgb(colors().border))
+        .child(row().child(toggle))
+        .children(body)
+}
+
 impl Plait {
     /// Opens a Settings row's menu. A shortcut being recorded would swallow
     /// the menu's keys, so it stops first.
@@ -716,18 +750,11 @@ impl Plait {
         cx: &mut Context<Self>,
     ) -> Div {
         let open = self.advanced_open(tab);
-        let toggle = button(("settings-advanced", tab as usize), "")
-            .aria_label("Advanced")
-            .aria_expanded(open)
-            .gap(px(6.))
-            .px(px(6.))
-            .child(
-                icon(if open { "down" } else { "right" })
-                    .size(px(11.))
-                    .text_color(rgb(colors().muted)),
-            )
-            .child("Advanced")
-            .on_activate(cx, move |this, _, cx| {
+        let body = open.then(|| body(self, cx));
+        advanced_section(
+            ("settings-advanced", tab as usize),
+            open,
+            move |this| {
                 if open {
                     this.settings_advanced.remove(&tab);
                     // What is folded away cannot stay half-done.
@@ -739,16 +766,10 @@ impl Plait {
                 } else {
                     this.settings_advanced.insert(tab);
                 }
-                cx.notify();
-            });
-        column()
-            .gap_3()
-            .flex_shrink_0()
-            .pt_4()
-            .border_t_1()
-            .border_color(rgb(colors().border))
-            .child(row().child(toggle))
-            .when(open, |el| el.child(body(self, cx)))
+            },
+            body,
+            cx,
+        )
     }
 
     fn open_notices(&self, window: &mut Window, cx: &mut Context<Self>) {

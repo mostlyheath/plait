@@ -2661,6 +2661,34 @@ Views: Project settings, Project settings: your agent.
 - Your agent: instructions, skills, and prompt templates go under Advanced,
   `Refresh` gets a palette entry, and a row's `Open folder` shows on hover and
   focus.
+- **Built.**
+  - **Advanced.** One section at the foot of Project settings, closed every
+    time the page opens and for another project, not saved. It uses the same
+    disclosure as Settings (`settings::advanced_section`). Under it: Build
+    output (approved directories with `Remove`, `Approve`, the path field,
+    `Seed`, `Refresh`, and its help), then the agent's Instructions, Skills
+    (with `Show all N`), and Prompt templates. Problems, MCP servers, and the
+    note that skills load only when commands are trusted stay on the page.
+  - **Worktrees.** The row is gone. File → Worktrees (and the palette) open
+    the active project's; the sidebar's project menu opens any project's, in
+    every state, connected or not. From Project settings opened for a project
+    that is not active, File → Worktrees targets the active project and that
+    project's own sidebar menu reaches its worktrees.
+  - **Refresh.** `Refresh agent setup` is a palette entry, listed while the
+    host is connected and held during a read. The palette cannot open over
+    Settings, so it is used from the workspace; it reads the project settings
+    last opened for, or the active project's. Opening Project settings also
+    reads again.
+    The page draws `Refresh` only under a note saying a read failed.
+  - **Open folder.** Keeps its place in the row at opacity 0 and shows on row
+    hover and on its own focus; it is a tab stop with its name.
+  - **Quiet lines.** The agent intro is one subtle line. The isolation
+    sentence and the MCP intro were already in the subtle tone and are
+    unchanged.
+  - **Exception: keyboard focus of `Open folder`.** Drawn on focus by the
+    same style as the `⋯` button; the test harness cannot read focus, so
+    only its place in the accessibility tree and a still layout on hover are
+    tested.
 - **Done when** the page opens on the question of whether commands are
   sandboxed, with build output and the agent lists out of sight until
   Advanced is opened, and each moved item still works.

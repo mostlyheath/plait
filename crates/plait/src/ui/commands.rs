@@ -44,6 +44,8 @@ pub(super) enum Command {
     RefreshHarnesses,
     /// Read the host's providers and keys again.
     ReloadProviders,
+    /// Read the open project's Pi setup again.
+    RefreshAgentSetup,
     /// Open Settings → New threads and set up a harness there, where its progress
     /// and any failure are shown.
     SetUpHarness(HarnessId),
@@ -127,6 +129,7 @@ impl Clone for Command {
             Self::HarnessSettings => Self::HarnessSettings,
             Self::RefreshHarnesses => Self::RefreshHarnesses,
             Self::ReloadProviders => Self::ReloadProviders,
+            Self::RefreshAgentSetup => Self::RefreshAgentSetup,
             Self::SetUpHarness(id) => Self::SetUpHarness(*id),
             Self::Thinking {
                 thread_id,
@@ -479,6 +482,22 @@ impl Plait {
                 .section("Providers"),
             );
         }
+        // Project settings has no Refresh button unless a read failed. The
+        // palette cannot open over Settings, so this is listed from the
+        // workspace; it reads the Pi setup of the project settings last
+        // opened for, or the active project's.
+        if self.host.connection.connected {
+            items.push(
+                Item::new(
+                    "agent-setup-refresh",
+                    "Refresh agent setup",
+                    Command::RefreshAgentSetup,
+                )
+                .enabled(!self.project_agent().busy)
+                .detail("Read this project's Pi skills, templates, and instructions again")
+                .section("Project settings"),
+            );
+        }
         items.extend(super::harnesses::setup_items(self.harness_rows()));
         if self.host.connection.connected && self.host.protocol() >= 4 {
             items.push(super::harnesses::refresh_item());
@@ -691,6 +710,11 @@ impl Plait {
             Command::ReloadProviders => {
                 if !self.providers.busy {
                     self.load_providers(true, cx)
+                }
+            }
+            Command::RefreshAgentSetup => {
+                if self.host.connection.connected && !self.project_agent().busy {
+                    self.refresh_project_agent(cx);
                 }
             }
             Command::SetUpHarness(id) => {

@@ -26,8 +26,8 @@ pub(super) struct AgentState {
     pub(super) view: Option<Arc<AgentView>>,
     pub(super) busy: bool,
     pub(super) revision: u64,
-    note: Option<String>,
-    expanded: bool,
+    pub(super) note: Option<String>,
+    pub(super) expanded: bool,
     /// Given to composers before the setup is read, so an unchanged empty list costs nothing.
     empty: Arc<[AgentCommand]>,
 }
@@ -484,31 +484,29 @@ impl Plait {
     }
 
     pub(super) fn agent_settings(&self, cx: &mut Context<Self>) -> Div {
-        let refresh = toned_button(
-            "agent-refresh",
-            if self.project_agent().busy {
-                "Reading…"
-            } else {
-                "Refresh"
-            },
-            Tone::Filled,
-        )
-        .disabled(self.project_agent().busy || !self.host.connection.connected)
-        .when(
-            !self.project_agent().busy && self.host.connection.connected,
-            |el| el.on_activate(cx, |this, _, cx| this.refresh_project_agent(cx)),
-        );
-        let mut page = settings::section("Your Pi agent").child(settings::setting(
-            "What threads here are offered",
-            "Skills, prompt templates, instructions, and MCP servers from your Pi setup. Skills and templates follow Pi's settings.",
-            refresh,
+        let state = self.project_agent();
+        let mut page = settings::section("Your Pi agent").child(tag(
+            "agent-intro",
+            "What threads here are offered: skills, prompt templates, instructions, and MCP servers from your Pi setup. Skills and templates follow Pi's settings.",
+            colors().subtle,
         ));
-        if let Some(note) = &self.project_agent().note {
+        // Refresh is a palette entry. The page offers it only after a read
+        // failed.
+        if let Some(note) = &state.note {
             page = page
-                .child(tag("agent-setup-note", note.clone(), colors().amber).line_height(px(16.)));
+                .child(tag("agent-setup-note", note.clone(), colors().amber).line_height(px(16.)))
+                .child(
+                    row().child(
+                        toned_button("agent-refresh", "Refresh", Tone::Filled)
+                            .disabled(!self.host.connection.connected)
+                            .when(self.host.connection.connected, |el| {
+                                el.on_activate(cx, |this, _, cx| this.refresh_project_agent(cx))
+                            }),
+                    ),
+                );
         }
-        let Some(view) = self.project_agent().view.as_ref() else {
-            let page = page.when(self.project_agent().note.is_none(), |el| {
+        let Some(view) = state.view.as_ref() else {
+            let page = page.when(state.note.is_none(), |el| {
                 el.child(tag(
                     "agent-setup-status",
                     if self.host.connection.connected {
@@ -528,6 +526,21 @@ impl Plait {
                 colors().subtle,
             ).line_height(px(16.)));
         }
+        column()
+            .gap_4()
+            .child(page)
+            .when(!view.mcp_servers.is_empty(), |el| {
+                el.child(self.mcp_settings(&view.mcp_servers, cx))
+            })
+            .when(!view.problems.is_empty(), |el| {
+                el.child(self.list("Problems", "agent-problems", &view.problems, "", cx))
+            })
+    }
+
+    /// Instructions, skills, and prompt templates: Project settings'
+    /// Advanced section holds them. `None` until the setup has been read.
+    pub(super) fn agent_lists(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let view = self.project_agent().view.as_ref()?;
         let instructions = match &view.instructions {
             Some(row) => self.rows(std::slice::from_ref(row), true, cx),
             None => column().child(tag(
@@ -536,30 +549,25 @@ impl Plait {
                 colors().subtle,
             )),
         };
-        column()
-            .gap_4()
-            .child(page)
-            .when(!view.mcp_servers.is_empty(), |el| {
-                el.child(self.mcp_settings(&view.mcp_servers, cx))
-            })
-            .child(settings::section("Instructions").child(instructions))
-            .child(self.list(
-                "Skills",
-                "agent-skills",
-                &view.skills,
-                "No skills found.",
-                cx,
-            ))
-            .child(self.list(
-                "Prompt templates",
-                "agent-templates",
-                &view.templates,
-                "No prompt templates found.",
-                cx,
-            ))
-            .when(!view.problems.is_empty(), |el| {
-                el.child(self.list("Problems", "agent-problems", &view.problems, "", cx))
-            })
+        Some(
+            column()
+                .gap_4()
+                .child(settings::section("Instructions").child(instructions))
+                .child(self.list(
+                    "Skills",
+                    "agent-skills",
+                    &view.skills,
+                    "No skills found.",
+                    cx,
+                ))
+                .child(self.list(
+                    "Prompt templates",
+                    "agent-templates",
+                    &view.templates,
+                    "No prompt templates found.",
+                    cx,
+                )),
+        )
     }
 
     fn mcp_settings(&self, servers: &[McpRow], cx: &mut Context<Self>) -> Div {
@@ -707,13 +715,18 @@ impl Plait {
             list = list.child(
                 row()
                     .id(ElementId::Name(item.key.clone()))
+                    .group("agent-row")
                     .items_start()
                     .gap_3()
                     .child(text.child(place))
                     .when_some(open, |el, folder| {
                         el.child(
+                            // Keeps its place; only its opacity changes.
                             toned_button("agent-row-open", "Open folder", Tone::Ghost)
                                 .flex_shrink_0()
+                                .opacity(0.)
+                                .group_hover("agent-row", |s| s.opacity(1.))
+                                .focus_visible(|s| focused_control(s).opacity(1.))
                                 .on_activate(cx, move |_, _, cx| cx.open_with_system(&folder)),
                         )
                     }),

@@ -201,6 +201,9 @@ pub struct Plait {
     /// The pages whose Advanced section is open. Never saved: every time
     /// Settings opens, each one starts closed.
     settings_advanced: std::collections::HashSet<settings::SettingsTab>,
+    /// Whether Project settings' Advanced section is open. Closed every time
+    /// Project settings opens, and never saved.
+    settings_project_advanced: bool,
     /// A person asked for an update check, so its result is reported.
     update_asked: bool,
     /// Shared by both pages: opening either starts it at the top.
@@ -439,6 +442,7 @@ impl Plait {
             settings_project: None,
             settings_tab: Default::default(),
             settings_advanced: Default::default(),
+            settings_project_advanced: false,
             update_asked: false,
             settings_scroll: ScrollHandle::new(),
             keyboard: Default::default(),
@@ -909,6 +913,11 @@ impl Plait {
             self.automation_form = None;
             self.machines.add = None;
             self.remote_browser_for_automation = false;
+        }
+        if page == Some(settings::SettingsPage::Project)
+            && (!self.settings_open || self.settings_page != settings::SettingsPage::Project)
+        {
+            self.settings_project_advanced = false;
         }
         if page.is_some() && !self.settings_open {
             self.settings_restore = window.focused(cx);

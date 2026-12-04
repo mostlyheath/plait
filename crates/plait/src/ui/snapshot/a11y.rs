@@ -361,7 +361,7 @@ fn assert_workspace_reachable(
     }
 }
 
-fn project_agent_resources(checkout: &Path) -> AgentResources {
+pub(super) fn project_agent_resources(checkout: &Path) -> AgentResources {
     let skill = |name: &str, origin| Skill {
         name: name.into(),
         description: "Repeated skill description to exercise row uniqueness.".into(),
@@ -472,6 +472,8 @@ fn assert_settings_modals(harness: &mut Harness) {
     // Project settings modal with policy, MCP servers, and repeated agent rows.
     harness.update(|plait, window, cx| {
         plait.show_project_settings(window, cx);
+        // The agent's lists are under Advanced.
+        plait.settings_project_advanced = true;
         plait.policy.key = Some((
             plait.host.connection.epoch,
             plait.host.creation.checkout.clone(),

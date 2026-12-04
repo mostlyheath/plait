@@ -87,7 +87,7 @@ fn set_providers(h: &mut Harness, rows: Vec<Provider>) {
 }
 
 /// Return or Space as a person presses it: down, then up.
-fn activate(h: &mut Harness, key: &'static str) {
+pub(super) fn activate(h: &mut Harness, key: &'static str) {
     h.keystroke(key);
     h.pointer(PlatformInput::KeyUp(KeyUpEvent {
         keystroke: Keystroke::parse(key).expect("keystroke"),
@@ -102,7 +102,7 @@ pub(super) fn click_label(h: &mut Harness, label: &str) {
     super::settings_modal::click(h, f32::from(at.x), f32::from(at.y));
 }
 
-fn hover_label(h: &mut Harness, label: &str) {
+pub(super) fn hover_label(h: &mut Harness, label: &str) {
     let position = h
         .node(label)
         .unwrap_or_else(|| panic!("{label} is drawn"))
@@ -117,7 +117,7 @@ fn hover_label(h: &mut Harness, label: &str) {
 
 impl Harness {
     #[cfg(debug_assertions)]
-    fn node(&mut self, label: &str) -> Option<Bounds<Pixels>> {
+    pub(super) fn node(&mut self, label: &str) -> Option<Bounds<Pixels>> {
         self.draw_a11y()
             .nodes
             .into_iter()
@@ -126,7 +126,7 @@ impl Harness {
     }
 
     #[cfg(not(debug_assertions))]
-    fn node(&mut self, _: &str) -> Option<Bounds<Pixels>> {
+    pub(super) fn node(&mut self, _: &str) -> Option<Bounds<Pixels>> {
         None
     }
 }
@@ -276,14 +276,14 @@ fn labels_of(h: &mut Harness, role: Role) -> Vec<String> {
 }
 
 #[cfg(debug_assertions)]
-fn offered(h: &mut Harness, label: &str) -> bool {
+pub(super) fn offered(h: &mut Harness, label: &str) -> bool {
     h.node(label).is_some()
 }
 
 /// What a row's `⋯` button changes when it appears: nothing. Every other
 /// control and line keeps its bounds when the pointer is over the row.
 #[cfg(debug_assertions)]
-fn assert_button_keeps_its_place(h: &mut Harness, label: &str) {
+pub(super) fn assert_button_keeps_its_place(h: &mut Harness, label: &str) {
     let before: Vec<_> = h
         .draw_a11y()
         .nodes
