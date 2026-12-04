@@ -15,6 +15,7 @@ wait in [changes/](changes/README.md) until a release collects them.
 - A turn now says how it ended once, a failed turn keeps its error message on its closing line, and Undo on an earlier turn appears when you point at it or Tab to it. The step count and "no files changed" are under View → Show → Counts and Hints, and a loaded conversation no longer says "Beginning of conversation" at its top.
 - The Changes panel says less: the staging switch and Stage all or Unstage all appear only when they apply, the line-number hint shows once, results such as "Staged 1 file" leave after five seconds, and Discard turns red only when you point at it.
 - With the sidebar open, the header no longer repeats the machine and project the sidebar already shows; View → Show → Header Chips brings them back. The Working label appears in the header only when the end of the conversation is out of view, Commit… is outlined and hidden while the panel's own Commit button is on screen, and the panel closes from the header's panel button instead of a second close button.
+- Files, History, Worktrees and the Graph draw less. The Files header keeps the name and Editor, with the line count and size on hover; Find, Open File…, Show in Finder, Check Links and Refresh stay on their keys, in the menus and in the command palette. Worktrees says the counts once, and the Graph's node count is under View → Show → Counts and Hints.
 
 ## v0.1.0-preview.89
 
