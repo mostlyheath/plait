@@ -588,13 +588,7 @@ impl Plait {
                 let size = code_size();
                 let line_height = diff_line_height();
                 let gutter_width = (size * 3.7).round();
-                let gutter = move || {
-                    div()
-                        .w(px(gutter_width))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_color(rgb(colors().subtle))
-                };
+                let gutter = move || div().w(px(gutter_width)).flex_shrink_0().text_right();
                 column()
                     .flex_1()
                     .min_h_0()
@@ -674,10 +668,13 @@ impl Plait {
                                             .as_ref()
                                             .and_then(|pick| pick.as_ref())
                                             .is_some_and(|range| range.contains(&index));
+                                        let in_hunk = hit.is_some_and(|r| r.contains(&drawn))
+                                            && this.panel_is_open();
                                         let numbers = row()
                                             .id(("diff-pick", index))
                                             .gap_0()
                                             .flex_shrink_0()
+                                            .text_color(rgb(colors().subtle))
                                             .child(
                                                 gutter().pr_2().child(
                                                     line.old_line
@@ -690,6 +687,7 @@ impl Plait {
                                                         .map_or(String::new(), |n| n.to_string()),
                                                 ),
                                             )
+                                            .when(in_hunk, |el| el.text_color(rgb(colors().muted)))
                                             .when(picked, |el| el.text_color(rgb(colors().text)))
                                             .when(pickable, |el| {
                                                 el.cursor_pointer()
@@ -720,15 +718,7 @@ impl Plait {
                                             .font_family(mono())
                                             .text_size(px(size))
                                             .line_height(px(line_height))
-                                            .when(
-                                                hit.is_some_and(|r| r.contains(&drawn))
-                                                    && this.panel_is_open(),
-                                                |el| {
-                                                    el.border_l_2()
-                                                        .border_color(rgb(c.blue))
-                                                        .bg(rgb(c.selected))
-                                                },
-                                            )
+                                            .when(in_hunk, |el| el.bg(rgb(c.selected)))
                                             .child(numbers)
                                             .child(
                                                 div()

@@ -144,8 +144,8 @@ fn block(block: &Block, key: &str, picture: &dyn Fn(&str) -> Picture) -> AnyElem
         Kind::Code(_) | Kind::Diff(_) | Kind::Table(_) => code(block, key),
         Kind::Quote => prose_block(block, 0..block.text.len())
             .pl_3()
-            .border_l_2()
-            .border_color(rgb(colors().edge))
+            .border_l_1()
+            .border_color(rgb(colors().border))
             .text_color(rgb(colors().muted))
             .into_any_element(),
         Kind::List { depth, marker } => {

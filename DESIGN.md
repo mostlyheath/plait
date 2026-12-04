@@ -84,6 +84,15 @@ parts alike once [step 11](#11-tokens-and-controls) merges.
   an action of the person, lasts 200 ms at most, never delays the action,
   and is skipped under Reduce Motion. Layout does not animate until
   [step 26](#26-motion-measured) has measured its cost.
+- **Whole boxes.** A box has an outline on all four sides or none. One side
+  of a box never carries colour or meaning: no bar down the left of a row, a
+  code block, or reasoning. A selected row is a deeper fill and stronger text,
+  with a whole outline where the fill is close to the surface under it.
+  Nested text is indented and dimmer. Only a Markdown blockquote keeps a line
+  on its left: 1 point, in the border role, 12 of padding, muted text. A line
+  between two panes is a divider, and a drop marker stands on its own;
+  neither is a box's border. A tool's input and output sit in a box in the
+  panel fill, with no outline.
 - **Colour is state.** Mint, blue, violet, sand, and coral carry state and
   code. Chrome is neutral. A state always has a word or a mark beside its
   colour.
@@ -354,8 +363,8 @@ When a turn finished, everything between its request and its final reply
 - 28 high, 12-point hint text, a chevron that turns when open. It reads the
   host's steps as the group label does today; it gives a duration only once
   the host [reports one](#turn-timing).
-- Opening it shows the rows in order, indented 18 behind a 1-point guide in
-  the control outline role. It opens in place and keeps the activated row
+- Opening it shows the rows in order, indented 16, with no line beside them.
+  It opens in place and keeps the activated row
   where it is on screen.
 - Fold only a turn whose outcome is `Finished`. A turn that failed, was
   stopped, or was interrupted keeps its work open, so the person sees where
