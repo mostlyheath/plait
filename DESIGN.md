@@ -1302,7 +1302,7 @@ in View → Show and in the palette. There is no switch for everything.
 | --- | --- | --- |
 | Thread Models | The model line under each thread in the sidebar | A model under every thread doubles the height of the list; it is also on hover |
 | Header Chips | The machine and project chips in the header while the sidebar is visible | The sidebar's switcher and selected row already say both |
-| Diagnostics | Timings (`Read in 36 ms`, a patch's timing) and the diagnostics line at the foot of the sheet | It is today's `Toggle Diagnostics`, now remembered. After step 40 a slow read shows its timing without it |
+| Diagnostics | A patch's timing and the diagnostics line at the foot of the sheet | It is today's `Toggle Diagnostics`, now remembered |
 | Counts and Hints | Step counts on a turn record, `no files changed`, the graph's node count, and the line-number hint in the Changes panel | Each is true but needed once, if at all |
 
 The changed-files strip above the message box is not a fifth switch,
@@ -2182,22 +2182,24 @@ the page still describes what the step removed.
   that controls anything yet); the [guide](docs/GUIDE.md)
   and [shortcut list](docs/SHORTCUTS.md) list them.
 
-### 40. Changes tab, full width
+### 40. Changes panel: the count, Open, and the old view
 
-Views: Changes, in the panel and when the panel fills the sheet.
+Views: Changes, in the panel.
 
-- The count of changed files is said once, in the Changes tab's number. The
-  repository path and the branch control go from the view; the header's
-  project and branch chips say both.
-- A file row names `index` or `worktree` only when the file has both.
-- `Refresh` and its hint go. Reading is automatic; `Cmd-R` and the palette
-  stay.
-- `Read in N ms` shows when a read takes over a second, and with
-  Diagnostics.
-- One `Open` button; `Editor`, `Rendered`, and `Source` are in its menu.
-- **Done when** a repository with three changed files shows `3` once in this
-  view, no `Refresh` button, and no timing; a file with only one side shows
-  no `index` or `worktree` word; `Cmd-R` still reads.
+- The uncommitted count is said once, in the Changes tab's number. `This
+  turn` keeps its own count, which is a different number.
+- A Markdown file has one `Open` button. Files opens it in the view
+  remembered for that file, and has `Rendered` and `Source`.
+- The older full-width Changes view is Cut. No route in the app presents it
+  any more: every way to Changes opens the panel. It still holds a second
+  branch control, the repository path, a `Refresh` button, `Read in N ms`,
+  and an `index` or `worktree` word on every row, and only tests and a
+  bench case draw it. Those move to the panel. `Cmd-R` and the palette's
+  Refresh Git Status stay.
+- **Done when** a repository with three changed files shows `3` once under
+  Uncommitted; a Markdown file shows one `Open`; no code draws a Changes
+  view outside the panel, and the scenes and bench cases that used it draw
+  the panel.
 
 ### 41. Files, History, Worktrees, and Graph
 
