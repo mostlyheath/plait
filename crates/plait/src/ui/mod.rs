@@ -246,7 +246,6 @@ pub struct Plait {
     sidebar: bool,
     /// A left press on the window bar may become a window move.
     window_drag: bool,
-    diagnostics: bool,
     preferences: jump::PreferenceState,
     themes: appearance::Themes,
     code_font: appearance::CodeFont,
@@ -469,7 +468,6 @@ impl Plait {
             conversation_find_focus: None,
             sidebar: true,
             window_drag: false,
-            diagnostics: false,
             preferences: jump::PreferenceState::default(),
             themes: Default::default(),
             code_font: Default::default(),
@@ -1610,9 +1608,8 @@ impl Render for Plait {
             .on_action(cx.listener(|this, _: &SwitchThreadModel, window, cx| {
                 this.open_thread_models(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ToggleDiagnostics, _, cx| {
-                this.diagnostics = !this.diagnostics;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ToggleDiagnostics, window, cx| {
+                this.toggle_shown(|shown| &mut shown.diagnostics, window, cx)
             }))
             .on_action(cx.listener(|this, _: &Conversation, window, cx| {
                 this.show_tab(Workspace::Conversation, window, cx)
@@ -1881,7 +1878,7 @@ impl Render for Plait {
                                         self.idle(wide, cx).into_any_element()
                                     }),
                             )
-                            .when(self.diagnostics, |sheet| {
+                            .when(self.preferences.value.shown().diagnostics, |sheet| {
                                 sheet.child(self.diagnostics_bar())
                             }),
                     ),

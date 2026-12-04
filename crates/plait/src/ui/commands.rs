@@ -6,7 +6,7 @@
 
 use super::{
     Plait,
-    actions::{ACTIONS, KEY_LABELS, Place},
+    actions::{ACTIONS, KEY_LABELS, Place, is_shown},
     model_picker::{self, ModelPurpose, PickerStamp},
     palette::{Item, Options, Palette, PaletteEvent},
     settings::SettingsTab,
@@ -217,13 +217,24 @@ fn action_items(view: &Plait, window: &Window) -> Vec<Item> {
                 }
                 _ => None,
             };
+            // A Show switch says its state, as its menu item shows a check.
+            let detail = if action.place == Place::Show {
+                let state = if is_shown(action.id, view.preferences.value.shown()) {
+                    "On"
+                } else {
+                    "Off"
+                };
+                format!("{} · Show · {state}", action.category)
+            } else {
+                refusal.unwrap_or(action.category).to_owned()
+            };
             Item::new(
                 format!("action:{}", action.id),
                 action.title,
                 Command::Action(run),
             )
             .enabled(refusal.is_none())
-            .detail(refusal.unwrap_or(action.category))
+            .detail(detail)
             .section("Commands")
             .hint(hint)
         })
