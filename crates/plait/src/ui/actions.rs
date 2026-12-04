@@ -997,6 +997,23 @@ mod tests {
     }
 
     #[test]
+    fn actions_that_left_headers_are_in_the_menus_and_the_palette() {
+        use super::Place;
+        // Files, Worktrees and Graph drew buttons for these; none draws them now.
+        for (id, key) in [
+            ("file.find", Some("cmd-f")),
+            ("file.open", Some("cmd-p")),
+            ("file.show_in_finder", None),
+            ("file.check_links", None),
+            ("git.refresh", Some("cmd-r")),
+        ] {
+            let action = ACTIONS.iter().find(|a| a.id == id).unwrap();
+            assert_ne!(action.place, Place::Hidden, "{id} is listed by the palette");
+            assert_eq!(action.key, key, "{id}");
+        }
+    }
+
+    #[test]
     fn show_switches_sit_in_a_checked_group_at_the_foot_of_view() {
         use super::{MenuItem, Shown, is_shown, menus_with_graph};
         let find = |id: &str| ACTIONS.iter().find(|a| a.id == id).unwrap();

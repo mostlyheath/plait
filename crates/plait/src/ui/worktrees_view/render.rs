@@ -45,7 +45,7 @@ impl Plait {
                 )
                 .into_any_element()
         };
-        column().id("worktrees-view").flex_1().min_h_0()
+        column().id("worktrees-view").role(Role::Group).aria_label("Worktrees").flex_1().min_h_0()
             .child(self.worktrees_toolbar(cx))
             .when(self.worktrees.loading, |el| {
                 el.child(div().px_4().child(a11y_text("worktrees-loading", "Loading")))
@@ -64,14 +64,13 @@ impl Plait {
             .child(content)
             .when(self.worktrees.graph.more, |el| {
                 el.child(div().px_4().child(a11y_text("worktrees-older", "Older commits not shown · 300 commit limit")))
-            }).into_any_element()
+            }).audited().into_any_element()
     }
     fn worktrees_toolbar(&self, cx: &mut Context<Self>) -> Div {
         row()
             .h(px(44.))
             .px_4()
             .gap_3()
-            .child(a11y_text("worktrees-heading", "Worktrees"))
             .child(
                 div()
                     .flex_1()
@@ -82,15 +81,12 @@ impl Plait {
                     })),
             )
             .child(
-                toned_button(
-                    "worktrees-sort-used",
-                    "Last used",
-                    if self.worktrees.sort_size {
-                        Tone::Ghost
-                    } else {
-                        Tone::Selected
-                    },
-                )
+                button("worktrees-sort-used", "Last used")
+                .text_color(rgb(if !self.worktrees.sort_size {
+                    colors().text
+                } else {
+                    colors().subtle
+                }))
                 .aria_selected(!self.worktrees.sort_size)
                 .tooltip(|_, cx| {
                     hover(
@@ -101,15 +97,12 @@ impl Plait {
                 .on_activate(cx, |this, _, cx| this.sort_worktree_lanes(false, cx)),
             )
             .child(
-                toned_button(
-                    "worktrees-sort-size",
-                    "Size",
-                    if self.worktrees.sort_size {
-                        Tone::Selected
-                    } else {
-                        Tone::Ghost
-                    },
-                )
+                button("worktrees-sort-size", "Size")
+                .text_color(rgb(if self.worktrees.sort_size {
+                    colors().text
+                } else {
+                    colors().subtle
+                }))
                 .aria_selected(self.worktrees.sort_size)
                 .tooltip(|_, cx| {
                     hover(
@@ -118,13 +111,6 @@ impl Plait {
                     )
                 })
                 .on_activate(cx, |this, _, cx| this.sort_worktree_lanes(true, cx)),
-            )
-            .child(
-                button("worktrees-refresh", "Refresh")
-                    .tooltip(|_, cx| {
-                        hover("Read worktree state and measure storage again.".into(), cx)
-                    })
-                    .on_activate(cx, |this, _, cx| this.refresh_worktrees_view(true, cx)),
             )
     }
     fn worktree_graph_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -232,11 +218,16 @@ impl Plait {
                 this.select_worktree_lane(lane, cx);
             });
         if matches!(item, Item::Head(..) | Item::Detached(_)) {
-            line = line.child(
+            // The split of source and build output is said on hover and to a
+            // screen reader, from the row, which takes keyboard focus.
+            let split = size_split(self.worktrees.sizes[lane].as_ref());
+            line = line.aria_description(split.clone()).child(
                 div()
+                    .id(SharedString::from(format!("{id}-size-hover")))
                     .flex_shrink_0()
                     .text_size(px(12.))
                     .text_color(rgb(colors().subtle))
+                    .tooltip(move |_, cx| hover(split.clone(), cx))
                     .child(a11y_text(
                         format!("{id}-size"),
                         size_label(self.worktrees.sizes[lane].as_ref()),
@@ -269,35 +260,6 @@ impl Plait {
         let can_remove = Choices::for_checkout(tree).any();
         let reason=facts.refusal.clone().unwrap_or_else(||"Clean, published, and no commits kept only by this worktree. The host checks again before removal.".into());
         let base = tree.base.as_deref().map(|s| &s[..12]).unwrap_or("Unknown");
-        let size = self
-            .worktrees
-            .sizes
-            .get(n)
-            .and_then(|s| s.as_ref())
-            .and_then(|s| s.as_ref().ok());
-        let largest = self.worktrees.largest;
-        let bar = row()
-            .gap_0()
-            .h(px(6.))
-            .flex_shrink_0()
-            .w_full()
-            .bg(rgb(colors().panel));
-        let bar = if let Some(size) = size {
-            bar.child(
-                div()
-                    .h_full()
-                    .w(relative(size.source as f32 / largest))
-                    .bg(rgb(colors().muted)),
-            )
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(size.build as f32 / largest))
-                    .bg(rgb(colors().edge)),
-            )
-        } else {
-            bar
-        };
         let thread = tree
             .thread_id
             .clone()
@@ -332,26 +294,153 @@ impl Plait {
         let path_text = safe_text(&path.display().to_string());
         // A remote checkout's path is on another machine; Finder and Terminal would open nothing here.
         let local = self.host_is_local();
-        panel.min_w_0().child(column().min_w_0().flex_shrink_0().gap_2().child(a11y_text("worktrees-detail-title",title))
-            .child(row().flex_wrap().gap_2()
-                .when_some(thread,|el,id|el.child(button("worktrees-open","Open").tooltip(|_,cx|hover("Bring this worktree’s thread forward.".into(),cx)).on_activate(cx,move |this,window,cx|this.select_host_thread(id.clone(),window,cx))))
-                .child(button("worktrees-finder","Finder").disabled(tree.missing || !local).tooltip(move |_,cx|hover(if local {"Show this checkout in Finder."} else {super::super::REMOTE_UNAVAILABLE}.into(),cx)).on_activate(cx,move |this,_,cx| { if !missing { this.hand_off(crate::handoff::show_in_finder(&finder),cx); } }))
-                .child(button("worktrees-terminal","Terminal").disabled(tree.missing || !local).tooltip(move |_,cx|hover(if local {"Open Terminal Here using Settings → Editor."} else {super::super::REMOTE_UNAVAILABLE}.into(),cx)).on_activate(cx,move |this,_,cx| { if !missing { this.hand_off(crate::handoff::open_terminal(&this.preferences.value.open_terminals_with,&terminal),cx); } }))
-                .when(tree.creation_id.is_some()&&!tree.main&&!tree.removed,|el|el.child(button("worktrees-remove","Remove").when(cfg!(test), |el| el.tooltip_show_delay(std::time::Duration::ZERO)).disabled(!can_remove || busy || self.worktrees.removal.pending.is_some() || self.worktree_busy || !self.host.connection.connected || self.worktrees.loading || self.worktrees.error.is_some()).text_color(rgb(if can_remove && !busy {colors().text}else{colors().subtle})).tooltip(move |_,cx|hover(remove_reason.clone(),cx)).on_activate(cx,move |this,window,cx|this.ask_remove_view_worktree(&drawn.0,drawn.1.as_ref(),window,cx)))))
-            .child(div().text_size(px(12.)).text_color(rgb(colors().muted)).child(a11y_text("worktrees-detail-branch",format!("{} · from {base}",safe_text(tree.branch.as_deref().unwrap_or("Detached"))))))
-            .child(hover_text("worktrees-detail-path",path_text.clone(),path_text).min_w_0().w_full().truncate().text_ellipsis_middle().text_size(px(11.)).text_color(rgb(colors().subtle)))
-            .child(row().flex_wrap().gap_2().child(a11y_text("worktrees-detail-facts",presentation::preservation_label(facts)))
-            .when(facts.build_output.is_some_and(|n|n>0), |el| el.child(hover_text("worktrees-build-output", "Build output".into(), "Ignored content inside the host’s currently approved directories. It goes with this worktree and does not block removal; other ignored content still does.".into())))
-            .when_some(tree.build_output.as_ref(), |el, outcome| el.child(hover_text("worktrees-warmth", if outcome.warm {"Warm".into()}else{"Cold".into()}, format!("{} {} files · {} ms · {} skipped. {}", outcome.reason, outcome.counts.files, outcome.counts.elapsed_ms, outcome.counts.skipped, outcome.counts.notes.join("; "))))))
-            .child(hover_text("worktrees-detail-reason",safe_text(&visible_reason),reason).text_size(px(12.)).text_color(rgb(colors().muted)))
-            .child(bar)
-            .child(hover_text("worktrees-detail-size",size.map_or_else(||size_label(self.worktrees.sizes[n].as_ref()),|s|format!("{} source · {} build output{}",bytes(s.source),bytes(s.build),if s.incomplete {" · lower bound"}else{""})),"Logical bytes, including private build cache. Shared Git storage excluded. Copy-on-write blocks may be shared; removing this worktree does not reclaim all these bytes.".into()))
-            .child(a11y_text("worktrees-last-used",format!("Last used: {}",self.worktrees.ages[n]))))
+        panel.min_w_0().child(
+            column()
+                .min_w_0()
+                .flex_shrink_0()
+                .gap_2()
+                .child(a11y_text("worktrees-detail-title", title))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap_2()
+                        .when_some(thread, |el, id| {
+                            el.child(
+                                button("worktrees-open", "Open")
+                                    .tooltip(|_, cx| {
+                                        hover("Bring this worktree’s thread forward.".into(), cx)
+                                    })
+                                    .on_activate(cx, move |this, window, cx| {
+                                        this.select_host_thread(id.clone(), window, cx)
+                                    }),
+                            )
+                        })
+                        .child(
+                            button("worktrees-finder", "Finder")
+                                .disabled(tree.missing || !local)
+                                .tooltip(move |_, cx| {
+                                    hover(
+                                        if local {
+                                            "Show this checkout in Finder."
+                                        } else {
+                                            super::super::REMOTE_UNAVAILABLE
+                                        }
+                                        .into(),
+                                        cx,
+                                    )
+                                })
+                                .on_activate(cx, move |this, _, cx| {
+                                    if !missing {
+                                        this.hand_off(crate::handoff::show_in_finder(&finder), cx);
+                                    }
+                                }),
+                        )
+                        .child(
+                            button("worktrees-terminal", "Terminal")
+                                .disabled(tree.missing || !local)
+                                .tooltip(move |_, cx| {
+                                    hover(
+                                        if local {
+                                            "Open Terminal Here using Settings → Editor."
+                                        } else {
+                                            super::super::REMOTE_UNAVAILABLE
+                                        }
+                                        .into(),
+                                        cx,
+                                    )
+                                })
+                                .on_activate(cx, move |this, _, cx| {
+                                    if !missing {
+                                        this.hand_off(
+                                            crate::handoff::open_terminal(
+                                                &this.preferences.value.open_terminals_with,
+                                                &terminal,
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                }),
+                        )
+                        .when(
+                            tree.creation_id.is_some() && !tree.main && !tree.removed,
+                            |el| {
+                                el.child(
+                                    button("worktrees-remove", "Remove")
+                                        .when(cfg!(test), |el| {
+                                            el.tooltip_show_delay(std::time::Duration::ZERO)
+                                        })
+                                        .disabled(
+                                            !can_remove
+                                                || busy
+                                                || self.worktrees.removal.pending.is_some()
+                                                || self.worktree_busy
+                                                || !self.host.connection.connected
+                                                || self.worktrees.loading
+                                                || self.worktrees.error.is_some(),
+                                        )
+                                        .text_color(rgb(if can_remove && !busy {
+                                            colors().text
+                                        } else {
+                                            colors().subtle
+                                        }))
+                                        .tooltip(move |_, cx| hover(remove_reason.clone(), cx))
+                                        .on_activate(cx, move |this, window, cx| {
+                                            this.ask_remove_view_worktree(
+                                                &drawn.0,
+                                                drawn.1.as_ref(),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                            },
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(colors().subtle))
+                        .child(a11y_text(
+                            "worktrees-detail-branch",
+                            format!(
+                                "{} · from {base}",
+                                safe_text(tree.branch.as_deref().unwrap_or("Detached"))
+                            ),
+                        )),
+                )
+                .child(
+                    hover_text("worktrees-detail-path", path_text.clone(), path_text)
+                        .min_w_0()
+                        .w_full()
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .text_size(px(11.))
+                        .text_color(rgb(colors().subtle)),
+                )
+                .child(
+                    hover_text(
+                        "worktrees-detail-reason",
+                        safe_text(&visible_reason),
+                        presentation::removal_detail(
+                            facts,
+                            &reason,
+                            facts.build_output.is_some_and(|n| n > 0),
+                            tree.build_output.as_ref(),
+                        ),
+                    )
+                    .text_size(px(12.))
+                    .text_color(rgb(colors().muted)),
+                )
+                .child(a11y_text(
+                    "worktrees-last-used",
+                    format!("Last used: {}", self.worktrees.ages[n]),
+                )),
+        )
     }
 
     fn worktree_row_text(&self, item: &Item, lane: usize, id: String, label: String) -> AnyElement {
         let (style, title_color) = match item {
-            Item::Commit(r) => (&self.worktrees.commit_styles[*r], colors().muted),
+            Item::Commit(r) => (&self.worktrees.commit_styles[*r], colors().subtle),
             Item::Head(..) | Item::Detached(_) => {
                 (&self.worktrees.head_styles[lane], colors().text)
             }
@@ -416,6 +505,7 @@ fn hover_text(id: &'static str, label: String, explanation: String) -> Audited<S
         .id(id)
         .role(Role::Label)
         .aria_label(label.clone())
+        .aria_description(explanation.clone())
         .tooltip(move |_, cx| hover(explanation.clone(), cx))
         .child(StyledText::new(label))
         .audited()

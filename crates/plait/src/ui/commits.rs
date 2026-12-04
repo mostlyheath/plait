@@ -174,13 +174,23 @@ impl Plait {
     }
 
     pub(super) fn history_view(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let branch = self
-            .state
-            .repository
-            .snapshot()
-            .ready()
-            .map(|snapshot| snapshot.branch.clone());
         let stacked = self.panel_is_open() || width < 540.;
+        // The branch is named by the header from 760 wide (unless thread tabs
+        // replace it) and by the message box of an open thread, which a filling
+        // panel covers. Where neither does, the list says it.
+        let thread = self.host.thread.selected.is_some();
+        let header_names = self.panels.viewport >= super::checkout_chips::HEADER_CHIPS_VIEWPORT
+            && !(thread && self.preferences.value.shows_thread_tabs());
+        let box_names = thread && !self.draft.open && !self.panel_fills();
+        let branch = (!header_names && !box_names)
+            .then(|| {
+                self.state
+                    .repository
+                    .snapshot()
+                    .ready()
+                    .map(|snapshot| snapshot.branch.clone())
+            })
+            .flatten();
         row()
             .when(stacked, |el| el.flex_col())
             .gap_0()
@@ -204,7 +214,7 @@ impl Plait {
                     .border_r_1()
                     .border_color(rgb(colors().border))
                     .bg(rgb(colors().rail))
-                    .child(
+                    .children(branch.map(|branch| {
                         row()
                             .h(px(36.))
                             .px_3()
@@ -216,9 +226,9 @@ impl Plait {
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(branch.unwrap_or_default()),
-                            ),
-                    )
+                                    .child(branch),
+                            )
+                    }))
                     .child(self.commit_list(cx)),
             )
             .child(

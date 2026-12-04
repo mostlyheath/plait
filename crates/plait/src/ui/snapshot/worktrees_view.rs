@@ -198,8 +198,15 @@ fn graph_accessibility_is_unique_stable_and_has_no_thread_view_bar() {
     for i in 0..2 {
         let frame = h.draw_a11y();
         frame.assert_no_duplicates(&format!("worktrees frame {i}"));
-        assert!(frame.has_node(Role::Button, |node| node.label.as_deref()
+        // The tab says Worktrees, and Refresh Git Status (Cmd-R) reads again.
+        assert!(!frame.has_node(Role::Button, |node| node.label.as_deref()
             == Some("Refresh")));
+        assert!(
+            !frame
+                .nodes
+                .iter()
+                .any(|n| n.path.contains("worktrees-heading"))
+        );
         assert!(!frame.has_node(Role::Tab, |node| node.label.as_deref()
             == Some("Conversation")));
         assert!(frame.has_node(Role::Button, |node| node.label.as_deref()

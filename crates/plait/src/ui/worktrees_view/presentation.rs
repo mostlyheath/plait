@@ -68,6 +68,32 @@ pub(super) fn preservation_label(
     .join(" · ")
 }
 
+/// What the `Removable` word, or the reason in its place, says on hover and to
+/// a screen reader: the counts, why, and the build output facts.
+pub(super) fn removal_detail(
+    facts: &plait_client::git::worktree::inventory::Preservation,
+    reason: &str,
+    build_output: bool,
+    outcome: Option<&plait_client::build_output::Outcome>,
+) -> String {
+    let mut text = format!("{}. {reason}", preservation_label(facts));
+    if build_output {
+        text.push_str(" Build output: ignored content inside the host’s currently approved directories. It goes with this worktree and does not block removal; other ignored content still does.");
+    }
+    if let Some(outcome) = outcome {
+        text.push_str(&format!(
+            " Build cache {}: {} {} files · {} ms · {} skipped. {}",
+            if outcome.warm { "warm" } else { "cold" },
+            outcome.reason,
+            outcome.counts.files,
+            outcome.counts.elapsed_ms,
+            outcome.counts.skipped,
+            outcome.counts.notes.join("; ")
+        ));
+    }
+    text
+}
+
 pub(super) struct Stroke {
     pub lane: usize,
     pub x: f32,
@@ -298,6 +324,29 @@ mod tests {
             preservation_label(&facts),
             "0 changed · 2 not pushed · 0 kept only here"
         );
+    }
+
+    #[test]
+    fn removal_detail_keeps_every_fact_the_header_no_longer_draws() {
+        let facts = plait_client::git::worktree::inventory::Preservation {
+            changed: Some(1),
+            unpushed: Some(2),
+            exclusive: Some(3),
+            build_output: Some(4),
+            ..Default::default()
+        };
+        let cold = plait_client::build_output::Outcome::cold("No seed yet.");
+        let text = removal_detail(&facts, "Not removable.", true, Some(&cold));
+        for part in [
+            "1 changed · 2 not pushed · 3 kept only here",
+            "Not removable.",
+            "Build output:",
+            "Build cache cold: No seed yet.",
+        ] {
+            assert!(text.contains(part), "{part} missing from {text}");
+        }
+        let plain = removal_detail(&facts, "Clean.", false, None);
+        assert!(!plain.contains("Build"));
     }
 
     #[test]

@@ -582,9 +582,10 @@ impl Plait {
 
         column()
             .id("graph-view")
+            .role(Role::Group)
+            .aria_label("Graph")
             .flex_1()
             .min_h_0()
-            .child(self.graph_toolbar(cx))
             .when_some(
                 self.graph
                     .view
@@ -605,73 +606,68 @@ impl Plait {
                 },
             )
             .child(body)
+            .children(self.graph_toolbar(cx))
+            .audited()
             .into_any_element()
     }
 
-    fn graph_toolbar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// What the graph says about itself, drawn only when there is something to
+    /// say: the node count under Counts and Hints, threads without links, and
+    /// a cut-off list. It sits at the foot, so a read that adds or drops it
+    /// moves nothing above it. `Refresh` is the palette's, and `Cmd-R` reads
+    /// again.
+    fn graph_toolbar(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let snapshot = self.graph.view.snapshot.as_ref();
         let node_count = snapshot.map_or(0, |view| view.nodes.len());
         let unlinked = snapshot.map_or(0, |view| view.unlinked);
         let truncated = snapshot.is_some_and(|view| view.truncated);
+        let counted = snapshot.is_some() && self.preferences.value.shown().counts_and_hints;
         let count_label = if node_count == 1 {
             "1 node".to_owned()
         } else {
             format!("{node_count} nodes")
         };
+        if !counted && unlinked == 0 && !truncated {
+            return None;
+        }
 
-        row()
-            .id("graph-toolbar")
-            .h(px(44.))
-            .flex_shrink_0()
-            .px_4()
-            .gap_3()
-            .border_b_1()
-            .border_color(rgb(colors().border))
-            .child(
-                div()
-                    .text_size(px(TYPE_HEADER_SIZE))
-                    .font_weight(TYPE_HEADER_WEIGHT)
-                    .text_color(rgb(colors().strong))
-                    .child(a11y_text("graph-heading", "Graph")),
-            )
-            .when(snapshot.is_some(), |el| {
-                el.child(
-                    tag("graph-count", count_label, colors().subtle).font_features(tabular_nums()),
-                )
-            })
-            .when(unlinked > 0, |el| {
-                el.child(
-                    button("graph-every-thread", format!("{unlinked} unlinked"))
-                        .h(px(24.))
-                        .px(px(8.))
-                        .aria_description("Open Every thread to see unlinked project threads.")
-                        .tooltip(|_, cx| {
-                            cx.new(|_| {
-                                TextTooltip(
-                                    "Threads without graph links appear in Every thread.".into(),
-                                )
+        Some(
+            row()
+                .id("graph-toolbar")
+                .h(px(44.))
+                .flex_shrink_0()
+                .px_4()
+                .gap_3()
+                .border_t_1()
+                .border_color(rgb(colors().border))
+                .when(counted, |el| {
+                    el.child(
+                        tag("graph-count", count_label, colors().subtle)
+                            .font_features(tabular_nums()),
+                    )
+                })
+                .when(unlinked > 0, |el| {
+                    el.child(
+                        button("graph-every-thread", format!("{unlinked} unlinked"))
+                            .h(px(24.))
+                            .px(px(8.))
+                            .aria_description("Open Every thread to see unlinked project threads.")
+                            .tooltip(|_, cx| {
+                                cx.new(|_| {
+                                    TextTooltip(
+                                        "Threads without graph links appear in Every thread."
+                                            .into(),
+                                    )
+                                })
+                                .into()
                             })
-                            .into()
-                        })
-                        .on_activate(cx, |this, window, cx| this.toggle_overview(window, cx)),
-                )
-            })
-            .when(truncated, |el| {
-                el.child(tag("graph-truncated", "Showing first 500", colors().amber))
-            })
-            .child(div().flex_1().min_w_0())
-            .child(
-                button("graph-refresh", "Refresh")
-                    .disabled(!self.host.connection.connected)
-                    .when(!self.host.connection.connected, |el| {
-                        el.aria_description("Connect the host to refresh the thread graph.")
-                    })
-                    .tooltip(|_, cx| {
-                        cx.new(|_| TextTooltip("Read the project's thread graph again.".into()))
-                            .into()
-                    })
-                    .on_activate(cx, |this, _, cx| this.refresh_graph_now(cx)),
-            )
+                            .on_activate(cx, |this, window, cx| this.toggle_overview(window, cx)),
+                    )
+                })
+                .when(truncated, |el| {
+                    el.child(tag("graph-truncated", "Showing first 500", colors().amber))
+                }),
+        )
     }
 
     fn graph_canvas(&self, cx: &mut Context<Self>) -> Stateful<Div> {

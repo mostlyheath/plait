@@ -269,8 +269,9 @@ impl Plait {
 
     pub(super) fn check_document_links(&mut self, cx: &mut Context<Self>) {
         let viewer = &self.workspace.file_viewer;
+        // The results are drawn only over the rendered document.
         let (Some(doc), Some(path), Some(opened)) = (
-            viewer.document().cloned(),
+            viewer.document().filter(|_| viewer.rendered()).cloned(),
             viewer.path.clone(),
             viewer.opened.clone(),
         ) else {
@@ -346,10 +347,7 @@ impl Plait {
         }
         let mut bar = row().flex_wrap().gap_1().px_4().child(modes);
         if rendered {
-            bar = bar.child(self.outline_control(cx)).child(
-                button("file-check-links", "Check Links")
-                    .on_activate(cx, |this, _, cx| this.check_document_links(cx)),
-            );
+            bar = bar.child(self.outline_control(cx));
         }
         bar.into_any_element()
     }
