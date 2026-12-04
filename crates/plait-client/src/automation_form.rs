@@ -75,7 +75,7 @@ impl Placement {
     pub fn hint(self) -> &'static str {
         match self {
             Self::OwnWorktree => {
-                "Gets its own worktree from the project's current commit, and every run continues there. Your checkout is never touched, and nothing is committed or pushed."
+                "Gets its own worktree from the project's current commit, so your checkout is never touched."
             }
             Self::InPlace => {
                 "For a plain folder: runs change it directly. For a folder inside a Git project, choose the project instead."

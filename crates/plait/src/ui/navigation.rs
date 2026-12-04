@@ -486,7 +486,7 @@ impl Plait {
             }
         }
         // Automations are the window's machine's own.
-        if self.automations.supported && listing.own() {
+        if self.automations.section_visible() && listing.own() {
             let open = !self.automations.collapsed;
             let count = self.automations.items.len();
             rows.push(Row::AutomationsHeader {
@@ -495,7 +495,8 @@ impl Plait {
             });
             if open {
                 rows.push(Row::AutomationsNew);
-                if count == 0 && !self.automations.loading {
+                // Only a failure to list reaches here with nothing to list.
+                if count == 0 {
                     rows.push(Row::AutomationsEmpty);
                 } else {
                     rows.extend((0..count).map(Row::Automation));

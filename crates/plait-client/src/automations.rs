@@ -390,6 +390,14 @@ impl AutomationsState {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Whether the sidebar shows an Automations section. It appears once
+    /// there is one automation to list, or a failure to explain; creating the
+    /// first goes through the palette. Hidden while the first list loads, so
+    /// nothing flashes in and out.
+    pub fn section_visible(&self) -> bool {
+        self.supported && (!self.items.is_empty() || self.error.is_some())
+    }
+
     pub fn reset_for_machine(&mut self) {
         self.reset_for_reconnect(self.epoch);
     }
@@ -425,7 +433,7 @@ impl AutomationsState {
         self.generation = self.generation.wrapping_add(1);
         self.refresh_revision = self.revision;
         self.loading = true;
-        self.error = None;
+        // A failure stays until the retry answers, so its section holds still.
         Some(self.generation)
     }
 
@@ -931,6 +939,16 @@ pub fn format_next_run(next_run: Option<u64>, now_ms: u64) -> Option<String> {
     Some(phrase)
 }
 
+/// The one state line in an open automation's thread header: the next run,
+/// or the state when there is none. A running schedule with nothing due shows
+/// nothing, and the schedule and last run live on the card.
+pub fn header_status(state: State, next_run: Option<u64>, now_ms: u64) -> Option<String> {
+    match state {
+        State::Active => format_next_run(next_run, now_ms),
+        other => Some(state_label(other).into()),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastResultText {
     /// The card's line, e.g. `Started 6m ago` or `Skipped: Checkout is busy. · 2h ago`.
@@ -975,6 +993,56 @@ pub fn format_last_result(last: Option<&LastResult>, now_ms: u64) -> Option<Last
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_status_is_next_run_or_state() {
+        assert_eq!(
+            header_status(State::Active, Some(1_000_000 + 3 * 3_600_000), 1_000_000).as_deref(),
+            Some("Next in 3h")
+        );
+        assert_eq!(
+            header_status(State::Paused, Some(5_000_000), 0).as_deref(),
+            Some("Paused")
+        );
+        assert_eq!(
+            header_status(State::Preparing, None, 0).as_deref(),
+            Some("Preparing")
+        );
+        assert_eq!(header_status(State::Active, None, 0), None);
+    }
+
+    #[test]
+    fn a_retry_keeps_the_failure_until_it_answers() {
+        let mut state = AutomationsState {
+            supported: true,
+            error: Some("offline".into()),
+            ..Default::default()
+        };
+        let generation = state.begin_refresh(0).expect("starts");
+        assert!(state.section_visible());
+        assert!(state.apply_list(0, generation, Ok(Some(Vec::new()))));
+        assert!(!state.section_visible());
+    }
+
+    #[test]
+    fn section_shows_only_with_something_to_list() {
+        let mut state = AutomationsState::default();
+        assert!(!state.section_visible());
+        state.supported = true;
+        assert!(!state.section_visible(), "empty and quiet");
+        state.error = Some("offline".into());
+        assert!(state.section_visible(), "a failure stays visible");
+        state.error = None;
+        state
+            .items
+            .push(AutomationItem::from_summary(sample_summary(
+                "a",
+                State::Active,
+            )));
+        assert!(state.section_visible());
+        state.supported = false;
+        assert!(!state.section_visible());
+    }
     use crate::host::{
         ApprovalMode,
         automations::{Automation, CommandPolicy, Target},

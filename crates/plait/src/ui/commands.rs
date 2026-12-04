@@ -13,7 +13,10 @@ use super::{
     theme::*,
 };
 use gpui::{prelude::*, *};
-use plait_client::host::{ModelChoice, harness::HarnessId};
+use plait_client::{
+    automations::action_checks,
+    host::{ModelChoice, harness::HarnessId},
+};
 use std::{collections::HashMap, time::Instant};
 
 pub(super) enum Command {
@@ -81,6 +84,12 @@ pub(super) enum Command {
     NewAutomation,
     /// Open the automation creation form prefilled from a thread.
     MakeAutomationFromThread(String),
+    /// Open the form to change the automation with this ID.
+    EditAutomation(String),
+    /// Ask to delete the automation with this ID; the open thread's header confirms.
+    DeleteAutomation(String),
+    /// Read the host's automations again.
+    RefreshAutomations,
     /// Choices made from pickers inside the automation creation form.
     AutomationProject(std::path::PathBuf),
     AutomationDirectory(std::path::PathBuf),
@@ -142,6 +151,9 @@ impl Clone for Command {
             Self::DefaultThinking(level) => Self::DefaultThinking(*level),
             Self::NewAutomation => Self::NewAutomation,
             Self::MakeAutomationFromThread(id) => Self::MakeAutomationFromThread(id.clone()),
+            Self::EditAutomation(id) => Self::EditAutomation(id.clone()),
+            Self::DeleteAutomation(id) => Self::DeleteAutomation(id.clone()),
+            Self::RefreshAutomations => Self::RefreshAutomations,
             Self::AutomationProject(path) => Self::AutomationProject(path.clone()),
             Self::AutomationDirectory(path) => Self::AutomationDirectory(path.clone()),
             Self::AutomationHarness(id) => Self::AutomationHarness(*id),
@@ -379,7 +391,46 @@ impl Plait {
                     .section("Automations")
                     .glyph("plus", colors().mint),
             );
+            items.push(
+                Item::new(
+                    "automation:refresh",
+                    "Refresh automations",
+                    Command::RefreshAutomations,
+                )
+                .detail("Read this machine's automations again")
+                .section("Automations")
+                .glyph("refresh", colors().mint),
+            );
             if let Some(thread_id) = &self.host.thread.selected {
+                if let Some(open) = self.automations.by_thread(thread_id) {
+                    let checks = action_checks(
+                        open,
+                        self.host.connection.connected,
+                        self.automations.busy.is_some(),
+                    );
+                    items.push(
+                        Item::new(
+                            "automation:edit",
+                            "Edit this automation…",
+                            Command::EditAutomation(open.summary.id.clone()),
+                        )
+                        .enabled(checks.can_edit)
+                        .detail(checks.edit_tip)
+                        .section("Automations")
+                        .glyph("clock", colors().mint),
+                    );
+                    items.push(
+                        Item::new(
+                            "automation:delete",
+                            "Delete this automation…",
+                            Command::DeleteAutomation(open.summary.id.clone()),
+                        )
+                        .enabled(checks.can_delete)
+                        .detail(checks.delete_tip)
+                        .section("Automations")
+                        .glyph("close", colors().red),
+                    );
+                }
                 let already = self.automations.by_thread(thread_id).is_some();
                 items.push(
                     Item::new(
@@ -639,6 +690,20 @@ impl Plait {
             Command::DraftMachine(id) => self.draft_on_machine(id, window, cx),
             Command::DraftThinking(level) => self.choose_draft_thinking(level, cx),
             Command::NewAutomation => self.open_automation_form(window, cx),
+            Command::RefreshAutomations => self.refresh_automations(cx),
+            // The palette was drawn earlier; the host may have changed since.
+            Command::EditAutomation(id) => {
+                if self.automation_allows(&id, |checks| checks.can_edit) {
+                    self.open_automation_edit(id, window, cx)
+                }
+            }
+            Command::DeleteAutomation(id) => {
+                if self.automation_allows(&id, |checks| checks.can_delete) {
+                    self.automations.set_confirm_delete(Some(id));
+                    self.navigation.invalidate_rows();
+                    cx.notify();
+                }
+            }
             Command::MakeAutomationFromThread(id) => {
                 self.open_automation_form_from_thread(id, window, cx)
             }
