@@ -152,6 +152,12 @@ pub struct ContextUsage {
 }
 
 impl ContextUsage {
+    /// Drawn in the message box only from the level where it turns sand;
+    /// below that it is on hover and in the accessible description.
+    pub fn shown_in_box(&self) -> bool {
+        self.pressure != ContextPressure::Normal
+    }
+
     pub fn new(usage: &Usage, model: Option<&Model>) -> Option<Self> {
         let used = usage.context_used?;
         let window = usage
@@ -214,6 +220,7 @@ mod tests {
         ] {
             let value = ContextUsage::new(&usage(used, 100), None).unwrap();
             assert_eq!(value.pressure, pressure);
+            assert_eq!(value.shown_in_box(), pressure != ContextPressure::Normal);
             assert!(value.detail.contains("not cumulative"));
         }
         assert_eq!(

@@ -129,12 +129,20 @@ pub(super) fn walk(output: Option<&Path>) {
     let mut h = fixture(output, 720., 600.);
     h.capture("header-title-compact");
     #[cfg(debug_assertions)]
-    assert!(
-        !h.draw_a11y()
+    {
+        // The header has no branch chip; the message box carries it.
+        let frame = h.draw_a11y();
+        let branches: Vec<_> = frame
             .nodes
             .iter()
-            .any(|n| n.path.contains("checkout-branch"))
-    );
+            .filter(|n| n.path.contains("checkout-branch"))
+            .collect();
+        assert!(
+            branches
+                .iter()
+                .all(|n| n.path.contains("message-box-with-environment"))
+        );
+    }
 }
 
 fn narrow_chip_scenes(output: Option<&Path>) {

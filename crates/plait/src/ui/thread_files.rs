@@ -352,6 +352,7 @@ impl Plait {
             .font_weight(FontWeight::NORMAL)
             .text_color(rgb(colors().subtle))
             .aria_expanded(!collapsed)
+            .aria_description("Uncommitted changes")
             .aria_label(format!(
                 "{count} {} changed by this thread, {added} lines added, {removed} removed",
                 if count == 1 { "file" } else { "files" }
@@ -361,8 +362,7 @@ impl Plait {
                 "{count} {} changed",
                 if count == 1 { "file" } else { "files" }
             )))
-            .child(counts(Some(added), Some(removed)))
-            .child(div().flex_shrink_0().child("Uncommitted"))
+            .child(counts(Some(added), Some(removed), true))
             .child(div().flex_1().min_w_0())
             .when(collapsed, |el| {
                 el.child(
@@ -418,17 +418,28 @@ impl Plait {
     }
 }
 
-fn counts(added: Option<usize>, removed: Option<usize>) -> Div {
+/// `quiet` draws the strip's totals in the hint tone; a file's own row keeps
+/// green and red.
+fn counts(added: Option<usize>, removed: Option<usize>, quiet: bool) -> Div {
+    let tone = |loud: u32| if quiet { colors().subtle } else { loud };
     row()
         .gap_1()
         .flex_shrink_0()
         .font_family(mono())
         .text_size(px(11.))
         .when_some(added.filter(|n| *n > 0), |el, n| {
-            el.child(div().text_color(rgb(colors().mint)).child(format!("+{n}")))
+            el.child(
+                div()
+                    .text_color(rgb(tone(colors().mint)))
+                    .child(format!("+{n}")),
+            )
         })
         .when_some(removed.filter(|n| *n > 0), |el, n| {
-            el.child(div().text_color(rgb(colors().red)).child(format!("−{n}")))
+            el.child(
+                div()
+                    .text_color(rgb(tone(colors().red)))
+                    .child(format!("−{n}")),
+            )
         })
 }
 
@@ -528,7 +539,7 @@ fn file_row(
             };
             el.child(tag("thread-file-counts-unavailable", label, colors().subtle).flex_shrink_0())
         })
-        .child(counts(count.added, count.removed))
+        .child(counts(count.added, count.removed, false))
         .on_activate(cx, move |this, window, cx| {
             this.open_thread_file(path.clone(), window, cx)
         })

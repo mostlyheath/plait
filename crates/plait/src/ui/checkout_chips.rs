@@ -12,10 +12,39 @@ const PROJECT_CHROME: f32 = 28.; // 12-point icon, 4-point gap and two 6-point i
 const BRANCH_CHROME: f32 = PROJECT_CHROME + 2.; // Button border.
 const MACHINE_CAP: f32 = 150.;
 
+/// The window width from which the header has room for the project and branch.
+pub(super) const HEADER_CHIPS_VIEWPORT: f32 = 760.;
+
+/// Which chips the message box draws beneath itself in an open thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BoxChips {
+    /// The header names them.
+    None,
+    /// The header keeps only the machine.
+    ProjectAndBranch,
+    /// Thread tabs replace the header's chips.
+    All,
+}
+
+/// Where the machine, project, and branch are named: in the header when it
+/// has room, otherwise under the message box. Thread tabs replace the whole
+/// header row, and a header under `HEADER_CHIPS_VIEWPORT` keeps only the
+/// machine. The header and the box split on that one number.
+pub(super) fn box_chips(tabs: bool, viewport: f32) -> BoxChips {
+    if tabs {
+        BoxChips::All
+    } else if viewport < HEADER_CHIPS_VIEWPORT {
+        BoxChips::ProjectAndBranch
+    } else {
+        BoxChips::None
+    }
+}
+
 impl Plait {
     pub(super) fn checkout_context(
         &self,
         title: Option<String>,
+        machine: bool,
         cx: &mut Context<Self>,
     ) -> ContainerQuery {
         let project = self.active_project().name.replace(['\r', '\n'], " ");
@@ -30,8 +59,8 @@ impl Plait {
             )
         });
         let in_header = title.is_some();
-        let machine = self.machine_name();
-        let machine_chip = self.machine_chip(cx);
+        let machine_name = self.machine_name();
+        let machine_chip = machine.then(|| self.machine_chip(cx));
         // The slot is laid out after the state and action buttons take their widths.
         container_query(move |size, window, _| {
             let reserve = title.as_ref().map_or(0., |title| {
@@ -40,10 +69,16 @@ impl Plait {
                     + DRAG_MIN
             });
             // The machine is named before the project and outlasts it.
-            let machine_width =
-                text_width(&machine, LABEL_SIZE, FontWeight::MEDIUM, window) + BRANCH_CHROME + 1.;
-            let machine_width = machine_width.min(MACHINE_CAP);
-            let room = f32::from(size.width) - reserve - machine_width - GAP;
+            let machine_width = if machine {
+                let width = text_width(&machine_name, LABEL_SIZE, FontWeight::MEDIUM, window)
+                    + BRANCH_CHROME
+                    + 1.;
+                width.min(MACHINE_CAP)
+            } else {
+                0.
+            };
+            let room =
+                f32::from(size.width) - reserve - machine_width - if machine { GAP } else { 0. };
             let project_width = chip_width(&project, PROJECT_CHROME, 160., window);
             let branch_width = branch
                 .as_ref()
@@ -54,7 +89,7 @@ impl Plait {
                 .gap(px(GAP))
                 .when(in_header, |el| el.pr(px(DRAG_MIN)))
                 .children(title.map(title_label))
-                .child(machine_chip.flex_shrink_0().w(px(machine_width)))
+                .children(machine_chip.map(|chip| chip.flex_shrink_0().w(px(machine_width))))
                 .when_some(project_width, |el, width| {
                     el.child(project_chip.w(px(width)))
                 })
@@ -225,4 +260,21 @@ fn fit_chips(
         );
     }
     (Some(project.preferred.min(room)), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn the_box_names_what_the_header_does_not() {
+        // Thread tabs replace the header's chips at any width.
+        assert_eq!(box_chips(true, 1400.), BoxChips::All);
+        assert_eq!(box_chips(true, 700.), BoxChips::All);
+        // A wide header names all three.
+        assert_eq!(box_chips(false, 1400.), BoxChips::None);
+        assert_eq!(box_chips(false, 760.), BoxChips::None);
+        // A narrow header keeps only the machine.
+        assert_eq!(box_chips(false, 759.), BoxChips::ProjectAndBranch);
+    }
 }

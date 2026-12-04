@@ -407,7 +407,10 @@ it is drawn as built. `Fold earlier turns` stays in Settings → Appearance.
 ## Message box
 
 Capped at 760 and centred under the conversation, with 6 above, 24 at the
-sides, and 18 below. Suggestions keep focus in the draft. Keep IME
+sides, and 18 below. Under the box in an open thread, the machine, project,
+and branch chips appear only where the header does not name them: with thread
+tabs, all three; in a window under 760 wide, where the header keeps only the
+machine, the project and branch. Suggestions keep focus in the draft. Keep IME
 composition from submitting and preserve unsent revisions.
 
 ### Box — Built, restyled in step 21
@@ -424,7 +427,8 @@ Inside, two rows:
    corners and the hover fill on hover: the harness mark and model, effort,
    and approval mode (or the harness's own permission mode), each opening
    the picker it opens today; then, at the right, context use when the host
-   reports it, and Send. `Full access` is drawn in sand. Lock reasons,
+   reports it at or above the sand level (hover and the model's description
+   say it below that), and Send. `Full access` is drawn in sand. Lock reasons,
    notices, and the note that a run is using a different approval mode stay
    as built. Keep the row on one line. Shorten labels when space is tight
    and keep Send or Stop visible.
@@ -442,8 +446,9 @@ with the hover fill: the mode tag, the text, Edit, and Cancel.
 The changed-files card becomes a strip joined to the top of the message box:
 inset 10 from the box's sides, 12 corners at the top only, the navigation
 fill, a 1-point outline in the border role. Closed, it is one row 28 high in
-11-point hint text: a chevron, `N files changed`, the totals, `Uncommitted`,
-and at the right the file names in the code font, truncated. Open, it lists
+11-point hint text: a chevron, `N files changed`, the totals, and at the
+right the file names in the code font, truncated. The totals and names are in
+the hint tone; the strip lists only uncommitted files, so it does not say so. Open, it lists
 up to six rows before scrolling, each like a row of the closing line's list;
 activating one opens that file in the panel's Changes tab on `Uncommitted`.
 Its data, its refresh, and `Changed files above the message box` in
