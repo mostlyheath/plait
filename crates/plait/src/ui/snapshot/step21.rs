@@ -320,7 +320,7 @@ pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
             tool_id: "t2".into(),
             kind: ApprovalKind::Command,
             summary: "Run cargo test --workspace".into(),
-            details: r#"{"command":"cargo","args":["test","--workspace"],"cwd":"."}"#.into(),
+            details: r#"{"command":"cargo test --workspace"}"#.into(),
             dirty_paths: Vec::new(),
             risk: "Runs in the command sandbox with a read-only checkout and no network.".into(),
         });
@@ -649,6 +649,159 @@ fn approval_and_draft() {
             }));
             assert!(!frame.has_node(Role::Button, |n| n.label.as_deref() == Some("Stop")));
         }
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// The card leads with the host's summary and puts the whole call under it.
+/// Nothing the person approves is folded, decoded or left out.
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn approval_card_shows_the_whole_call_under_its_summary() {
+    if !isolated("step21::approval_card_shows_the_whole_call_under_its_summary") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-step21-call-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let long = format!("cargo test {}", "--features everything ".repeat(30));
+    let long_json = format!(r#"{{"command":"{}"}}"#, long.trim());
+    // (id, kind, summary, details sent, text the exact box must draw)
+    let cases: Vec<(&str, ApprovalKind, &str, String, String)> = vec![
+        (
+            "call-command",
+            ApprovalKind::Command,
+            "Run cargo test --workspace",
+            r#"{"command":"cargo test --workspace"}"#.into(),
+            "cargo test --workspace".into(),
+        ),
+        (
+            "call-long",
+            ApprovalKind::Command,
+            "Run the tests",
+            long_json,
+            long.trim().to_owned(),
+        ),
+        (
+            "call-newline",
+            ApprovalKind::Command,
+            "Run two commands",
+            r#"{"command":"echo done\nrm -rf build"}"#.into(),
+            r#"{"command":"echo done\nrm -rf build"}"#.into(),
+        ),
+        (
+            "call-hidden",
+            ApprovalKind::Command,
+            "Run echo",
+            r#"{"command":"echo \u202eevil"}"#.into(),
+            r#"{"command":"echo \u202eevil"}"#.into(),
+        ),
+        (
+            "call-more",
+            ApprovalKind::Command,
+            "Run cargo in a folder",
+            r#"{"command":"cargo test","cwd":"crates/plait"}"#.into(),
+            r#"{"command":"cargo test","cwd":"crates/plait"}"#.into(),
+        ),
+        (
+            "call-edit",
+            ApprovalKind::Edit,
+            "Change src/review.rs",
+            r#"{"path":"src/review.rs","old_text":"read_status();","new_text":"queue_status();"}"#
+                .into(),
+            r#"{"path":"src/review.rs","old_text":"read_status();","new_text":"queue_status();"}"#
+                .into(),
+        ),
+    ];
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut harness = Harness::with_host(&repository, None, width, height, None);
+        setup_base_thread(&mut harness, &repository, "Claude Sonnet");
+        for (id, kind, summary, details, drawn) in &cases {
+            harness.change_snapshot(|snapshot| {
+                snapshot.status = ThreadStatus::AwaitingApproval;
+                // The call waiting on the card is listed as running, as the host does.
+                for tool in snapshot.tools.iter_mut().filter(|t| t.id == "t2") {
+                    tool.status = ToolStatus::Running;
+                }
+                snapshot.pending_approval = Some(Approval {
+                    id: (*id).into(),
+                    tool_id: "t2".into(),
+                    kind: *kind,
+                    summary: (*summary).into(),
+                    details: details.clone(),
+                    dirty_paths: Vec::new(),
+                    risk: "Runs in the command sandbox.".into(),
+                });
+            });
+            harness.update(|plait, _, _| plait.host.connection.error = None);
+            let frame = harness.draw_a11y();
+            frame.assert_no_duplicates(&format!("step21 call {id} ({suffix})"));
+            let text = |value: &Option<String>, label: &Option<String>| {
+                value.clone().or_else(|| label.clone()).unwrap_or_default()
+            };
+            let find = |wanted: &str| {
+                frame
+                    .nodes
+                    .iter()
+                    .find(|node| node.path.contains(wanted))
+                    .unwrap_or_else(|| panic!("{id} ({suffix}): no {wanted}"))
+            };
+            let summary_node = find("approval-summary");
+            let exact_node = find("approval-exact");
+            assert_eq!(
+                text(&summary_node.value, &summary_node.label),
+                *summary,
+                "{id} ({suffix})"
+            );
+            assert_eq!(
+                text(&exact_node.value, &exact_node.label),
+                *drawn,
+                "{id} ({suffix}): the whole call, as it was sent"
+            );
+            let allow = frame
+                .nodes
+                .iter()
+                .find(|n| n.role == Role::Button && n.label.as_deref() == Some("Allow once"))
+                .expect("Allow once");
+            assert!(
+                summary_node.bounds.origin.y < exact_node.bounds.origin.y
+                    && exact_node.bounds.origin.y < allow.bounds.origin.y,
+                "{id} ({suffix}): summary, then the call, then the choices"
+            );
+            // Nothing is folded behind a control between the summary and the choices.
+            assert!(
+                !frame.nodes.iter().any(|n| n.role == Role::Button
+                    && n.bounds.origin.y > summary_node.bounds.origin.y
+                    && n.bounds.origin.y < allow.bounds.origin.y),
+                "{id} ({suffix}): no control opens the call"
+            );
+            assert!(
+                frame.nodes.iter().any(|n| n.path.contains("live-tool-t2")),
+                "{id} ({suffix}): the call's own row is drawn, so its tag could show"
+            );
+            assert!(
+                !frame.nodes.iter().any(|n| {
+                    let said = text(&n.value, &n.label);
+                    said.ends_with(" is waiting")
+                        || (said == "Waiting for your approval" && n.role == Role::Label)
+                        || (said == "Needs approval" && n.path.contains("tool-status"))
+                }),
+                "{id} ({suffix}): the card, not the lines beside it, says it waits"
+            );
+            assert!(
+                frame.has_node(Role::Label, |n| text(&n.value, &n.label)
+                    == if matches!(kind, ApprovalKind::Command) {
+                        "Run this command?"
+                    } else {
+                        "Make this edit?"
+                    }),
+                "{id} ({suffix}): the card's question"
+            );
+        }
+        // The keys act as before.
+        harness.new_approval("call-keys-allow");
+        assert!(harness.answers("cmd-alt-y", "call-keys-allow"), "{suffix}");
+        harness.new_approval("call-keys-deny");
+        assert!(harness.answers("cmd-alt-.", "call-keys-deny"), "{suffix}");
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }

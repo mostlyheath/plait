@@ -250,6 +250,7 @@ impl Plait {
         let expanded = self.workspace.expanded_live_tools.contains(&tool.id);
         let id = tool.id.clone();
         let (status, tint, running) = tool_row_status(tool, self.host.thread.snapshot.as_deref());
+        let awaiting = status == "Needs approval";
         let subject = transcript::tool_subject(tool);
         let view = self.workspace.formatted.tools.get(&tool.id);
         let facts = view.and_then(|view| view.facts.clone());
@@ -317,7 +318,8 @@ impl Plait {
                         )
                     })
                     // Completion is the normal case; only call out the others.
-                    .when(tool.status != ToolStatus::Done, |el| {
+                    // A call waiting on the approval card is said there, not here.
+                    .when(tool.status != ToolStatus::Done && !awaiting, |el| {
                         el.child(tag("tool-status", status, tint).flex_shrink_0())
                     })
                     .on_activate(cx, move |this, _, cx| this.toggle_live_tool(&id, cx)),

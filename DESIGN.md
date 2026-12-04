@@ -470,12 +470,12 @@ for the person, so it is the heaviest thing on screen:
   ring in sand at 12%, and the floating shadow; 14 of padding, parts 10
   apart.
 - A sand dot and the question in 13.5-point semibold: `Run this command?`
-  or `Make this edit?`, by the approval's kind. At the right, in hint text,
-  which harness is waiting.
-- The exact call in the code font, in a box with the navigation fill, a
-  border, and 7 corners; then the details, the risk in sand, and the dirty
-  or protected paths, in 12-point secondary text, with the words built
-  today.
+  or `Make this edit?`, by the approval's kind. Nothing at the right: the
+  card is the one place the wait is said (step 42).
+- The host's summary, in 12-point text, then the exact call in the code
+  font, in a box with the navigation fill, a border, and 7 corners; then the
+  risk in sand and the dirty or protected paths, in 12-point secondary text,
+  with the words built today.
 - `Allow once`, the primary button, with its key hint; at the far right,
   `Deny once`, a quiet button, with its key hint. The same choices, keys
   (`approval.allow_once`, `approval.deny_once`), availability checks, and
@@ -2297,6 +2297,39 @@ Views: Approval card.
   summary first and the whole call below it with nothing folded; the wait is
   said once, on the card;
   the approve and deny controls and their keys behave as before.
+
+**Built.**
+
+- The `Pi is waiting` line at the right of the card's question is Cut. The
+  question is the card's one statement that it waits.
+- The state line above the card (`Waiting for your approval`) draws no words.
+  **Exception:** its node stays, with the line's height, so the card
+  arriving moves nothing, and the words stay in the row's accessible name.
+- The tool row's `Needs approval` tag is Cut. The row keeps its name and
+  subject, and its accessible name still says the call needs approval.
+- **Exception:** the header's `Needs approval` and the sidebar's `Approve`
+  stay. They tell a person who is not looking at the card, and the header's
+  wording is the step-43 rule for the states that always show.
+- The card's order is the question, the host's summary, the exact call, the
+  risk and the protected paths, then the choices. The summary is the host's
+  description, not the call, so the call is drawn at the same weight
+  directly under it, in the code font at full contrast.
+- A call whose only argument is a plain one-line `command` is drawn as that
+  command. **Exception:** every other call keeps the host's JSON as sent: any
+  second argument (a working directory, a time limit), a repeated key, a
+  command with a newline, tab, backslash, or any character outside printable
+  ASCII (controls, zero-width and bidirectional marks, lookalike letters), or
+  space at either end. The
+  host writes those as visible `\uXXXX` escapes inside the JSON; drawing
+  the command would decode them into the characters they stand for, and a
+  newline drawn as a line break cannot be told from a long line that wraps.
+  Another harness's details are text the host already wrote, and are drawn
+  as sent.
+- The box still scrolls past 140 points tall, as before. Nothing is folded
+  behind a control, and nothing is shortened.
+- `Reply instead` was already a quiet button; it is unchanged.
+- The summary and the call are accessible text, and the scenes and a test
+  pin them (`approval-command`, `-edit`, `-narrow`).
 
 ### 43. Header and the panel's frame
 
