@@ -36,7 +36,8 @@ Three things hold in every view. A change that breaks one is the wrong change.
    the same mark and word on its sidebar card, its tab, its card in Every
    thread, and the header: a turning ring while it works, sand when it waits
    for the person, coral when it failed, mint when it finished and has not
-   been read. A turn is a ring where a request starts and a filled node where
+   been read. The header's `Working` pill is the one exception: it shows only
+   while the end of the conversation, where the running mark is, is out of view. A turn is a ring where a request starts and a filled node where
    the turn closes; where turns are drawn [on the line](#turns-on-the-line--planned-step-19),
    that line and those marks are the only connector.
 2. **Proof you can take back.** Every finished turn ends with what the host
@@ -129,7 +130,8 @@ is no tab row above the header, no workspace bar, and no status line.
   corners. The header starts 84 from the left to clear the traffic lights (8
   in full screen) and gains the sidebar toggle.
 - **Narrow.** When the sheet is under 1020 wide, an open panel covers the
-  conversation and its close control returns to it. When the window is under
+  conversation and one close control returns to it: the header's panel toggle
+  (`Cmd-L`), or the panel's own `×` where the header has none. When the window is under
   760 wide, the header drops the project and branch.
 - **Dragging the window.** The sidebar's top strip and any empty part of the
   header move the window. Double-click follows the system setting.
@@ -412,8 +414,9 @@ it is drawn as built. `Fold earlier turns` stays in Settings → Appearance.
 Capped at 760 and centred under the conversation, with 6 above, 24 at the
 sides, and 18 below. Under the box in an open thread, the machine, project,
 and branch chips appear only where the header does not name them: with thread
-tabs, all three; in a window under 760 wide, where the header keeps only the
-machine, the project and branch. Suggestions keep focus in the draft. Keep IME
+tabs, all three; in a window under 760 wide, the project and branch. With the
+sidebar open and Header Chips off, the box leaves out the machine and project
+and keeps the branch. Suggestions keep focus in the draft. Keep IME
 composition from submitting and preserve unsent revisions.
 
 ### Box — Built, restyled in step 21
@@ -500,7 +503,9 @@ switcher, and Work view.
 └──────────────────────────────────────────────┘
 ```
 
-- **Opening and closing.** The header's panel toggle; Toggle Panel
+- **Opening and closing.** The header's panel toggle, which also closes it at
+  every width (the panel has its own `×` only where the header has no toggle);
+  Toggle Panel
   (`view.toggle_inspector`, Cmd-L); `Review` and a file on a closing line; a
   row of the changed-files strip; and the Changes, History, and Files
   actions, which open the panel on that tab. The Conversation action closes
@@ -514,7 +519,7 @@ switcher, and Work view.
   panel always fills.
 - **Tab row.** 36 high: `Changes` with the count of uncommitted files,
   `Files`, `History`, each 26 high with 6 corners; the open tab has the
-  selection fill and a 1-point outline. At the right, the close control.
+  selection fill and a 1-point outline. At the right, the close control, only where the header has no panel toggle ([step 43](#43-header-and-the-panels-frame)).
   List no tab that is not built.
 - **Changes.**
   - A bar, 40 high: the `This turn │ Uncommitted` switch. The uncommitted
@@ -623,7 +628,8 @@ in hint text where there is room. One machine has one name everywhere.
   it reads before the project and branch. Hover text gives the name, `This
   Mac` or how it is reached, and its state. It opens the machine menu. When
   the window is under 760 wide the header drops the project and branch and
-  keeps the machine. The chip keeps its own width, up to 150, while the
+  keeps the machine. With the sidebar open the chip waits for Header Chips
+  ([step 43](#43-header-and-the-panels-frame)). The chip keeps its own width, up to 150, while the
   project and branch shorten beside it.
 - **Message box.** The settings row gains `Runs on <machine>` after the
   approval mode: the machine glyph and the words, in secondary text. It is a
@@ -2255,18 +2261,37 @@ Views: Approval card.
 Views: Header and tabs, Review panel frame.
 
 - The machine and project chips show only when the sidebar is hidden, or with
-  Header Chips.
+  Header Chips (View → Show, no key). With the sidebar open the switcher
+  names the machine and the selected row the project. **Exception:** the
+  chips stay where the sidebar does not name what is on screen: Worktrees,
+  Linear issues, and the Graph (no row stands for them), and a thread whose
+  row is not listed (its project is folded, or hidden, or it is archived, or
+  the sidebar lists another machine). The branch chip is not part of this
+  step. The message box, which carries the project and branch where the
+  header does not, follows the same rule and keeps its branch.
 - The `Working` pill shows only when the end of the conversation is out of
-  view, and appears at the end of the row so nothing shifts. The other
-  states still show in the header. This narrows item 1 of
+  view, that is, scrolled away from, covered by the panel, or not loaded yet, and sits before
+  the other controls on the right so it grows into free space and moves
+  nothing. Approval pending, failed, and interrupted still show in the
+  header always. This narrows item 1 of
   [What makes it Plait](#what-makes-it-plait) for that one state, and the
-  step edits that item to say so.
-- `Commit…` is outlined, and absent while the panel is open, where the same
-  button is. No filled button is left in the window except the one the
-  person's next step needs.
-- The panel's own close button goes where the header toggle does the same;
-  under 1020 wide, where the panel covers the conversation, one control
-  returns to it, as [Window](#window) says.
+  step edits that item to say so. The sidebar card and the running mark at
+  the end of the conversation still say it.
+- `Commit…` is outlined (the filled-raised tone with an edge, the same one
+  the commit box uses when it cannot act), and it is absent while the panel
+  is open on Changes and drawing the commit box, where the same button is.
+  **Exception:** with the panel on Files or History, or on Changes → This
+  turn with a recorded turn, no commit box is on screen, so the header keeps
+  it. `Cmd-Shift-C` is unchanged. Publish, Push, and Pull stay as they
+  were, filled, because they are the one next step; the sync row in the
+  commit box does not replace them in the header. The panel toggle is the
+  last control in the row, so it does not move when the button before it
+  comes or goes.
+- The panel's own close button is gone wherever the header has the panel
+  toggle, at both widths, including under 1020 wide where the panel covers
+  the conversation: the header toggle and `Cmd-L` close it. **Exception:**
+  with no thread open (Home, a new thread) the header has no toggle, so the
+  panel keeps its `×` there.
 - **Done when** a window with the sidebar open shows no machine or project
   chip until the switch is on; the pill appearing moves nothing; the panel
   closes from the header toggle and `Cmd-L` at both widths, with exactly one

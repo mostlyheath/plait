@@ -45,6 +45,7 @@ impl Plait {
         &self,
         title: Option<String>,
         machine: bool,
+        show_project: bool,
         cx: &mut Context<Self>,
     ) -> ContainerQuery {
         let project = self.active_project().name.replace(['\r', '\n'], " ");
@@ -79,11 +80,15 @@ impl Plait {
             };
             let room =
                 f32::from(size.width) - reserve - machine_width - if machine { GAP } else { 0. };
-            let project_width = chip_width(&project, PROJECT_CHROME, 160., window);
             let branch_width = branch
                 .as_ref()
                 .map(|(name, _)| chip_width(name, BRANCH_CHROME, 190., window));
-            let (project_width, branch_width) = fit_chips(room, project_width, branch_width);
+            let (project_width, branch_width) = if show_project {
+                let project_width = chip_width(&project, PROJECT_CHROME, 160., window);
+                fit_chips(room, project_width, branch_width)
+            } else {
+                (None, branch_width.and_then(|width| fit_branch(room, width)))
+            };
             row()
                 .size_full()
                 .gap(px(GAP))
@@ -98,6 +103,42 @@ impl Plait {
                 })
         })
         .h(px(CHIP_HEIGHT))
+    }
+
+    /// Whether the header or the box draws the machine and project chips. The
+    /// sidebar's switcher names the machine and its rows the project, so with
+    /// the sidebar open they wait for Header Chips, except where the sidebar
+    /// does not name the thing on screen.
+    pub(super) fn names_checkout_in_chips(&self, cx: &App) -> bool {
+        self.preferences.value.shown().header_chips || !self.sidebar_names_checkout(cx)
+    }
+
+    /// Whether the open sidebar lists the thread or draft on screen, under its
+    /// project. A collapsed or filtered group, an archived thread, a hidden
+    /// project, and Worktrees, Linear issues, and the Graph (which no row
+    /// stands for) are not named there.
+    fn sidebar_names_checkout(&self, cx: &App) -> bool {
+        use super::navigation::Row;
+        if !self.sidebar
+            || self.worktrees_visible()
+            || self.issues_visible()
+            || self.graph_visible()
+        {
+            return false;
+        }
+        let rows = self.navigation_rows(cx);
+        if let Some(id) = &self.host.thread.selected {
+            let Some(index) = self.thread_index(id) else {
+                return false;
+            };
+            rows.iter()
+                .any(|row| matches!(row, Row::Thread(listed) if *listed == index))
+        } else if self.draft.open {
+            rows.iter().any(|row| matches!(row, Row::Draft))
+        } else {
+            // Home: the title is the project, and the switcher names the machine.
+            true
+        }
     }
 
     /// The window's machine, drawn before the project so it is read first.
@@ -134,7 +175,7 @@ impl Plait {
             .on_activate(cx, |this, window, cx| this.open_machine_picker(window, cx))
     }
 
-    fn checkout_branch(&self) -> Option<(&str, bool)> {
+    pub(super) fn checkout_branch(&self) -> Option<(&str, bool)> {
         let checkout = self.visible_project_checkout();
         let worktree = self.lists().worktree(checkout);
         self.state
@@ -240,6 +281,11 @@ fn chip_width(name: &str, chrome: f32, cap: f32, window: &Window) -> ChipWidth {
         _ => preferred,
     };
     ChipWidth { preferred, minimum }
+}
+
+/// The branch alone: it keeps its place when it fits at its shortest.
+fn fit_branch(room: f32, branch: ChipWidth) -> Option<f32> {
+    (room >= branch.minimum).then(|| branch.preferred.min(room))
 }
 
 fn fit_chips(

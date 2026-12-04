@@ -224,8 +224,7 @@ fn named_drafts_keep_accessibility_ids_through_title_edits() {
 }
 
 /// The header has no view switcher: the panel toggle is always reachable, and
-/// an open panel names its tabs and the close control that returns to the
-/// conversation.
+/// an open panel names its tabs. The toggle is also its one close control.
 fn assert_views_reachable(frame: &A11yFrame, scene: &str, panel_open: bool) {
     assert!(
         frame.has_node(Role::Button, |node| node.label.as_deref()
@@ -243,11 +242,12 @@ fn assert_views_reachable(frame: &A11yFrame, scene: &str, panel_open: bool) {
             "{scene}: panel tab {view:?} reachable only while the panel is open"
         );
     }
-    assert_eq!(
-        frame.has_node(Role::Button, |node| node.label.as_deref()
+    // The header's toggle closes the panel, so the panel draws no second
+    // close control beside it.
+    assert!(
+        !frame.has_node(Role::Button, |node| node.label.as_deref()
             == Some("Close panel")),
-        panel_open,
-        "{scene}: Close panel returns to the conversation"
+        "{scene}: the panel has a close control beside the header's toggle"
     );
     assert!(
         !frame.has_node(Role::Tab, |node| node.label.as_deref()

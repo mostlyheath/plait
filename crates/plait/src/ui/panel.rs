@@ -171,17 +171,34 @@ impl Plait {
             .border_color(rgb(colors().border))
             .bg(rgb(colors().rail))
             .child(
-                tabs.child(div().flex_1()).child(
-                    icon_button("close-panel", "close", "Close panel")
-                        .on_activate(cx, |this, w, cx| {
-                            this.show_tab(Workspace::Conversation, w, cx)
-                        }),
-                ),
+                // The header's toggle and Cmd-L close the panel where the
+                // header has one, so the panel adds a second control only
+                // where it does not, as on Home and in a new thread.
+                tabs.child(div().flex_1())
+                    .when(!self.header_has_panel_toggle(), |el| {
+                        el.child(
+                            icon_button("close-panel", "close", "Close panel")
+                                .on_activate(cx, |this, w, cx| {
+                                    this.show_tab(Workspace::Conversation, w, cx)
+                                }),
+                        )
+                    }),
             )
             .child(body)
             .when(!self.panel_fills(), |el| {
                 el.child(self.resize_handle(Edge::Review, cx))
             })
+    }
+
+    /// The panel is drawing the commit box, which has the Commit button.
+    pub(super) fn panel_shows_commit_box(&self) -> bool {
+        self.panel_kind() == Some(PanelKind::Changes) && !self.panel_recorded()
+    }
+
+    /// Whether the end of the conversation is out of view: scrolled away from,
+    /// covered by the panel, or not loaded yet.
+    pub(super) fn conversation_end_hidden(&self) -> bool {
+        self.reading_back() || self.panel_fills() || self.conversation_snapshot().is_none()
     }
 
     pub(super) fn panel_recorded(&self) -> bool {
