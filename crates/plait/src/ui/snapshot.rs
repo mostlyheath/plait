@@ -85,6 +85,7 @@ mod sheet;
 mod showcase;
 mod sidebar;
 mod step21;
+mod step48;
 mod storage;
 mod tabs;
 mod test_host;

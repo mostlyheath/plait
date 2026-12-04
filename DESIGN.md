@@ -2499,6 +2499,41 @@ Machine menu, Add a machine, Updates.
   attachments list is Cut, since `Open in Linear` covers it.
 - Machine menu: the search field shows only when the list is long enough to
   need it; the step states the number. Updates: the idle status note goes.
+- **Built (Linear issues, machine menu, updates).**
+  - **Issue `⋯` menu.** `Edit` and `Open in Linear` are in one menu on the
+    issue, made from Settings' row menu (`settings::MenuEntry`,
+    `settings_menu`, `menu_anchor`). The button is a tab stop named `Actions
+    for <identifier>` and opens on a click, Return, or Space; Escape closes
+    the menu alone and returns focus to it. It is drawn at rest, unlike a
+    row's `⋯`: it is the only way to either action and there is one in the
+    view. `Edit` is left out when the host cannot write or the issue cannot be
+    edited, and is held while its text is being read, as the button was.
+  - **Label chips.** They keep their place at opacity 0 and show while the
+    pointer is over the issue or focus is inside it, so nothing shifts. They
+    are not controls. Status, priority, and assignee are separate text and
+    stay drawn. The list rows carry no labels, so the list has nothing to
+    hide.
+  - **Attachments.** The line is Cut.
+  - **Refresh.** `Refresh issues` is a palette entry, listed while the host is
+    connected and the active tab is the issues view, and held when the view is
+    blocked by something a read cannot fix (offline, signed out, an older
+    host). The view draws `Refresh` only after the list failed to load. A
+    link that could not be read keeps its `Try again`.
+  - **Linked-issue line in a thread.** Unchanged: `Open in Linear` is the
+    line's only control, so a menu of one would add a click.
+  - **Machine menu.** The find field shows when more than 8 machines are
+    saved, the number Settings → Providers uses; the count is of the saved
+    list, never of the rows kept by a filter. With 8 or fewer there is no
+    field, the menu itself takes focus, and the arrow keys, Return, and
+    Escape work as before. Where the field shows it still has focus first and
+    typing filters.
+  - **Add a machine.** Read against the rules; nothing plainly applies. The
+    footer note and the button's tooltip are the only two statements that
+    nothing is saved, and only one is drawn. The connection options are
+    already folded away.
+  - **Updates.** Already done by step 49: the idle foot line draws no note,
+    and a note appears only for a person's own check, an offer, or a failure.
+    A test now holds it.
 - **Done when** the schedule is stated once on the form, once on the card,
   and the header shows only the next run; each moved action is in a menu or
   the palette and reachable by keyboard; a window with one machine shows no

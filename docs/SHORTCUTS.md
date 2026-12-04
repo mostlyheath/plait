@@ -72,7 +72,7 @@ This table matches `ACTIONS` in `crates/plait/src/ui/actions.rs` (checked by aut
 
 Notes on application shortcuts:
 
-- **Machines.** Control-M opens the picker. Up and Down move through its choices, Return activates the highlighted choice, and Escape closes it. Machine shortcuts follow saved list order and can be rebound individually. Reconnect and Add machine… start unbound. In the Add a machine sheet, Return in a field presses the main button and Escape closes the sheet.
+- **Machines.** Control-M opens the picker; it has a search field only when more than eight machines are saved, and typing filters there. Up and Down move through its choices, Return activates the highlighted choice, and Escape closes it. Machine shortcuts follow saved list order and can be rebound individually. Reconnect and Add machine… start unbound. In the Add a machine sheet, Return in a field presses the main button and Escape closes the sheet.
 - **Commit.** With the commit message focused and the Commit button enabled, Cmd-Shift-C commits the staged changes, just like Return. Otherwise it opens Changes and focuses the commit message.
 - **Thread tabs.** All tab shortcuts, including **Show All Tabs…**, work with either **Hide** or **Show** in Settings → Appearance.
 - **Rebinding rules:** Text-editing keys and reserved macOS system shortcuts (such as `Cmd-Space`, `Cmd-Tab`, and `Cmd-Shift-3`–`5`) cannot be assigned. `Tab` and `Shift-Tab` always keep a binding. Each numbered jump set (`tab_jump.1`–`9` and `jump.1`–`9`) changes modifiers as one set.

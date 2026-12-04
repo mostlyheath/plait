@@ -46,6 +46,8 @@ pub(super) enum Command {
     ReloadProviders,
     /// Read the open project's Pi setup again.
     RefreshAgentSetup,
+    /// Read the open project's Linear link and issues again.
+    RefreshIssues,
     /// Open Settings → New threads and set up a harness there, where its progress
     /// and any failure are shown.
     SetUpHarness(HarnessId),
@@ -130,6 +132,7 @@ impl Clone for Command {
             Self::RefreshHarnesses => Self::RefreshHarnesses,
             Self::ReloadProviders => Self::ReloadProviders,
             Self::RefreshAgentSetup => Self::RefreshAgentSetup,
+            Self::RefreshIssues => Self::RefreshIssues,
             Self::SetUpHarness(id) => Self::SetUpHarness(*id),
             Self::Thinking {
                 thread_id,
@@ -498,6 +501,17 @@ impl Plait {
                 .section("Project settings"),
             );
         }
+        // The Linear issues view draws no Refresh unless its list failed to
+        // load. A tab is part of the workspace, so the palette opens over it.
+        if self.issues_visible() && self.host.connection.connected {
+            items.push(
+                Item::new("issues-refresh", "Refresh issues", Command::RefreshIssues)
+                    .enabled(self.issues_refreshable())
+                    .detail("Read this project's Linear issues again")
+                    .section("Linear issues")
+                    .glyph("refresh", colors().mint),
+            );
+        }
         items.extend(super::harnesses::setup_items(self.harness_rows()));
         if self.host.connection.connected && self.host.protocol() >= 4 {
             items.push(super::harnesses::refresh_item());
@@ -715,6 +729,11 @@ impl Plait {
             Command::RefreshAgentSetup => {
                 if self.host.connection.connected && !self.project_agent().busy {
                     self.refresh_project_agent(cx);
+                }
+            }
+            Command::RefreshIssues => {
+                if self.issues_visible() && self.issues_refreshable() {
+                    self.refresh_issues(cx);
                 }
             }
             Command::SetUpHarness(id) => {
