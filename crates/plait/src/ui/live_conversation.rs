@@ -289,9 +289,9 @@ impl Plait {
             _ => self.next_approval_mode(),
         };
         if mode == Some(ApprovalMode::Auto) {
-            "Automatic approval"
+            "Automatic"
         } else {
-            "Approve each action"
+            "Ask each time"
         }
     }
 

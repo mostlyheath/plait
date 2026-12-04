@@ -994,9 +994,9 @@ impl Plait {
         run_mode_note(snapshot.approval_mode, chosen).map(Into::into)
     }
 
-    /// Opens the run-settings menu. The label is this thread's approval mode
-    /// and nothing more: the command policy belongs to the project, and its
-    /// own settings page says what it is.
+    /// Opens the approvals menu. The label is the caption and this thread's
+    /// approval mode and nothing more: the command policy belongs to the
+    /// project, and its own settings page says what it is.
     fn run_settings_button(&self, id: String, cx: &mut Context<Self>) -> Control {
         let own = self.thread_approval(&id);
         let label = approval_label(own.unwrap_or_else(|| self.default_approval()));
@@ -1004,9 +1004,17 @@ impl Plait {
         box_control(button("thread-run-settings", ""))
             .min_w_0()
             .flex_shrink_1()
-            .aria_label(format!("Run settings: {label}"))
+            .aria_label(format!("Approvals: {label}"))
             .aria_description(tip)
             .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
+            .gap_1()
+            // "Automatic" alone, beside a model and an effort, does not say of what.
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(colors().subtle))
+                    .child("Approvals"),
+            )
             .child(div().min_w_0().truncate().child(label))
             .child(icon("down").size(px(12.)))
             .relative()
@@ -1099,9 +1107,9 @@ impl Plait {
         let palette = cx.new(|cx| {
             Palette::new(
                 Options {
-                    name: "Thread run settings".into(),
-                    placeholder: "Choose how this thread runs…".into(),
-                    empty: "No run settings.".into(),
+                    name: "Approvals".into(),
+                    placeholder: "Choose how this thread asks…".into(),
+                    empty: "No approvals to choose.".into(),
                     initial: Some(current.into()),
                     mark: None,
                     aside: None,
@@ -1109,7 +1117,7 @@ impl Plait {
                         if protocol < 2 {
                             "This host asks before every edit and command. Update the host to choose."
                         } else {
-                            "Applies from your next message. A running task keeps its settings."
+                            "Applies from your next message. A running task keeps the choice it started with."
                         }
                         .into(),
                     ),

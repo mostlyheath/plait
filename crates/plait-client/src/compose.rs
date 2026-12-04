@@ -19,28 +19,28 @@ pub fn thinking_value(level: ThinkingLevel) -> &'static str {
     }
 }
 
-/// What the run-settings button and menu call an approval mode.
+/// What the approvals button and menu call an approval mode.
 pub fn approval_label(mode: ApprovalMode) -> &'static str {
     match mode {
-        ApprovalMode::Ask => "Ask before actions",
-        ApprovalMode::Auto => "Auto-approve actions",
+        ApprovalMode::Ask => "Ask each time",
+        ApprovalMode::Auto => "Automatic",
     }
 }
 
-/// Compact value shown on the draft tab's Pi permissions control.
+/// Value shown on the draft tab's Pi approvals chip.
 pub fn draft_approval_value(mode: ApprovalMode) -> &'static str {
     match mode {
-        ApprovalMode::Ask => "Ask",
-        ApprovalMode::Auto => "Auto",
+        ApprovalMode::Ask => "Ask each time",
+        ApprovalMode::Auto => "Automatic",
     }
 }
 
-/// Hover text for a Pi thread's approval mode control.
+/// Hover text for a Pi thread's approvals control.
 pub fn approval_tip(is_thread_override: bool) -> &'static str {
     if is_thread_override {
-        "Chosen for this thread. A change applies from your next message. Whether commands are sandboxed is a project setting."
+        "Chosen for this thread. A change applies from your next message. Whether commands are sandboxed is the project's command policy."
     } else {
-        "The default from Settings → New threads. A change applies from your next message. Whether commands are sandboxed is a project setting."
+        "The default from Settings → New threads. A change applies from your next message. Whether commands are sandboxed is the project's command policy."
     }
 }
 
@@ -57,7 +57,7 @@ pub fn draft_thinking_tip(level: ThinkingLevel, is_override: bool) -> String {
     )
 }
 
-/// Hover text for a draft tab's Pi permissions control.
+/// Hover text for a draft tab's Pi approvals control.
 pub fn draft_approval_tip(mode: ApprovalMode, is_override: bool) -> String {
     let source = if is_override {
         "Chosen for this thread."
@@ -67,7 +67,7 @@ pub fn draft_approval_tip(mode: ApprovalMode, is_override: bool) -> String {
     format!("{}. {source}", approval_label(mode))
 }
 
-/// Why a draft tab's Pi permissions control is blocked, if it is.
+/// Why a draft tab's Pi approvals control is blocked, if it is.
 pub fn draft_approval_blocked(
     locked: Option<&'static str>,
     connected: bool,
@@ -259,10 +259,10 @@ mod tests {
         assert_eq!(thinking_value(ThinkingLevel::Off), "No thinking");
         assert_eq!(thinking_value(ThinkingLevel::Low), "Low");
         assert_eq!(thinking_value(ThinkingLevel::High), "High");
-        assert_eq!(approval_label(ApprovalMode::Ask), "Ask before actions");
-        assert_eq!(approval_label(ApprovalMode::Auto), "Auto-approve actions");
-        assert_eq!(draft_approval_value(ApprovalMode::Ask), "Ask");
-        assert_eq!(draft_approval_value(ApprovalMode::Auto), "Auto");
+        assert_eq!(approval_label(ApprovalMode::Ask), "Ask each time");
+        assert_eq!(approval_label(ApprovalMode::Auto), "Automatic");
+        assert_eq!(draft_approval_value(ApprovalMode::Ask), "Ask each time");
+        assert_eq!(draft_approval_value(ApprovalMode::Auto), "Automatic");
         assert!(approval_tip(true).starts_with("Chosen for this thread."));
         assert!(approval_tip(false).starts_with("The default from Settings → New threads."));
         assert!(draft_thinking_tip(ThinkingLevel::Medium, true).contains("Chosen for this thread"));
@@ -272,11 +272,11 @@ mod tests {
         );
         assert_eq!(
             draft_approval_tip(ApprovalMode::Auto, true),
-            "Auto-approve actions. Chosen for this thread."
+            "Automatic. Chosen for this thread."
         );
         assert_eq!(
             draft_approval_tip(ApprovalMode::Ask, false),
-            "Ask before actions. The default from Settings → New threads."
+            "Ask each time. The default from Settings → New threads."
         );
     }
 
@@ -341,14 +341,12 @@ mod tests {
         assert_eq!(
             run_mode_note(Some(ApprovalMode::Auto), ApprovalMode::Ask).as_deref(),
             Some(
-                "This run approves actions automatically. Ask before actions applies from your next message."
+                "This run approves actions automatically. Ask each time applies from your next message."
             )
         );
         assert_eq!(
             run_mode_note(Some(ApprovalMode::Ask), ApprovalMode::Auto).as_deref(),
-            Some(
-                "This run asks before actions. Auto-approve actions applies from your next message."
-            )
+            Some("This run asks before actions. Automatic applies from your next message.")
         );
     }
 }

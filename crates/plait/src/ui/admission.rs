@@ -339,8 +339,9 @@ impl Plait {
         } else {
             WAIT_UNAVAILABLE
         };
-        Some(row().gap_2().child(button("continue-worktree","Continue separately")
+        Some(row().gap_2().child(button("continue-worktree","Own worktree")
             .tooltip(|_,cx| cx.new(|_| super::thread_controls::TextTooltip("Create a linked thread in a new worktree from HEAD. This thread and its draft stay here.".into())).into())
+            .aria_description("Create a linked thread in a new worktree from HEAD. This thread and its draft stay here.")
             .on_activate(cx,|this,_,cx| {this.admission.continuation=this.host.thread.selected.clone();cx.notify();}))
             .child(button("continue-wait","Wait").disabled(!self.admission.queue).tooltip(move |_,cx| hover(cx,wait_detail)).aria_description(wait_detail).on_activate(cx,|this,window,cx| this.wait_in_checkout(window,cx)))
             .into_any_element())

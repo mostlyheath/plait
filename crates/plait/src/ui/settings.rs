@@ -848,7 +848,7 @@ impl Plait {
                     } else {
                         Toggled::False
                     })
-                    .aria_label(format!("Edits and commands: {label}"))
+                    .aria_label(format!("Approvals: {label}"))
                     .on_activate(cx, move |this, _, cx| {
                         let mut preferences = this.preferences.value.clone();
                         preferences.ask_before_actions = value;
@@ -862,12 +862,12 @@ impl Plait {
             "Each edit and command waits for Allow once."
         } else {
             // Settings describes no one project, the open one included.
-            "Runs without asking, within each project's settings. Applies from your next message."
+            "Runs without asking, under each project's command policy. Applies from your next message."
         };
         let harness_modes = self.harness_rows().iter().any(|row| !row.modes.is_empty());
         column()
             .gap_3()
-            .child(setting("Default for edits and commands", detail, choices))
+            .child(setting("Approvals", detail, choices))
             .when(harness_modes, |el| {
                 el.child(
                     tag(

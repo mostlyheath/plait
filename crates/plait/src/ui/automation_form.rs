@@ -1956,14 +1956,14 @@ impl Plait {
             ApprovalMode::Ask => "automation-approval-ask",
         };
         let options = Options {
-            name: "Permissions".into(),
+            name: "Approvals".into(),
             placeholder: "Choose how scheduled runs ask for approval…".into(),
             empty: "No choices.".into(),
             initial: Some(initial.into()),
             mark: None,
             aside: None,
             note: Some(
-                "Applies to scheduled runs and Run now. Turns you type in the thread keep your normal approval mode."
+                "Applies to scheduled runs and Run now. Turns you type in the thread keep the thread's own approvals."
                     .into(),
             ),
         };
@@ -2933,7 +2933,7 @@ impl Plait {
             format!("{policy}. Runs never commit or push.")
         } else {
             format!(
-                "Runs under {harness_name}'s permission mode, outside Plait's approvals and sandbox."
+                "Runs under {harness_name}'s permission mode, outside Plait's approvals and command policy."
             )
         };
 
@@ -2941,7 +2941,7 @@ impl Plait {
             Some(
                 menu_chip(
                     "automation-approval",
-                    Some("Permissions"),
+                    Some("Approvals"),
                     None,
                     approval_label(form.approval).into(),
                     "Choose whether scheduled runs ask before each edit and command or run automatically."

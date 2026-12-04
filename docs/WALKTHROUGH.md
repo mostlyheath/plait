@@ -138,7 +138,7 @@ sequenceDiagram
 
 ### From draft to accepted input
 
-`message_box` places the draft, model and permission controls beside Send.
+`message_box` places the draft, model, approvals and permissions controls beside Send.
 `Composer::submit` emits `ComposerEvent::Submit` with the text and draft
 revision. Input-method composition blocks submission. On a new draft tab,
 the first send also needs a host thread. Creating that thread binds it to a
@@ -216,8 +216,8 @@ in how the model receives the input and who enforces tool permissions.
 
 - **Pi.** `TurnExecutor.open` opens the thread's conversation.
   `TurnExecutor.run` submits the input using the selected model, thinking
-  level and turn limit. Plait supplies Pi's tools. The run's Ask or Auto
-  choice governs ordinary edit and command approvals. The project command
+  level and turn limit. Plait supplies Pi's tools. The run's Approvals
+  choice (Ask each time or Automatic) governs ordinary edit and command approvals. The project command
   policy separately chooses sandboxed or trusted execution. Linux refuses
   sandboxed commands. [Turn executor](../runtime/src/turn-executor.ts) ·
   [Tools](../runtime/src/tools.ts) · [Command policy](../runtime/src/command/policy.ts)
@@ -489,7 +489,7 @@ of writes at older versions. Version selection is per request.
 | Version | What a client can ask for |
 | --- | --- |
 | 1 | Create a thread, submit, watch, approve and stop. Omitting the version selects this shape. |
-| 2 | Choose Ask or Auto on a submission and see which message a tool follows. |
+| 2 | Choose Ask each time or Automatic on a submission and see which message a tool follows. |
 | 3 | Page through history, watch thread summaries, configure a thread and queue or steer input. |
 | 4 | Discover harnesses and select the harness and its mode for a thread. |
 | 5 | Read retained turn records and request Undo. |
