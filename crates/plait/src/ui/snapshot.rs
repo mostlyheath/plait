@@ -1191,16 +1191,16 @@ fn approval_shortcuts_act_only_when_the_buttons_would() {
         !harness.answers("cmd-alt-y", "a6"),
         "Settings covers the card"
     );
-    harness.update(|plait, _, _| {
+    harness.update(|plait, window, cx| {
         plait.settings_open = false;
-        plait.workspace.tab = super::Workspace::Changes;
+        plait.show_tab(super::Workspace::Changes, window, cx);
     });
     assert!(
         !harness.answers("cmd-alt-y", "a6"),
         "Changes covers the card"
     );
-    harness.update(|plait, _, _| {
-        plait.workspace.tab = super::Workspace::Conversation;
+    harness.update(|plait, window, cx| {
+        plait.show_tab(super::Workspace::Conversation, window, cx);
         plait.host.thread.selected = Some("thr_0c44a9d1".into());
     });
     assert!(

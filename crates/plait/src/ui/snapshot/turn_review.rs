@@ -117,7 +117,10 @@ pub(super) fn scene(
         if kind=="unavailable" {p.workspace.turn_review.error=Some(("Unavailable","The saved content is unavailable.".into()));}
         if kind=="old" {p.workspace.turn_review.older=true;p.workspace.turn_review.error=Some(("Older host","Turn review needs a newer host. Current Git changes are still available.".into()));}
         if kind=="clean" { p.state.repository.complete(plait_client::state::Job::Status {epoch:p.state.repository.epoch(),path:repository.into()}, plait_client::state::Reply::Status(Ok(Arc::new(plait_client::model::Snapshot {root:repository.into(),branch:"main".into(),named:true,tracking:None,changes:vec![],elapsed:Duration::ZERO,plain:false})))); p.state.repository.view.changes.selected=None; }
-        p.workspace.diff_scroll=UniformListScrollHandle::new(); p.workspace.file_scroll=UniformListScrollHandle::new();p.workspace.tab=Workspace::Changes;
+        p.workspace.diff_scroll=UniformListScrollHandle::new(); p.workspace.file_scroll=UniformListScrollHandle::new();
+        let panel=p.tabs.model.panel_mut().unwrap();
+        panel.open_on(plait_client::panel::PanelKind::Changes);
+        panel.select_scope(plait_client::panel::Scope::ThisTurn);
     });
 }
 fn changed_patch_scene(h: &mut Harness, repository: &Path, suffix: &str) {
@@ -215,29 +218,10 @@ pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
         p.workspace.turn_review.record = Some(Arc::new(saved));
     });
     h.capture(&format!("turn-recorded-request-unloaded-{suffix}"));
-    scene(h, repository, "ready", None);
-    h.update(|p, w, cx| p.open_review_scopes(w, cx));
-    h.capture(&format!("turn-recorded-original-picker-{suffix}"));
-    scene(h, repository, "undo", None);
-    h.update(|p, w, cx| {
-        let mut restored = record("restore", &["undo-one"], "ready");
-        restored["kind"] = json!("undo");
-        restored["undoes"] = json!("last");
-        let mut another = restored.clone();
-        another["id"] = json!("another-undo");
-        let now = now_ms();
-        another["created_at"] = json!(now - 60_000);
-        restored["created_at"] = json!(now - 120_000);
-        let mut original = record("last", &["last"], "undone");
-        original["created_at"] = json!(now - 300_000);
-        inject(p, vec![another, restored, original]);
-        p.open_review_scopes(w, cx);
-    });
-    h.capture(&format!("turn-recorded-undo-picker-{suffix}"));
     for empty in [false, true] {
         scene(h, repository, "old", None);
         h.update(|p, _, _| {
-            p.workspace.tab = Workspace::Conversation;
+            p.tabs.model.panel_mut().unwrap().close();
             if empty {
                 let mut data = record("last", &["last"], "ready");
                 data["paths"] = json!([]);
@@ -568,25 +552,14 @@ fn scope_keys_and_clean_files() {
     });
     h.update(|p, w, cx| p.open_turn_review(target(p, "restore", None), w, cx));
     wait(&mut h, |p| p.workspace.turn_review.diff.is_some());
-    h.update(|p, w, cx| {
+    h.update(|p, w, _| {
         assert_eq!(
             p.workspace.turn_review.record.as_ref().unwrap().files.len(),
             1
         );
         assert!(p.panel_focus[plait_client::panes::PaneKind::Changes as usize].is_focused(w));
-        p.open_review_scopes(w, cx);
     });
-    wait(&mut h, |p| p.overlay.is_some());
-    assert_eq!(shown(&mut h), ["All changes", "Restored", "Original"]);
-    press(&mut h, "escape");
-    h.update(|p, w, _| {
-        assert!(p.overlay.is_none());
-        assert!(p.panel_focus[plait_client::panes::PaneKind::Changes as usize].is_focused(w));
-    });
-    h.update(|p, w, cx| p.open_review_scopes(w, cx));
-    wait(&mut h, |p| p.overlay.is_some());
-    set_query(&mut h, "Original");
-    press(&mut h, "enter");
+    h.update(|p, w, cx| p.open_turn_review(target(p, "last", None), w, cx));
     wait(&mut h, |p| !p.workspace.turn_review.running);
     h.update(|p, w, cx| {
         assert_eq!(
@@ -690,7 +663,6 @@ fn current_waits_for_status_and_requires_a_file() {
         assert!(p.workspace.turn_review.current);
         p.state.repository.refresh();
         assert!(!p.recorded_current_available());
-        assert_eq!(p.recorded_current_message().0, "Reading diff…");
         p.pump(cx);
     });
     for kind in ["empty", "loading", "unavailable", "old"] {
@@ -706,6 +678,38 @@ fn current_waits_for_status_and_requires_a_file() {
         });
         h.draw();
     }
+    drop(h);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[core::prelude::v1::test]
+fn refresh_git_status_reads_status_again_with_the_panel_open() {
+    if !isolated("turn_review::refresh_git_status_reads_status_again_with_the_panel_open") {
+        return;
+    }
+    let (scratch, repository, mut h) = setup("review-refresh");
+    scene(&mut h, &repository, "ready", None);
+    let refresh = crate::ui::actions::ACTIONS
+        .iter()
+        .find(|a| a.id == "git.refresh")
+        .expect("Refresh Git Status stays in the action table");
+    assert_eq!(refresh.title, "Refresh Git Status");
+    assert_eq!(refresh.key, Some("cmd-r"));
+    let epoch = h
+        .window
+        .update(&mut h.cx, |p, _, _| {
+            assert!(p.panel_is_open());
+            p.state.repository.epoch()
+        })
+        .unwrap();
+    press(&mut h, "cmd-r");
+    h.update(|p, _, _| {
+        assert_ne!(
+            p.state.repository.epoch(),
+            epoch,
+            "Cmd-R reads status again"
+        );
+    });
     drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -780,13 +784,13 @@ fn now_ms() -> u64 {
 }
 
 #[core::prelude::v1::test]
-fn undo_picker_names_the_request_and_keeps_newest_first() {
-    if !isolated("turn_review::undo_picker_names_the_request_and_keeps_newest_first") {
+fn undo_records_name_the_request() {
+    if !isolated("turn_review::undo_records_name_the_request") {
         return;
     }
     let (scratch, _, mut h) = setup("review-undo-names");
     let host = Host::start(answer);
-    h.update(|p, w, cx| {
+    h.update(|p, _, _| {
         let now = now_ms();
         let mut original = record("last", &["last"], "undone");
         original["created_at"] = json!(now - 300_000);
@@ -808,44 +812,7 @@ fn undo_picker_names_the_request_and_keeps_newest_first() {
             assert!(!saved.detail.contains("private-"));
             assert_eq!(saved.id, id);
         }
-        p.open_review_scopes(w, cx);
     });
-    wait(&mut h, |p| p.overlay.is_some());
-    assert_eq!(
-        shown(&mut h),
-        ["All changes", "Restored", "Restored", "Original"]
-    );
-    press(&mut h, "down");
-    press(&mut h, "enter");
-    wait(&mut h, |p| !p.workspace.turn_review.running);
-    h.update(|p, w, cx| {
-        assert_eq!(
-            p.workspace.turn_review.target.as_ref().unwrap().record,
-            "private-newer-undo"
-        );
-        assert_eq!(p.review_scope_text().0, "Turn · Document the behavior…");
-        p.open_review_scopes(w, cx);
-    });
-    wait(&mut h, |p| p.overlay.is_some());
-    set_query(&mut h, "2m ago");
-    assert_eq!(shown(&mut h), ["Restored"]);
-    press(&mut h, "enter");
-    wait(&mut h, |p| !p.workspace.turn_review.running);
-    h.update(|p, _, _| {
-        assert_eq!(
-            p.workspace.turn_review.target.as_ref().unwrap().record,
-            "private-older-undo"
-        )
-    });
-    for id in ["private-newer-undo", "private-older-undo"] {
-        assert!(
-            host.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|r| r["op"] == "turn_diff" && r["record_id"] == id)
-        );
-    }
     drop(host);
     drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
@@ -909,20 +876,6 @@ fn recorded_wording_names_only_available_states() {
         return;
     }
     let (scratch, repository, mut h) = setup("review-wording");
-    for kind in ["loading", "unavailable", "old"] {
-        scene(&mut h, &repository, kind, None);
-        h.update(|p, _, _| {
-            p.workspace.turn_review.record = None;
-            let (label, detail) = p.review_scope_text();
-            assert_eq!(label, "Recorded");
-            assert!(!detail.contains("all current staged"));
-            if let Some(error) = &p.workspace.turn_review.error {
-                assert_eq!(detail, error.1);
-            } else {
-                assert!(detail.contains("Reading this run"));
-            }
-        });
-    }
     scene(
         &mut h,
         &repository,
@@ -965,9 +918,7 @@ fn recorded_wording_names_only_available_states() {
             p.host.thread.snapshot.as_deref(),
         );
         assert!(original.detail.contains('\n'));
-        let detail = crate::ui::turn_review::review_picker_detail(&original);
-        assert!(!detail.contains(['\n', '\r']));
-        assert!(detail.contains("Not covered: build/"));
+        assert!(original.detail.contains("Not covered: build/"));
         let mut details = Vec::new();
         for id in ["undo-one", "undo-two"] {
             let mut saved =

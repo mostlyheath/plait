@@ -14,9 +14,6 @@ impl Plait {
             // Another app may have changed the open file.
             if window.is_window_active() {
                 this.check_file(cx);
-                if this.workspace.tab == super::Workspace::Changes {
-                    this.refresh_turn_review(cx);
-                }
             }
             if window.is_window_active()
                 && !this.settings_open

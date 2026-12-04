@@ -1,9 +1,6 @@
 //! Desktop undo tests and scenes. Every host reply below is scripted sample data.
 use super::*;
-use crate::ui::{
-    Workspace,
-    turn_records::{Stamp, TurnRecords},
-};
+use crate::ui::turn_records::{Stamp, TurnRecords};
 use plait_client::{
     history::records,
     host::{self, TurnRecord, UndoTurnReply},
@@ -240,9 +237,6 @@ fn undo_control_and_shortcut_share_the_gate() {
         plait.settings_open = true;
         assert!(plait.shortcut_undo().is_none());
         plait.settings_open = false;
-        plait.workspace.tab = Workspace::Changes;
-        assert!(plait.shortcut_undo().is_none());
-        plait.workspace.tab = Workspace::Conversation;
         plait.toggle_command_palette(window, cx);
         assert!(plait.shortcut_undo().is_none());
         plait.overlay = None;

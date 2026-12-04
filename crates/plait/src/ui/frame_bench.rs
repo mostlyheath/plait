@@ -728,8 +728,8 @@ pub fn run() -> Vec<Row> {
     finished_work_cases(&heavy, &mut rows);
 
     // a. Changes: 2,000 files, an injected 20k-line diff.
-    harness.update(|plait, _, cx| {
-        plait.workspace.tab = Workspace::Changes;
+    harness.update(|plait, window, cx| {
+        plait.show_tab(Workspace::Changes, window, cx);
         plait.state.repository.view.changes.diff = Load::Ready(big_diff(20_000));
         plait.state.repository.view.changes.selected = Some(DiffKey {
             path: plait.state.repository.snapshot().ready().unwrap().changes[0]
@@ -747,20 +747,11 @@ pub fn run() -> Vec<Row> {
             .workspace
             .diff_scroll
             .scroll_to_item(10_000, ScrollStrategy::Top);
-        plait
-            .workspace
-            .file_scroll
-            .scroll_to_item(1_000, ScrollStrategy::Top);
     });
     rows.push(harness.steady("a2 changes, 2000 files + 20k-line diff, middle"));
     rows.push(harness.scrolling(
         "a3 changes, wheel-scrolling the diff",
         point(px(900.), px(400.)),
-        -60.,
-    ));
-    rows.push(harness.scrolling(
-        "a4 changes, wheel-scrolling the file list",
-        point(px(120.), px(400.)),
         -60.,
     ));
 
