@@ -1349,7 +1349,7 @@ impl Plait {
     /// The list of rows with what floats over it: pointer handling for text
     /// selection, the way back to the newest row, and a hovered link's address.
     /// Whether the list is scrolled away from its newest row.
-    fn reading_back(&self) -> bool {
+    pub(super) fn reading_back(&self) -> bool {
         self.workspace.live_scroll.logical_scroll_top().item_ix < self.workspace.live_count
     }
 

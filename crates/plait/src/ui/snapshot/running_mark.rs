@@ -6,7 +6,7 @@ use std::{cell::Cell, path::Path, rc::Rc, sync::Arc, time::Duration};
 pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
     harness.cx.update(|cx| cx.set_reduce_motion(true));
     install(harness, repository);
-    // Keep this scene portable and focused on the four marks.
+    // Keep this scene portable and focused on the running marks.
     let (machine, panel_was_open) = harness
         .window
         .update(&mut harness.cx, |plait, _, _| {
@@ -181,7 +181,9 @@ fn plait_uses_animated_sprites_until_motion_is_reduced() {
     install(&mut harness, &repository);
 
     let mut starting_pose = None;
-    for (reduced, expected) in [(false, 4), (true, 0), (false, 4)] {
+    // The sidebar row, the tool row, and the line at the end of the
+    // conversation. The header's pill stays out while that end is in view.
+    for (reduced, expected) in [(false, 3), (true, 0), (false, 3)] {
         harness.cx.update(|cx| cx.set_reduce_motion(reduced));
         harness.draw();
         let frame = harness.cx.capture_screenshot(window.into()).unwrap();
@@ -213,13 +215,13 @@ fn plait_uses_animated_sprites_until_motion_is_reduced() {
         "cached work is offline"
     );
     install(&mut harness, &repository);
-    assert_eq!(animated_marks(&mut harness, &animated), 4, "work resumed");
+    assert_eq!(animated_marks(&mut harness, &animated), 3, "work resumed");
 
     check_tool_states(&mut harness, &repository, &animated);
 
     install(&mut harness, &repository);
     harness.update(|plait, _, _| plait.preferences.value.thread_tabs = Some(ThreadTabs::Show));
-    assert_eq!(animated_marks(&mut harness, &animated), 5, "tabs shown");
+    assert_eq!(animated_marks(&mut harness, &animated), 4, "tabs shown");
     harness.cx.update(|cx| cx.set_reduce_motion(true));
     assert_eq!(animated_marks(&mut harness, &animated), 0, "tabs reduced");
 }

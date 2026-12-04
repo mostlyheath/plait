@@ -144,6 +144,7 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("view.toggle_changed_files", "Toggle Changed Files", "View", None, Item, || Box::new(ToggleChangedFiles)),
     // The other Show switches return, each with the thing it controls, in later steps.
     entry("view.toggle_thread_models", "Thread Models", "View", None, Show, || Box::new(ToggleThreadModels)),
+    entry("view.toggle_header_chips", "Header Chips", "View", None, Show, || Box::new(ToggleHeaderChips)),
     entry("view.toggle_diagnostics", "Diagnostics", "View", Some("cmd-shift-d"), Show, || Box::new(ToggleDiagnostics)),
     entry("view.toggle_counts_and_hints", "Counts and Hints", "View", None, Show, || Box::new(ToggleCountsAndHints)),
     entry("view.conversation", "Conversation", "View", Some("cmd-shift-1"), Item, || Box::new(Conversation)),
@@ -318,6 +319,7 @@ impl Global for ShownMenu {}
 pub(super) fn is_shown(id: &str, shown: Shown) -> bool {
     match id {
         "view.toggle_thread_models" => shown.thread_models,
+        "view.toggle_header_chips" => shown.header_chips,
         "view.toggle_diagnostics" => shown.diagnostics,
         "view.toggle_counts_and_hints" => shown.counts_and_hints,
         _ => false,
@@ -1001,6 +1003,9 @@ mod tests {
         let models = find("view.toggle_thread_models");
         let diagnostics = find("view.toggle_diagnostics");
         let counts = find("view.toggle_counts_and_hints");
+        let chips = find("view.toggle_header_chips");
+        assert_eq!((chips.title, chips.category), ("Header Chips", "View"));
+        assert_eq!(chips.key, None);
         assert_eq!(
             (counts.title, counts.category),
             ("Counts and Hints", "View")
@@ -1014,23 +1019,24 @@ mod tests {
         );
         // Diagnostics keeps its key.
         assert_eq!(diagnostics.key, Some("cmd-shift-d"));
-        for (models_on, diagnostics_on, counts_on) in [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (true, true, false),
-            (false, false, true),
-            (true, true, true),
+        for (models_on, diagnostics_on, counts_on, chips_on) in [
+            (false, false, false, false),
+            (true, false, false, false),
+            (false, true, false, true),
+            (true, true, false, false),
+            (false, false, true, true),
+            (true, true, true, true),
         ] {
             let shown = Shown {
                 thread_models: models_on,
                 diagnostics: diagnostics_on,
                 counts_and_hints: counts_on,
-                ..Shown::default()
+                header_chips: chips_on,
             };
             assert_eq!(is_shown(models.id, shown), models_on);
             assert_eq!(is_shown(diagnostics.id, shown), diagnostics_on);
             assert_eq!(is_shown(counts.id, shown), counts_on);
+            assert_eq!(is_shown(chips.id, shown), chips_on);
             let menus = menus_with_graph(false, shown);
             let view = menus.iter().find(|m| m.name == "View").unwrap();
             let Some(MenuItem::Submenu(show)) = view.items.last() else {
@@ -1038,10 +1044,11 @@ mod tests {
             };
             assert_eq!(show.name, "Show");
             // Each switch is checked by its own state, not by its neighbour's.
-            assert_eq!(show.items.len(), 3);
+            assert_eq!(show.items.len(), 4);
             assert_eq!(show.items[0].is_checked(), models_on);
-            assert_eq!(show.items[1].is_checked(), diagnostics_on);
-            assert_eq!(show.items[2].is_checked(), counts_on);
+            assert_eq!(show.items[1].is_checked(), chips_on);
+            assert_eq!(show.items[2].is_checked(), diagnostics_on);
+            assert_eq!(show.items[3].is_checked(), counts_on);
         }
         // Nothing else in any menu is checked.
         for menu in menus_with_graph(true, Shown::default()).iter() {

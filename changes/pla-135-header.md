@@ -1,0 +1,2 @@
+Changed
+With the sidebar open, the header no longer repeats the machine and project the sidebar already shows; View → Show → Header Chips brings them back. The Working label appears in the header only when the end of the conversation is out of view, Commit… is outlined and hidden while the panel's own Commit button is on screen, and the panel closes from the header's panel button instead of a second close button.

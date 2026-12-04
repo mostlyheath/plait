@@ -35,6 +35,7 @@ pub(super) fn walk(output: Option<&Path>) {
     for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
         // Another machine: the header scenes' host reports itself as `studio`.
         let mut h = header::fixture(output, width, height);
+        h.update(|p, _, _| header::chips_on(p));
         if suffix == "wide" {
             capture_both(&mut h, &format!("machine-chip-remote-{suffix}"));
         } else {
@@ -55,6 +56,7 @@ pub(super) fn walk(output: Option<&Path>) {
 
         // This Mac is named by its host name, and says it is this Mac.
         let mut h = header::fixture(output, width, height);
+        h.update(|p, _, _| header::chips_on(p));
         this_mac(&mut h);
         h.capture(&format!("machine-chip-this-mac-{suffix}"));
         #[cfg(debug_assertions)]
@@ -69,6 +71,7 @@ pub(super) fn walk(output: Option<&Path>) {
     // Under 760 the header drops the project and branch and keeps the machine;
     // the message box names the project and branch instead.
     let mut h = header::fixture(output, 720., 600.);
+    h.update(|p, _, _| header::chips_on(p));
     h.capture("machine-chip-under-760");
     #[cfg(debug_assertions)]
     {
@@ -95,6 +98,7 @@ pub(super) fn walk(output: Option<&Path>) {
 
     // A long model name gives way after the machine label has.
     let mut h = header::fixture(output, 900., 600.);
+    h.update(|p, _, _| header::chips_on(p));
     h.change_snapshot(|s| s.model.model_id = LONG_MODEL.into());
     h.capture("machine-runs-on-long-model-narrow");
     #[cfg(debug_assertions)]
@@ -139,6 +143,7 @@ fn box_chips(output: Option<&Path>) {
     for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
         // Thread tabs replace the header's chips: all three sit under the box.
         let mut h = header::fixture(output, width, height);
+        h.update(|p, _, _| header::chips_on(p));
         h.update(|p, _, _| p.preferences.value.thread_tabs = Some(ThreadTabs::Show));
         h.change_snapshot(|s| s.usage = Some(usage(42)));
         h.capture(&format!("box-chips-tabs-{suffix}"));
@@ -160,6 +165,7 @@ fn box_chips(output: Option<&Path>) {
 
         // Header chips shown: nothing repeats under the box when it is wide.
         let mut h = header::fixture(output, width, height);
+        h.update(|p, _, _| header::chips_on(p));
         h.change_snapshot(|s| s.usage = Some(usage(78)));
         h.capture(&format!("box-chips-header-{suffix}"));
         #[cfg(debug_assertions)]

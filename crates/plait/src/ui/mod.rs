@@ -114,6 +114,7 @@ actions!(
         ToggleThreadModels,
         ToggleDiagnostics,
         ToggleCountsAndHints,
+        ToggleHeaderChips,
         Conversation,
         Changes,
         CommitHistory,
@@ -1123,10 +1124,7 @@ impl Plait {
 
     fn header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.sidebar;
-        let current_thread = !self.worktrees_visible()
-            && !self.issues_visible()
-            && !self.graph_visible()
-            && self.host.thread.selected.is_some();
+        let current_thread = self.header_has_panel_toggle();
         let inset = if sidebar {
             16.
         } else {
@@ -1156,11 +1154,12 @@ impl Plait {
                 self.measure_tabs(window);
             }
             let title = self.header_title();
+            let chips = self.names_checkout_in_chips(cx);
             header = if self.tabs.model.active().is_some()
                 && self.panels.viewport >= checkout_chips::HEADER_CHIPS_VIEWPORT
             {
                 header.child(
-                    self.checkout_context(Some(title), true, cx)
+                    self.checkout_context(Some(title), chips, chips, cx)
                         .flex_1()
                         .min_w_0(),
                 )
@@ -1168,12 +1167,15 @@ impl Plait {
                 // A narrow header drops the project and branch and keeps the machine.
                 header
                     .child(checkout_chips::title_label(title))
-                    .child(self.machine_chip(cx).flex_shrink_0().max_w(px(150.)))
+                    .when(chips, |el| {
+                        el.child(self.machine_chip(cx).flex_shrink_0().max_w(px(150.)))
+                    })
                     .child(div().flex_1().min_w(px(16.)))
             };
         }
+        // Right to left the row is fixed: the panel toggle never moves, and the
+        // state pill grows into the space before the other controls.
         header
-            .children(self.cleanup_control(cx))
             .when_some(
                 self.header_state().filter(|_| current_thread),
                 |el, (word, tint, mark)| {
@@ -1193,11 +1195,21 @@ impl Plait {
                     )
                 },
             )
+            .children(self.cleanup_control(cx))
             .when(current_thread, |el| {
-                el.child(self.header_panel_toggle(cx))
-                    .children(self.header_git_step(cx))
+                el.children(self.header_git_step(cx))
+                    .child(self.header_panel_toggle(cx))
             })
             .children(self.header_close(cx))
+    }
+
+    /// Whether the header carries the panel toggle, which then opens and
+    /// closes the panel at every width. The toggle belongs to an open thread.
+    pub(super) fn header_has_panel_toggle(&self) -> bool {
+        !self.worktrees_visible()
+            && !self.issues_visible()
+            && !self.graph_visible()
+            && self.host.thread.selected.is_some()
     }
 
     /// Worktrees and Linear issues fill the sheet like a thread but have no
@@ -1245,6 +1257,10 @@ impl Plait {
     fn header_git_step(&self, cx: &mut Context<Self>) -> Option<Control> {
         use plait_client::git_step::GitStep;
         let (step, blocker) = self.current_git_step()?;
+        // The panel's commit box has the same button, so it is not said twice.
+        if step == GitStep::Commit && self.panel_shows_commit_box() {
+            return None;
+        }
         let tab = self.tabs.model.active();
         let owner = self.state.checkout_id();
         let epoch = self.state.repository.epoch();
@@ -1255,37 +1271,47 @@ impl Plait {
             GitStep::Pull => "Pull",
         };
         Some(
-            toned_button("header-git-step", label, Tone::Primary)
-                .h(px(24.))
-                .flex_shrink_0()
-                .when_some(blocker, |el, reason| {
-                    el.aria_description(reason).tooltip(move |_, cx| {
-                        cx.new(|_| thread_controls::TextTooltip(reason.into()))
-                            .into()
-                    })
+            // Commit… is outlined: the filled button is the one the next step
+            // needs, and Commit… has a filled twin in the panel's commit box.
+            toned_button(
+                "header-git-step",
+                label,
+                if step == GitStep::Commit {
+                    Tone::Filled
+                } else {
+                    Tone::Primary
+                },
+            )
+            .h(px(24.))
+            .flex_shrink_0()
+            .when_some(blocker, |el, reason| {
+                el.aria_description(reason).tooltip(move |_, cx| {
+                    cx.new(|_| thread_controls::TextTooltip(reason.into()))
+                        .into()
                 })
-                .disabled(blocker.is_some())
-                .on_activate(cx, move |this, window, cx| {
-                    if this.tabs.model.active() != tab
-                        || this.state.checkout_id() != owner
-                        || this.state.repository.epoch() != epoch
-                        || this.current_git_step() != Some((step, None))
-                    {
-                        return;
+            })
+            .disabled(blocker.is_some())
+            .on_activate(cx, move |this, window, cx| {
+                if this.tabs.model.active() != tab
+                    || this.state.checkout_id() != owner
+                    || this.state.repository.epoch() != epoch
+                    || this.current_git_step() != Some((step, None))
+                {
+                    return;
+                }
+                if step == GitStep::Commit {
+                    if let Some(panel) = this.tabs.model.panel_mut() {
+                        panel.select_scope(plait_client::panel::Scope::Uncommitted);
                     }
-                    if step == GitStep::Commit {
-                        if let Some(panel) = this.tabs.model.panel_mut() {
-                            panel.select_scope(plait_client::panel::Scope::Uncommitted);
-                        }
-                        this.show_tab(Workspace::Changes, window, cx);
-                        if this.workspace.turn_review.target.is_some() {
-                            this.choose_panel_scope(false, window, cx);
-                        }
-                        window.focus(&this.workspace.commit_message.focus_handle(cx), cx);
-                    } else {
-                        this.sync_branch(cx);
+                    this.show_tab(Workspace::Changes, window, cx);
+                    if this.workspace.turn_review.target.is_some() {
+                        this.choose_panel_scope(false, window, cx);
                     }
-                }),
+                    window.focus(&this.workspace.commit_message.focus_handle(cx), cx);
+                } else {
+                    this.sync_branch(cx);
+                }
+            }),
         )
     }
 
@@ -1312,6 +1338,9 @@ impl Plait {
         let summary = self.host.connection.threads().get(self.thread_index(id)?)?;
         let state = thread_row_state(summary, &self.lists().unread);
         match state {
+            // The running mark at the end of the conversation says it while that
+            // end is on screen; the pill takes over when it is not.
+            Working if !self.conversation_end_hidden() => None,
             Working | Approval | Failed | Interrupted => {
                 let tint = thread_row_colors(state, true).0;
                 let mark = if state == Working && self.host.connection.connected {
@@ -1642,6 +1671,9 @@ impl Render for Plait {
             }))
             .on_action(cx.listener(|this, _: &ToggleThreadModels, window, cx| {
                 this.toggle_shown(|shown| &mut shown.thread_models, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleHeaderChips, window, cx| {
+                this.toggle_shown(|shown| &mut shown.header_chips, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDiagnostics, window, cx| {
                 this.toggle_shown(|shown| &mut shown.diagnostics, window, cx)

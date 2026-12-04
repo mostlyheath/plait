@@ -452,7 +452,12 @@ impl Plait {
         } else {
             super::checkout_chips::BoxChips::None
         };
-        if chips == super::checkout_chips::BoxChips::None {
+        // With the sidebar open the machine and project wait for Header Chips;
+        // the branch is not part of that and stays.
+        let named = self.names_checkout_in_chips(cx);
+        if chips == super::checkout_chips::BoxChips::None
+            || (!named && self.checkout_branch().is_none())
+        {
             message_box
         } else {
             column()
@@ -464,7 +469,8 @@ impl Plait {
                 .child(message_box)
                 .child(self.checkout_context(
                     None,
-                    chips == super::checkout_chips::BoxChips::All,
+                    named && chips == super::checkout_chips::BoxChips::All,
+                    named,
                     cx,
                 ))
         }
