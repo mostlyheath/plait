@@ -158,4 +158,7 @@ using APIs, and retain licenses and notices. Preserve the provenance of
 [Plait artwork](assets/branding/README.md) and
 [harness logos](assets/harnesses/README.md); harness logos identify the harness,
 not Plait. Contributions are under the [MIT license](LICENSE); dependencies
-retain their own licenses.
+retain their own licenses. Dependencies include GPUI, which is Apache-2.0. The bundled Base16 schemes in
+`assets/themes/base16` are from tinted-theming/schemes (MIT, license kept beside
+them); the Stillwater themes are from
+[Stillwater](https://github.com/mostlyheath/stillwater) ([MIT license](assets/themes/LICENSE-stillwater)).
