@@ -5,7 +5,7 @@
 
 use super::{
     Plait,
-    navigation::{anchored_row_menu, card_detail_line, card_mark, now_ms, title},
+    navigation::{anchored_row_menu, card_detail_line, card_hint, card_mark, now_ms, title},
     session::UNTITLED,
     theme::*,
     thread_controls::TextTooltip,
@@ -747,7 +747,30 @@ impl Plait {
             },
             if card.unread { ". Unread activity" } else { "" },
         );
-        let tooltip = format!("{} · Opens on {machine_name}", card.title);
+        let thread_models = self.preferences.value.shown().thread_models;
+        // This line also names the machine, so it stays; only the model waits.
+        let model = card
+            .details
+            .as_ref()
+            .and_then(|d| d.model.clone())
+            .filter(|_| thread_models);
+        let label = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
+            Some(model) => format!("{label}. Model {model}"),
+            None => label,
+        };
+        let tooltip = format!(
+            "{} · Opens on {machine_name}",
+            card_hint(
+                &card.title,
+                None,
+                card.details
+                    .as_ref()
+                    .and_then(|d| d.model.as_deref())
+                    .filter(|_| !thread_models),
+                None,
+                None
+            )
+        );
         let menu_id = card_menu_id(&machine.id, &summary.id);
         let menu_open = self.navigation.menu.as_ref() == Some(&menu_id);
         let (context_id, button_id) = (menu_id.clone(), menu_id.clone());
@@ -841,7 +864,7 @@ impl Plait {
                                     None => el.child(div().child(harness.label())),
                                 }
                             })
-                            .child(match details.as_ref().and_then(|d| d.model.clone()) {
+                            .child(match model {
                                 Some(model) => title(model.into_owned()),
                                 None => div().flex_1(),
                             })

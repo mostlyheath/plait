@@ -70,15 +70,38 @@ impl Plait {
             .items_stretch()
             .when(!self.panel_fills(), |el| {
                 el.child(
-                    column().flex_1().min_w_0().min_h_0().child(body).child(
-                        div()
-                            .flex_shrink_0()
-                            .px_6()
-                            .pb_3()
-                            .child(self.connection_details(self.new_thread_note(), None)),
-                    ),
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(body)
+                        // The header and the sidebar name the project, machine, and branch.
+                        .child(self.idle_facts()),
                 )
             })
             .when(self.panel_is_open(), |el| el.child(self.review_panel(cx)))
+    }
+
+    /// The model a new thread starts with: the one fact Home says that the
+    /// header and the sidebar do not.
+    fn idle_facts(&self) -> impl IntoElement {
+        div()
+            .flex_shrink_0()
+            .px_6()
+            .pb_3()
+            .when_some(self.new_thread_note(), |el, note| {
+                el.child(
+                    div()
+                        .w_full()
+                        .max_w(px(super::CONTENT_WIDTH))
+                        .mx_auto()
+                        .px_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(rgb(colors().subtle))
+                        .child(a11y_text("idle-model-note", note)),
+                )
+            })
     }
 }

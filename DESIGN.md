@@ -213,7 +213,7 @@ apart. The second and third lines are indented 15, under the title.
 | --- | --- | --- |
 | 1 | The state mark, then the title in 12-point medium emphasis text, truncated | The state word in 11-point medium, in the state's colour, when the thread needs the person or waits in the queue |
 | 2 | A branch glyph and the branch in the code font, 11-point hint text. Drawn only when the client knows the thread's own branch: a thread in a worktree Plait created | — |
-| 3 | The harness mark at 11 and the model's name as the model picker shows it, 11-point hint text | The age of the last update, in the code font and the hint tone |
+| 3 | The harness mark at 11 and the model's name as the model picker shows it, 11-point hint text. Drawn only under Thread Models; otherwise the model, harness and age are in the card's hover text. A card for a thread on another machine keeps the line, without the model, for that machine's name | The age of the last update, in the code font and the hint tone |
 
 State mark and word, by thread state (`ThreadRowState`):
 
@@ -2272,10 +2272,13 @@ Views: Sidebar, Every thread, Home.
   a tooltip.
 - The Automations section shows only when there is an automation.
 - The sidebar toggle, `Find anything`, `Open project…`, and Settings draw
-  quietly; each has a key and a menu item.
+  quietly; each has a key and a menu item. They were already drawn so
+  (ghost tone, key hints only on hover or focus), and step 44 left them.
 - Every thread: its own `Find` and `New thread` go; the sidebar's do the
   same, and with the sidebar hidden the keys, the menus, and the palette do.
-- Home: the row of project, machine, branch, and model goes.
+- Home: the row of project, machine, and branch goes; the header and the
+  sidebar say them. `New threads use <model>` stays as one quiet line,
+  because nothing else on Home says the model.
 - **Done when** each thread in a sidebar with no automation is one line and the
   Automations section is absent, and with Thread Models on the model line
   returns; `Needs you` at zero carries no number; both
