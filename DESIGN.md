@@ -2751,6 +2751,29 @@ Views: none in particular; the words across the app and the guide.
   them on the control, in the menu, in Settings, and in the guide.
 - **Done when** the Words table lists the chosen words, and each place named
   above shows them on its control, in its menu, in Settings, and in the guide.
+- **Built.**
+  - **Three ideas, not one.** The survey found three where the step named one.
+    **Approvals** is when Pi asks before an edit or command: `Ask each time` or
+    `Automatic`, in Settings → New threads (the row is titled `Approvals`), on
+    a Pi thread's button and menu, on a Pi draft's chip, and on the automation
+    form's chip. They replace `Ask before actions`, `Auto-approve actions`,
+    `Approve each action`, `Automatic approval`, and the draft chip's `Ask` and
+    `Auto`; the older-host line says the same two words. The thread button's
+    accessible name is `Approvals: Ask each time`, and its menu and the two
+    draft and automation menus are named `Approvals`; none says `Run settings`
+    or `Permissions` for this idea any more.
+  - **Command policy.** Whether a project's commands run `Sandboxed` or
+    `Trusted` is the command policy everywhere; the strays (`Commands policy`
+    in the guide, `each project's settings` under the Settings row, `Policy has
+    not loaded`) now say so. `sandbox` stays where it names the mechanism.
+  - **Permissions.** The word is kept only for Codex's and Claude Code's own
+    modes, whose labels are the harness's. No Pi text says it, and no harness
+    text says approvals.
+  - **Busy checkout.** `Own worktree` and `Wait` in a thread and in a draft;
+    `Continue separately` is gone. The confirm step in a thread keeps
+    `Own worktree` and `Cancel`.
+  - **Words.** The rows for the shared design language are in the pull
+    request description.
 
 ### 53. The README
 

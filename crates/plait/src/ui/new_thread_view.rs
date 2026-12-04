@@ -299,7 +299,7 @@ impl Plait {
         Some(
             menu_chip(
                 "draft-permissions",
-                Some("Permissions"),
+                Some("Approvals"),
                 None,
                 value.into(),
                 draft_approval_tip(mode, self.draft.approval.is_some()).into(),
@@ -566,8 +566,8 @@ impl Plait {
             Some(ApprovalMode::Auto) => "draft-approval-auto",
         };
         let options = Options {
-            name: "Permissions".into(),
-            placeholder: "Choose how the new thread runs…".into(),
+            name: "Approvals".into(),
+            placeholder: "Choose how the new thread asks…".into(),
             empty: "No choices.".into(),
             initial: Some(initial.into()),
             mark: None,

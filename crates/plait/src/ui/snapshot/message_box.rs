@@ -157,7 +157,7 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
             assert!(frame.has_node(Role::Button, |n| {
                 n.label
                     .as_deref()
-                    .is_some_and(|l| l.starts_with("Run settings: "))
+                    .is_some_and(|l| l.starts_with("Approvals: "))
             }));
             assert!(frame.has_node(Role::Button, |n| n.label.as_deref() == Some("Send")));
             assert!(!frame.has_node(Role::Button, |n| n.label.as_deref() == Some("Stop")));
@@ -190,7 +190,7 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
             assert!(named(&[" / "]), "{suffix}: the saved model is named");
             // Whichever mode the next message uses, it is said in words.
             assert!(
-                named(&["Approve each action", "Automatic approval"]),
+                named(&["Ask each time", "Automatic"]),
                 "{suffix}: how actions are approved is named"
             );
             assert!(!frame.has_node(Role::Button, |n| {
@@ -265,7 +265,7 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
             assert!(frame.has_node(Role::Label, |n| {
                 n.value.as_deref().or(n.label.as_deref())
                     == Some(
-                        "This run asks before actions. Auto-approve actions applies from your next message.",
+                        "This run asks before actions. Automatic applies from your next message.",
                     )
             }));
         }
@@ -324,7 +324,7 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
             assert!(frame.has_node(Role::Button, |n| {
                 n.label
                     .as_deref()
-                    .is_some_and(|l| l.starts_with("Permissions: "))
+                    .is_some_and(|l| l.starts_with("Approvals: "))
             }));
         }
         #[cfg(not(debug_assertions))]

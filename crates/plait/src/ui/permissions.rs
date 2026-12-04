@@ -2,7 +2,7 @@
 //! them, in a menu. It stands alone so any row can place it: the caller says
 //! which harness, which mode is current, and what to do with a choice.
 //!
-//! Pi threads use Plait's own approvals instead; their run settings are in
+//! Pi threads use Plait's own approvals instead; their approvals are in
 //! `thread_controls`.
 
 use super::{

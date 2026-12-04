@@ -66,7 +66,7 @@ pub const TRUSTED_CONSEQUENCES: &[&str] = &[
     "Commands run as you, outside the sandbox, with full user access to your files, credentials, SSH agent, and keychain.",
     "They can use the network and write Git history: commit, reset, or push.",
     "They can change or delete files that were already modified before the run. Only the file tools keep protecting those.",
-    "With automatic approval, they run without a prompt.",
+    "With Approvals set to Automatic, they run without a prompt.",
 ];
 
 /// When the change applies, shown with the confirmation.
@@ -79,12 +79,12 @@ pub fn context_label(policy: Option<CommandPolicy>) -> &'static str {
 
 /// The explanation of the application's default for edits and commands.
 /// `ask`: each call waits for approval. It describes no one project: what a
-/// command can reach is each project's own setting, so it promises no sandbox.
+/// command can reach is each project's own command policy, so it promises no sandbox.
 pub fn approval_detail(ask: bool) -> &'static str {
     if ask {
         "Each edit and command waits for Allow once."
     } else {
-        "The agent edits files and runs commands without asking. What a command can reach is set in each project's settings. Applies from your next message."
+        "The agent edits files and runs commands without asking. What a command can reach is set by each project's command policy. Applies from your next message."
     }
 }
 
@@ -222,7 +222,7 @@ mod tests {
             assert!(idle_detail(true, policy).contains("waits for your approval"));
         }
         // Without asking, the default points at the project for what commands reach.
-        assert!(approval_detail(false).contains("each project's settings"));
+        assert!(approval_detail(false).contains("command policy"));
     }
 
     #[test]
@@ -252,7 +252,7 @@ mod tests {
             "network",
             "Git",
             "already modified",
-            "automatic approval",
+            "Automatic",
             "without a prompt",
         ] {
             assert!(all.contains(required), "{required}");

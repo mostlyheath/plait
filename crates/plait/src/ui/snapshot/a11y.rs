@@ -986,7 +986,7 @@ fn assert_admission_controls(harness: &mut Harness) {
             .protocol_version = 6;
     });
     let frame = steady_frame(harness, "admission-continuation");
-    for label in ["Continue separately", "Original thread"] {
+    for label in ["Own worktree", "Original thread"] {
         assert!(
             button_with(&frame, label, None),
             "continuation: missing {label:?}"
@@ -1156,7 +1156,7 @@ fn checkout_queue_states_remain_accessible_wide_and_narrow() {
         });
         let frame = steady_frame(&mut h, "stale-idle-summary");
         assert!(button_with(&frame, "Wait", None));
-        assert!(button_with(&frame, "Continue separately", None));
+        assert!(button_with(&frame, "Own worktree", None));
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }

@@ -89,7 +89,7 @@ Every scheduled run is a new turn in the automation's one thread, so the agent
 sees what it did last time and you read the results top to bottom. A run's
 message is marked as scheduled, with the time it was due. You can also type
 in the thread between runs to steer or ask about a result. Those turns are
-ordinary turns with the thread's normal approval mode. Long threads rely on
+ordinary turns with the thread's usual approvals or permissions. Long threads rely on
 each harness's own context compaction; Plait does not reset the conversation.
 
 ### A receipt and its turn
@@ -154,7 +154,7 @@ checks the host and warns when a duplicate is possible. Closing the form keeps
 the attempt: the next time the form opens on that machine, it offers it again.
 
 **Edit** on the automation's card opens the same form filled with what the
-host saved. Name, instructions, schedule, model, mode, permissions and
+host saved. Name, instructions, schedule, model, mode or approvals, and
 catch-up window can change. Where it works and its harness cannot, because the
 automation's thread is bound to both; to change them, make a new automation.
 **Save** replaces the definition, and the schedule continues from that moment.
@@ -173,7 +173,7 @@ long for the host to keep whole shows as text, without the button.
 ### When it needs you
 
 A run in progress pauses whenever it reaches something it may not do alone.
-That includes an approval in Ask mode, a call its sandbox refuses to allow
+That includes an approval under **Ask each time**, a call a Sandboxed command policy does not allow
 without approval, or a Codex or Claude Code permission request. The usual
 approval card appears in the automation's thread, and the thread shows in
 **Needs you** with an alert. Nothing is lost.
@@ -206,25 +206,25 @@ If the project or directory an automation works in has been moved or deleted,
 or its worktree is missing, the automation pauses. Its card says why, and the
 next run is not attempted until you fix the location and press **Resume**.
 
-## Permissions
+## What a run may do
 
 Saving an automation is your consent to its scheduled runs exactly as shown:
-its instructions, where it works, its harness, model and mode, and its
+its instructions, where it works, its harness, model, mode or approvals, and its
 schedule. Changing any of these is a new save, so you see the new version
 before it runs.
 
-- **Pi** runs use Automatic approval and the project's own command policy. If
-  the project uses the sandbox, it applies. Pi's file tools still refuse to
+- **Pi** runs use the **Approvals** chosen in the form (**Automatic** unless you change it) and the project's own command policy. If
+  the project is Sandboxed, the sandbox applies. Pi's file tools still refuse to
   change files that were already dirty.
 - **Codex and Claude Code** runs use the mode the automation names, under
-  their own rules. The form says plainly that Plait's approvals and sandbox do
-  not cover them.
+  their own rules. The form says plainly that Plait's approvals and command policy
+  do not cover them.
 - Scheduled runs never commit, push, create other worktrees, change
-  credentials or settings, or weaken a sandbox.
+  credentials or settings, or loosen a project's command policy.
 - A scheduled run cannot create or change automations. Only a turn you send in
   an ordinary Pi thread can draft one, and only **Create** schedules it.
 - The consent covers scheduled runs and **Run now** only. Turns you type in the
-  thread use the thread's normal approval mode.
+  thread use the thread's usual approvals or permissions.
 - **Pause** and **Delete** stop future runs. A run already in progress keeps
   going; stop it with the thread's Stop control.
 

@@ -829,9 +829,9 @@ Stop and shutdown revoke it. Answers after cancellation or consumption return
 
 Authorization and tool execution are separate. Argument limits, dirty-path and
 ignored-path protection, checked file helpers, and the command sandbox still
-apply in both modes. Automatic approval removes the prompt, not those checks.
+apply in both modes. Choosing Automatic removes the prompt, not those checks.
 Trusted is the default [command policy](#command-policy) and the sandbox is
-opt-in per checkout; approval mode never changes which policy a run uses.
+opt-in per checkout; Approvals never change which policy a run uses.
 
 A version 3 [queued input](#messages-during-a-run) is the only deferred start. The
 host saves its text and the approval mode its user submitted it with; that is a
@@ -1539,8 +1539,8 @@ configuration or checkout-identity change, and disappear after host restart. Set
 a server to fill them in. Startup failures and disconnected servers appear under
 Problems with a bounded, redacted stderr tail; other servers and the run continue.
 
-**Approval and containment.** Trusted projects follow the thread's Ask or Auto
-mode. Sandboxed projects always ask for each call, including in Auto mode. The
+**Approval and containment.** Trusted projects follow the thread's approvals, Ask each time
+or Automatic. Sandboxed projects always ask for each call, including under Automatic. The
 existing `command` approval kind reads **Use <tool> from <server>**, with only
 that call's arguments. Read-only annotations and other server hints cannot skip
 approval. Stop revokes a pending answer before any call is dispatched.

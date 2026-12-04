@@ -107,7 +107,7 @@ Plait's MCP OAuth connection and refresh support remain planned.
 Keep credentials in the user's private configuration, never in a repository,
 issue, prompt, or example committed to Git. Start read-only, verify the connected
 workspace and team, then read one known issue. Add write access only after the
-person chooses which operations are needed. Use Ask mode for the first write
+person chooses which operations are needed. Use Ask each time for the first write
 checks; changing Linear issues has effects outside the checkout and cannot be
 reversed by Plait's Undo.
 

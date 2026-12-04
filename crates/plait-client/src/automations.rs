@@ -808,7 +808,7 @@ pub fn action_checks(item: &AutomationItem, connected: bool, busy: bool) -> Acti
         }),
         edit_tip: blocked
             .or(not_editable)
-            .unwrap_or("Change the name, instructions, schedule, model or permissions."),
+            .unwrap_or("Change the name, instructions, schedule, model, approvals or permissions."),
         delete_tip: if !item.supported() {
             "This automation requires a newer client."
         } else if !connected {

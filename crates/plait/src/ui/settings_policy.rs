@@ -252,7 +252,7 @@ impl Plait {
                 el.child(settings::setting(
                     "Commands in this project",
                     current.map_or(
-                        "Policy has not loaded from the host.",
+                        "Command policy has not loaded from the host.",
                         CommandPolicy::meaning,
                     ),
                     choices,

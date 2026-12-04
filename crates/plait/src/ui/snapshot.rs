@@ -4310,7 +4310,7 @@ fn unknown_harness_thread_does_not_offer_pi_controls() {
         assert!(!frame.nodes.iter().any(|node| {
             node.label
                 .as_deref()
-                .is_some_and(|label| label.starts_with("Run settings:"))
+                .is_some_and(|label| label.starts_with("Approvals:"))
         }));
     }
     harness.update(|plait, window, cx| plait.open_thread_models(window, cx));
@@ -4964,7 +4964,7 @@ fn composer_v3_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         plait.set_thread_approval(id, Some(ApprovalMode::Ask), cx);
     });
     harness.update(|plait, window, cx| plait.open_run_settings(window, cx));
-    harness.capture(&format!("composer-v3-run-settings-{suffix}"));
+    harness.capture(&format!("composer-v3-approvals-{suffix}"));
     harness.update(|plait, window, cx| plait.close_overlay(true, window, cx));
     harness.change_snapshot(|snapshot| {
         snapshot.status = ThreadStatus::Running;
@@ -5619,7 +5619,7 @@ fn project_settings_open_for_the_chosen_project() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-/// A Pi thread's run-settings menu lists only that thread's approval choices.
+/// A Pi thread's approvals menu lists only that thread's approval choices.
 #[core::prelude::v1::test]
 fn the_thread_menu_lists_only_the_threads_approvals() {
     if !isolated("the_thread_menu_lists_only_the_threads_approvals") {
@@ -5643,7 +5643,7 @@ fn the_thread_menu_lists_only_the_threads_approvals() {
     let titles = shown(&mut harness);
     assert_eq!(titles.len(), 3, "{titles:?}");
     assert!(titles[0].starts_with("Use default ("), "{titles:?}");
-    assert_eq!(titles[1..], ["Ask before actions", "Auto-approve actions"]);
+    assert_eq!(titles[1..], ["Ask each time", "Automatic"]);
     drop(harness);
     std::fs::remove_dir_all(scratch).unwrap();
 }

@@ -933,7 +933,7 @@ fn discard_waits_for_a_creation_that_blocks_closing_its_tab() {
     h.update(|p, w, cx| p.open_draft(w, cx));
     wait_tabs(&mut h);
     h.type_draft("Still wanted");
-    // A busy thread's Continue separately holds the window's creation.
+    // A busy thread's Own worktree holds the window's creation.
     h.update(|p, w, cx| {
         p.host.creation.pending_create = Some(("continuation".into(), choice()));
         p.discard_draft(w, cx);
