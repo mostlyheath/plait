@@ -3,6 +3,14 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.90
+
+### Changed
+
+- In Changes, a Markdown file has one Open button, which opens it in Files in the view last used for that file, and Uncommitted no longer repeats the file count that the Changes tab shows.
+- The Automations section of the sidebar shows once you have an automation, and an open automation's header says only when the next run is. Edit and Delete move to the card's menu and the command palette, and the form no longer repeats the schedule or says nothing is scheduled until you press Create.
+- Diagnostics (Cmd-Shift-D) moved into View → Show, where a check mark shows it is on, and it now stays on across restarts.
+
 ## v0.1.0-preview.89
 
 ### Changed
