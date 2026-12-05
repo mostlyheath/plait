@@ -96,6 +96,36 @@ The updater compares the signed version, so each release needs a newer tag.
 Published tags and assets are not rewritten. A few earlier numbers have a tag
 and no release, from when tags were pushed by hand; they stay as they are.
 
+## Syncing the website's docs
+
+After a release is published, update the docs on the website (the
+`plait-site` repository) so they match that release. Sync them at the release
+tag, not `main`: `sync-docs` reads each file with `git show <commit>:<path>`
+from a plait checkout, so it publishes a committed revision, and each page
+records the commit it came from. No workflow in this repository runs these
+steps; a person does.
+
+1. **Fetch the tag.** In the plait checkout the site reads (`../plait` beside
+   `plait-site`, or the path in `PLAIT_DIR`), fetch tags so the release tag
+   exists there.
+2. **Check the page list.** `pages` in the site's `scripts/sync-docs.mjs` is a
+   fixed list of files. The Guide is now several pages: `docs/GUIDE.md` is an
+   index and the text is in `docs/guide/*.md`. When this was written, the list
+   named `docs/GUIDE.md` but none of the files in `docs/guide/`. Before you
+   sync a tag that has the split Guide, the list must name those pages, or the
+   site will publish only the Guide's index. Change the list in `plait-site`
+   first.
+3. **Sync at the tag.** In `plait-site`, run `npm run sync-docs -- <tag>`,
+   with the release's tag in place of `<tag>`. Without a tag it uses
+   `origin/main`, which can differ from what was released.
+4. **Commit** the synced files in `src/content/docs/`.
+5. **Deploy and push.** Run `npm run deploy` (`cf deploy`; run `cf auth login`
+   once first), then push the commit.
+
+The sync prints the first 12 characters of the commit it used. Check that they
+match the release's commit; each synced page's `commit` field holds the full
+hash.
+
 ## Update signing key
 
 Plait accepts only manifests signed by the key whose public half is
