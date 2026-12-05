@@ -950,8 +950,8 @@ another machine's rows updating as fast as the window's own.
 ## Automations — Planned (steps 31 to 33)
 
 Agreed on 2026-12-01 after a review of creating an automation and reading
-its runs. [Automations](docs/AUTOMATIONS.md) holds the behaviour and the
-host contract; these steps change presentation only.
+its runs. The Guide's [Automations](docs/guide/automations.md) holds the behaviour and
+[Automations](docs/AUTOMATIONS.md) the host contract; these steps change presentation only.
 
 ### Card — Built (step 31)
 
@@ -2053,7 +2053,7 @@ Documentation only: the two sections above, these steps, and the roadmap.
 ### 33. New automation form
 
 - The form in [New automation](#new-automation--partly-built-step-33).
-  Next-run times first, and built: [Automations](docs/AUTOMATIONS.md) has
+  Next-run times first, and built: the Guide's [Automations](docs/guide/automations.md) has
   promised them since the form was built. The order, the read-back, the
   suggested name and the machine in the header are built too.
 - **Tests:** next-run times against the host's schedule tests, across a
