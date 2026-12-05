@@ -1,4 +1,4 @@
-//! Desktop form modal for creating an automation (`docs/AUTOMATIONS.md` "Making one").
+//! Desktop form modal for creating an automation (`docs/guide/automations.md` "Making one").
 //!
 //! Opens from **New automation…** in the Automations sidebar section, from
 //! **Make automation from this thread** in a thread's `⋯` menu, or from the

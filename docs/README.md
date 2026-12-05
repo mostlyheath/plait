@@ -27,8 +27,6 @@
 - [Keyboard shortcuts](SHORTCUTS.md): the default bindings.
 - [Remote hosts](REMOTE.md): run a host on Linux and reach it over SSH or
   Tailscale.
-- [Automations](AUTOMATIONS.md): threads the host runs on a schedule, and
-  their host contract.
 - [How Plait works](WALKTHROUGH.md): what happens to a message, from the
   app to the host and back.
 
@@ -39,6 +37,9 @@
 - [Architecture](ARCHITECTURE.md): the app, the host, and how state flows
   between them.
 - [Host contract](HOST.md): the host's protocol, persistence, and safety rules.
+- [Automations design](AUTOMATIONS.md): the design and host contract for
+  automations. What a person sees is in the
+  [Guide](guide/automations.md).
 - [Design](../DESIGN.md): layout, interaction, tokens, and the order the design is built in.
 - [Releasing](RELEASING.md): how `main` becomes a signed preview.
 - [Verification](VERIFICATION.md): what the checks cover and what they do not.
