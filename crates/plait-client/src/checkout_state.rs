@@ -61,6 +61,10 @@ pub struct CommitLogData {
 pub struct CheckoutRepositoryData {
     pub path: PathBuf,
     pub snapshot: Load<Arc<Snapshot>>,
+    /// The last status read, kept while the next one runs so the branch and
+    /// the next Git step do not blink on each refresh. Cleared on `open` and
+    /// when a read fails.
+    pub(crate) previous: Option<Arc<Snapshot>>,
     /// Loaded on request and kept until the next refresh or checkout change.
     pub files: Load<Arc<git::FileList>>,
     pub(crate) epoch: u64,
@@ -97,6 +101,7 @@ impl CheckoutRepositoryData {
         Self {
             path,
             snapshot: Load::Empty,
+            previous: None,
             files: Load::Empty,
             epoch: 0,
             running: false,

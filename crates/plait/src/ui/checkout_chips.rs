@@ -178,10 +178,10 @@ impl Plait {
     pub(super) fn checkout_branch(&self) -> Option<(&str, bool)> {
         let checkout = self.visible_project_checkout();
         let worktree = self.lists().worktree(checkout);
+        // The last status stands in during a refresh, so the chip holds still.
         self.state
             .repository
-            .snapshot()
-            .ready()
+            .settled_snapshot()
             .filter(|snapshot| snapshot.root == *checkout && !snapshot.plain)
             .map(|snapshot| snapshot.branch.as_str())
             .or_else(|| worktree.map(|tree| tree.branch.as_str()))

@@ -1259,13 +1259,19 @@ impl Plait {
     fn current_git_step(&self) -> Option<(plait_client::git_step::GitStep, Option<&'static str>)> {
         use plait_client::git_step::{GitStep, next_git_step, sync};
         let repository = &self.state.repository;
-        let snapshot = repository.snapshot().ready()?;
+        // The last status stands in during a refresh, so the button holds
+        // still while files change; the staged count comes from the same read.
+        let snapshot = repository.settled_snapshot()?;
         if snapshot.plain || snapshot.root != *self.visible_project_checkout() {
             return None;
         }
         let (step, blocker) = next_git_step(
             snapshot.changes.len(),
-            repository.staged(),
+            snapshot
+                .changes
+                .iter()
+                .filter(|change| change.staged())
+                .count(),
             &sync(snapshot.named, snapshot.tracking.as_ref()),
         )?;
         let blocker = if step != GitStep::Commit && repository.write().busy() {
