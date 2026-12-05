@@ -2555,9 +2555,9 @@ versionless `list_threads_queue` and `watch_threads_queue`, accept
   the other commands in those states.
 - `revision` starts at 0, is stored, and advances whenever anything a list
   of the thread's agents would show changes: one is added, or its `state`,
-  `task`, `name`, `parent`, or `harness` changes, or `dropped` grows. It
-  does not advance for `doing` or the counts, and it advances when a
-  restart turns agents `unknown`.
+  `task`, `name`, `parent`, or `harness` changes, or `dropped` grows, or a
+  new run becomes the thread's latest. It does not advance for `doing` or
+  the counts, and it advances when a restart turns agents `unknown`.
 - A change to any of the three changes the summary, as its other fields
   do, and the list watch coalesces it as it does any change: it promises
   the latest numbers, not a frame for each change. What an agent is doing
