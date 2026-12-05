@@ -1101,20 +1101,22 @@ everywhere below:
 
 | Part | Drawn |
 | --- | --- |
-| Mark | A 7-point dot: blue and still while the agent is starting or running; hollow, in the faint tone, once it ended; coral when it failed. Never the running mark |
+| Mark | A 7-point dot: blue and still while the agent is starting or running; hollow, in the hint tone, once it ended or while it is paused; coral when it failed. Never the running mark |
 | Harness mark | Only when the host names a harness for the agent and it is not the thread's own: that harness's mark at 13 (11 on a sidebar card) in the hint tone, and the harness's name where the agent's name would be |
 | Name | What the harness calls this kind of agent (`Explore`), in main text at medium weight. Left out when not reported |
 | Task | One line in secondary text, truncated. For a command, the command in the code font |
-| State word | `Failed` in coral, `Stopped` in hint text. Running, finished, and an end that was never reported have no word |
+| State word | `Failed` in coral; `Stopped` and `Paused` in hint text. Running, finished, and an end that was never reported have no word |
 | Doing | While it runs: its latest step, a verb and a target in the code font, in hint text, as a work row reads. Only when reported |
 | Time | Once it ended: how long it ran, in the code font and the hint tone, when reported. Its step and token counts are drawn under Counts and Hints and are always in its hover text and accessible name |
 
 - **One running mark per region.** A running agent is a still dot, the
   [mark for one part of a task](https://github.com/mostlyheath/stillwater/blob/main/APPS.md#marks).
-  The running mark stays on the line that sums them: the turn's state line,
-  the thread's card, and, in the panel, the newest step of the open agent.
-  Several agents at once never make a row of running marks. Tool calls keep
-  the running mark they have today ([step 46](#46-conversation)).
+  The running mark stays on the line that sums them: the turn's state line
+  and the thread's card. In the panel it is on a step of the open agent
+  that is itself running, or on that agent's heading when the agent runs
+  and no step is known to. Several agents at once never make a row of
+  running marks. Tool calls keep the running mark they have today
+  ([step 46](#46-conversation)), so a region can show theirs as well.
 - **No end reported.** When the harness's process ended before saying how
   an agent ended (the run was stopped, or the host restarted), the agent
   has a hollow dot and no word. Its hover text and accessible name say `No
@@ -1150,6 +1152,12 @@ height never changes.
   of a running turn, where rows are arriving anyway.
 - A call that started several agents has one row for each, in the order
   they started.
+- An agent the host ties to no call has a row at the end of its turn's
+  work. An agent whose parent the desktop does not have yet is drawn
+  without the indent and moves under its parent when that arrives. No row
+  is made for a call the conversation does not have.
+- A row that is added, moved, or removed above what the person is reading
+  keeps what they are reading where it is.
 - A running agent's row stays out of the `N earlier steps` fold, which
   otherwise hides all but the latest five calls. An ended agent's row folds
   like any other.
@@ -1174,8 +1182,8 @@ the count and the list are also one step from where the eye already is.
   floating shadow: one row per agent of the turn, in the order they
   started, drawn as above, nested ones indented. The list goes away again
   and moves nothing.
-- Activating a row shows that agent: its row in the conversation, scrolled
-  into view and opened. Once [step 60](#the-agents-tab--step-60) is built
+- Activating a row shows that agent: its row in the conversation, when it
+  is loaded, scrolled into view and opened. Once [step 60](#the-agents-tab--step-60) is built
   it opens the panel on that agent.
 - When the end of the conversation is out of view, the header's `Working`
   pill carries the same words and opens the same list.
@@ -1197,8 +1205,9 @@ the count and the list are also one step from where the eye already is.
   Right Arrow on the focused card, lists the agents under the card's lines;
   Left Arrow closes the list. It is closed by default, and whether it is
   open is remembered per thread on the device.
-- **The lines.** One line per agent of the thread's latest turn, 11-point
-  hint text, indented 15 under the title: the mark, the harness mark if
+- **The lines.** One line per agent of the thread's latest turn, and per
+  agent still running from an earlier one, 11-point hint text, indented 15
+  under the title: the mark, the harness mark if
   any, the name, and the task, truncated. Activating a line opens the
   thread and shows that agent.
 - **Calm.** Opening the list is the person's action, so the card may grow
@@ -1206,7 +1215,10 @@ the count and the list are also one step from where the eye already is.
   - Lines are only added. An agent that ends keeps its line, with its ended
     mark. The list is cleared when the thread's next turn starts or when
     the person closes it.
-  - It is bounded: six lines, then `N more` in hint text.
+  - It is bounded: six lines, then `N more` in hint text. `N` includes
+    agents the host counted and could not record.
+  - A card that grows or clears above what the person is reading in the
+    sidebar keeps what they are reading where it is.
   - It never opens or closes by itself. A thread that starts ten agents
     while its card is closed shows only the count.
 - **Cost.** The thread list carries a count per thread and nothing else
@@ -1225,9 +1237,11 @@ the state line counts.
 - **Under it**, the selected agent: what it was asked, its latest steps as
   work rows, and its result or the harness's words about how it ended. For
   a command, only the command. While the selected agent runs, the one
-  running mark is on its newest step.
+  running mark for agents is on a step that is itself running, or on the
+  agent's heading when none is known to be.
 - **Opening it.** Show Agents in the View menu and the palette opens the
-  panel on this tab; so does a row of the state line's list. A row in the
+  panel on this tab; it is listed only while the open thread has an agent.
+  So does a row of the state line's list. A row in the
   conversation still opens in place.
 - It holds no transcript and no output of a command; both are separate
   questions ([More in the panel](#more-in-the-panel)).
@@ -3160,8 +3174,8 @@ cards.
   `main`.
 - **Done when** an agent appears while its call is still running and
   settles when it ends; an agent started by another is under it; several
-  running agents show one running mark in the conversation and one on the
-  card; a closed card never grows by itself; and a host without the report
+  running agents show one running mark for agents in the conversation and
+  one on the card, beside any a tool call has; a closed card never grows by itself; and a host without the report
   draws nothing new.
 
 ### 60. The Agents tab
@@ -3175,4 +3189,4 @@ Views: Panel.
   selected; a thread with no agents, where the tab is not listed.
 - **Done when** the tab is listed only for a thread with agents, selecting
   an agent shows what it was asked, its latest steps and its result, and
-  the panel shows one running mark.
+  the panel shows at most one running mark for agents.
