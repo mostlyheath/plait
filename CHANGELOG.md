@@ -3,6 +3,19 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.92
+
+### Changed
+
+- The machine now leads the thread header and the message box. The window no longer draws a tinted line along its top edge. The message box shows the machine as a tinted chip; in a draft with more than one saved machine it opens the machine picker.
+- The machine filter above the sidebar is gone. The sidebar lists only this window’s machine; choose All machines in the machine menu to list every machine’s threads, each marked with its machine.
+- Settings groups related controls into cards. In New threads, Pi’s card holds Approvals, and the Codex and Claude Code cards each hold Permissions.
+
+### Fixed
+
+- While an agent writes files, the branch under the message box and the Commit button in the header stay in place instead of flickering.
+- "Add to thread…" on a Linear issue adds the issue to the chosen thread's message box again. Before, nothing was added.
+
 ## v0.1.0-preview.91
 
 ### Changed
