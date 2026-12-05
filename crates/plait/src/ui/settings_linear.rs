@@ -577,10 +577,16 @@ impl Plait {
                         ))
                     })
                     .when(has_list, |el| el.child(rows))
-                    .children(notes.into_iter().flatten().enumerate().map(|(index, note)| {
-                        tag(("project-linear-team-note", index), note, colors().amber)
-                            .line_height(px(18.))
-                    }))
+                    .children(
+                        notes
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(index, note)| {
+                                tag(("project-linear-team-note", index), note, colors().amber)
+                                    .line_height(px(18.))
+                            }),
+                    )
                     .when_some(progress, |el, text| {
                         el.child(tag("project-linear-progress", text, colors().muted))
                     })

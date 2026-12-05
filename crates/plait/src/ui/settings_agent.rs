@@ -802,17 +802,15 @@ impl Plait {
             );
         }
         list.when(!all, |el| {
-            el.child(
-                row().child(
-                    button("mcp-show-all", format!("Show all {}", servers.len())).on_activate(
-                        cx,
-                        |this, _, cx| {
-                            this.project_agent_mut().expanded = true;
-                            cx.notify();
-                        },
-                    ),
+            el.child(row().child(
+                button("mcp-show-all", format!("Show all {}", servers.len())).on_activate(
+                    cx,
+                    |this, _, cx| {
+                        this.project_agent_mut().expanded = true;
+                        cx.notify();
+                    },
                 ),
-            )
+            ))
         })
     }
 
@@ -828,22 +826,23 @@ impl Plait {
         column()
             .gap_2()
             .child(section_label(
-                (ElementId::from("agent-list-heading"), SharedString::from(id)),
+                (
+                    ElementId::from("agent-list-heading"),
+                    SharedString::from(id),
+                ),
                 title,
             ))
             .child(self.rows(shown, cx))
             .when(!all, |el| {
-                el.child(
-                    row().child(
-                        button((id, usize::MAX), format!("Show all {}", rows.len())).on_activate(
-                            cx,
-                            |this, _, cx| {
-                                this.project_agent_mut().expanded = true;
-                                cx.notify();
-                            },
-                        ),
+                el.child(row().child(
+                    button((id, usize::MAX), format!("Show all {}", rows.len())).on_activate(
+                        cx,
+                        |this, _, cx| {
+                            this.project_agent_mut().expanded = true;
+                            cx.notify();
+                        },
                     ),
-                )
+                ))
             })
     }
 
