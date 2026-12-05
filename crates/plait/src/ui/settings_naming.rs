@@ -2,8 +2,8 @@
 use super::{
     Plait,
     commands::Command,
-    model_picker,
-    palette::{Options, Palette},
+    model_picker::{self, ModelPurpose},
+    palette::{Item, Options, Palette},
     settings,
     theme::*,
 };
@@ -78,7 +78,8 @@ impl Plait {
         );
     }
 
-    fn open_naming_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Signed-in models as naming choices, marking the saved one.
+    pub(super) fn naming_items(&self) -> Vec<Item> {
         let Some(status) = self
             .host
             .connection
@@ -86,7 +87,7 @@ impl Plait {
             .as_ref()
             .filter(|_| self.host.connection.connected)
         else {
-            return;
+            return Vec::new();
         };
         let selected = self
             .naming
@@ -94,7 +95,7 @@ impl Plait {
             .as_ref()
             .and_then(|value| value.model.as_ref());
         let epoch = self.host.connection.epoch;
-        let items = model_picker::picker_items(&status.models, &self.preferences.value, selected)
+        model_picker::picker_items(&status.models, &self.preferences.value, selected)
             .into_iter()
             .map(|mut item| {
                 if let Command::Model(choice) = item.command {
@@ -111,28 +112,33 @@ impl Plait {
                 }
                 item
             })
-            .collect();
-        let initial =
-            selected.map(|model| format!("{}\u{1f}{}", model.provider, model.model_id).into());
-        let palette = cx.new(|cx| {
-            Palette::new(
-                Options {
-                    name: "Thread naming model".into(),
-                    placeholder: "Find a naming model…".into(),
-                    empty: "Add a model in Settings → Providers.".into(),
-                    initial,
-                    mark: None,
-                    aside: None,
-                    note: Some(
-                        "Choosing a model enables naming for new threads on this host.".into(),
-                    ),
-                },
-                items,
-                window,
-                cx,
-            )
-        });
-        self.present(palette, None, window, cx);
+            .collect()
+    }
+
+    pub(super) fn open_naming_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.host.connection.connected || self.host.connection.status.is_none() {
+            return;
+        }
+        let initial = self
+            .naming
+            .saved
+            .as_ref()
+            .and_then(|value| value.model.as_ref())
+            .map(|model| format!("{}\u{1f}{}", model.provider, model.model_id).into());
+        let purpose = Some(ModelPurpose::NamingModel);
+        let options = Options {
+            name: "Thread naming model".into(),
+            placeholder: "Find a naming model…".into(),
+            empty: self.picker_empty(purpose).into(),
+            initial,
+            mark: None,
+            aside: None,
+            note: Some(NAMING_PICKER_NOTE.into()),
+        };
+        let items = self.naming_items();
+        let palette = cx.new(|cx| Palette::new(options, items, window, cx));
+        // A purpose lets `sync_picker` rebuild the rows as the host changes.
+        self.present(palette, purpose, window, cx);
     }
 
     /// The toggle and what is wrong with naming. The model is under Advanced.
@@ -246,6 +252,9 @@ impl Plait {
             .when_some(model, |el, choice| el.child(tag("naming-model-id", model_picker::model_label(choice), colors().muted)))
     }
 }
+
+pub(super) const NAMING_PICKER_NOTE: &str =
+    "Choosing a model enables naming for new threads on this host.";
 
 /// What naming sends and what it does when it fails.
 const NAMING_PRIVACY: &str = "Naming makes one extra model call. Only the first message text is sent, with no files, tools, or images. If naming fails, the prompt-based title stays; no other provider is used.";

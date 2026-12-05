@@ -815,7 +815,7 @@ impl Plait {
                 Some(ModelPurpose::Automation) => {
                     self.choose_automation_model(HarnessId::Pi, choice, cx)
                 }
-                None => {}
+                Some(ModelPurpose::NamingModel) | None => {}
             },
         }
     }

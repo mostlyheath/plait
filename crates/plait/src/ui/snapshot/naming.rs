@@ -90,3 +90,47 @@ fn a_naming_choice_from_another_host_does_not_save() {
         assert!(!p.naming.busy);
     });
 }
+
+#[core::prelude::v1::test]
+fn the_naming_picker_follows_the_catalog_while_open() {
+    if !isolated("naming::the_naming_picker_follows_the_catalog_while_open") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-naming-picker-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut harness = Harness::new(&repository, None, 900., 600.);
+    harness.connect(&repository, false);
+    // Signed in or out, as the host reports it after reading provider keys.
+    fn sign(p: &mut Plait, cx: &mut Context<Plait>, signed_in: bool) {
+        for model in &mut p.host.connection.status.as_mut().unwrap().models {
+            model.authenticated = signed_in;
+        }
+        p.host.connection.catalog_revision = p.host.connection.catalog_revision.wrapping_add(1);
+        p.sync_picker(cx);
+    }
+    fn listing(p: &Plait, cx: &mut Context<Plait>) -> (usize, String) {
+        let palette = p
+            .overlay
+            .as_ref()
+            .expect("open naming picker")
+            .palette
+            .read(cx);
+        (palette.shown().len(), palette.listing_status().0.to_owned())
+    }
+    harness.update(|p, window, cx| {
+        p.naming.sync(p.host.connection.epoch);
+        p.naming.saved = Some(Settings::default());
+        for model in &mut p.host.connection.status.as_mut().unwrap().models {
+            model.authenticated = false;
+        }
+        p.open_naming_models(window, cx);
+        let (rows, empty) = listing(p, cx);
+        assert_eq!(rows, 0);
+        assert_eq!(empty, "Add a model in Settings → Providers.");
+        sign(p, cx, true);
+        assert!(listing(p, cx).0 > 0, "a signed-in model is listed");
+        sign(p, cx, false);
+        assert_eq!(listing(p, cx).0, 0, "a signed-out model is removed");
+        p.close_overlay(true, window, cx);
+    });
+}

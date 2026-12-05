@@ -29,6 +29,8 @@ pub(super) enum ModelPurpose {
     ThreadModel,
     /// The new-automation form's model, from its chosen harness's list.
     Automation,
+    /// The model that names new threads, chosen in Settings → New threads.
+    NamingModel,
 }
 
 /// What an open picker's rows and footer were built from. When it changes,
@@ -45,6 +47,9 @@ pub(super) struct PickerStamp {
     favorites: u64,
     /// The harness list generation, so a new list or state shows at once.
     harnesses: u64,
+    /// The saved naming model and the connection it was read on.
+    naming: Option<ModelChoice>,
+    epoch: u64,
 }
 
 /// The identifier shown beside a model's display name.
@@ -165,6 +170,9 @@ impl Plait {
 
     /// Pi's catalog, or only the models of the harness the thread runs in.
     fn picker_items(&self, purpose: Option<ModelPurpose>) -> Vec<Item> {
+        if purpose == Some(ModelPurpose::NamingModel) {
+            return self.naming_items();
+        }
         let Some(status) = self
             .host
             .connection
@@ -200,6 +208,12 @@ impl Plait {
             message: self.host.connection.save_message.clone(),
             favorites: self.preferences.favorites_revision,
             harnesses: self.harnesses.generation,
+            naming: self
+                .naming
+                .saved
+                .as_ref()
+                .and_then(|value| value.model.clone()),
+            epoch: self.host.connection.epoch,
         }
     }
 
@@ -305,6 +319,9 @@ impl Plait {
     }
 
     fn picker_note(&self, purpose: Option<ModelPurpose>) -> Option<SharedString> {
+        if purpose == Some(ModelPurpose::NamingModel) {
+            return Some(super::settings_naming::NAMING_PICKER_NOTE.into());
+        }
         self.host
             .connection
             .status
@@ -317,8 +334,10 @@ impl Plait {
     }
 
     /// Why the picker has nothing to list. Only real host state is described.
-    fn picker_empty(&self, purpose: Option<ModelPurpose>) -> &'static str {
-        if self.host.connection.connecting {
+    pub(super) fn picker_empty(&self, purpose: Option<ModelPurpose>) -> &'static str {
+        if purpose == Some(ModelPurpose::NamingModel) && self.host.connection.connected {
+            "Add a model in Settings → Providers."
+        } else if self.host.connection.connecting {
             "Connecting to the local host…"
         } else if !self.host.connection.connected {
             "Not connected to the local host, so there is no model catalog. Reconnect from Settings (⌘,)."
@@ -375,6 +394,7 @@ impl Plait {
             }
             ModelPurpose::ThreadModel => ("Change thread model", "Search models for this thread…"),
             ModelPurpose::Automation => ("Model for the automation", "Search models…"),
+            ModelPurpose::NamingModel => ("Thread naming model", "Find a naming model…"),
         };
         let status = self
             .host
@@ -394,6 +414,7 @@ impl Plait {
             ModelPurpose::NewThread => drafted.as_ref(),
             ModelPurpose::DefaultModel => status.and_then(|status| status.default_model.as_ref()),
             ModelPurpose::Automation => automated.as_ref(),
+            ModelPurpose::NamingModel => None,
         };
         let harness = self.picker_harness(Some(purpose));
         let default = status.and_then(|status| {
@@ -622,6 +643,8 @@ mod tests {
             message: None,
             favorites: 1,
             harnesses: 0,
+            naming: None,
+            epoch: 0,
         };
         assert_eq!(stamp, stamp.clone());
         let mut changed = stamp.clone();
