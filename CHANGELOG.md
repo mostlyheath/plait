@@ -1,7 +1,9 @@
 # Changelog
 
-What changed in each Plait release, newest first. Notes for the next release
-wait in [changes/](changes/README.md) until a release collects them.
+What changed in each Plait release up to v0.1.0-preview.92, newest first.
+Later releases publish their notes on their
+[GitHub release page](https://github.com/mostlyheath/plait/releases), from the
+notes added to [changes/](changes/README.md) since the release before.
 
 ## v0.1.0-preview.92
 
