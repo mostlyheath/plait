@@ -692,7 +692,7 @@ impl Plait {
         let mut list = column().gap_3();
         for item in rows {
             let open = item.folder.clone();
-            let mut text = column().flex_1().min_w_0().gap(px(2.)).child(
+            let mut text = column().flex_1().min_w_0().gap(px(4.)).child(
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(if quiet { colors().muted } else { colors().text }))

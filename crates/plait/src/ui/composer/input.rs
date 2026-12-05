@@ -9,10 +9,10 @@ pub(super) const LINE_HEIGHT: f32 = 21.;
 /// Shown in an empty draft. It names the two triggers, so no line of key
 /// hints has to sit under the draft while nothing is running.
 pub(super) const PLACEHOLDER: &str = "Write a message · @ files · / commands";
-/// The draft grows up to 200 points high (including 18 points of vertical
+/// The draft grows up to 200 points high (including 20 points of vertical
 /// padding) before scrolling, while staying within a third of short windows.
 const MAX_DRAFT_HEIGHT: f32 = 200.;
-const DRAFT_VERTICAL_PADDING: f32 = 18.;
+const DRAFT_VERTICAL_PADDING: f32 = 20.;
 const MAX_ROW_LIMIT: usize = ((MAX_DRAFT_HEIGHT - DRAFT_VERTICAL_PADDING) / LINE_HEIGHT) as usize;
 /// The input never scrolls before it shows this many lines, however short the window.
 const MIN_ROW_LIMIT: usize = 4;

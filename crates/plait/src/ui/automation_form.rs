@@ -3009,7 +3009,7 @@ impl Plait {
                 row()
                     .flex_shrink_0()
                     .px(px(24.))
-                    .py(px(14.))
+                    .py(px(16.))
                     .gap_3()
                     .border_b_1()
                     .border_color(rgb(palette.border))
@@ -3017,7 +3017,7 @@ impl Plait {
                         column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .child(
                                 row()
                                     .gap_2()
@@ -3073,11 +3073,11 @@ impl Plait {
                     .min_h_0()
                     .px(px(24.))
                     .py(px(16.))
-                    .gap(px(14.))
+                    .gap(px(16.))
                     // 1. Instructions
                     .child(
                         column()
-                            .gap(px(5.))
+                            .gap(px(4.))
                             .child(field_label("automation-instructions-label", "Instructions"))
                             .child(
                                 div()
@@ -3106,7 +3106,7 @@ impl Plait {
                     // 2. When
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .child(
                                 row()
                                     .justify_between()
@@ -3169,7 +3169,7 @@ impl Plait {
                             .when_some(schedule_preview, |el, preview| {
                                 el.child(
                                     row()
-                                        .gap(px(5.))
+                                        .gap(px(4.))
                                         .child(
                                             icon("clock")
                                                 .size(px(12.))
@@ -3189,13 +3189,13 @@ impl Plait {
                                         format!("Next: {}", times.join(" · ")),
                                         palette.subtle,
                                     )
-                                    .pl(px(17.)),
+                                    .pl(px(16.)),
                                     Upcoming::Past => tag(
                                         "automation-next-runs",
                                         "That time has passed, so this would not run.",
                                         palette.amber,
                                     )
-                                    .pl(px(17.)),
+                                    .pl(px(16.)),
                                 })
                             })
                             .when_some(schedule_days_error, |el, error| {
@@ -3211,7 +3211,7 @@ impl Plait {
                     // 3. Where
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .child(
                                 row()
                                     .justify_between()
@@ -3324,7 +3324,7 @@ impl Plait {
                     // 4. Agent
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .child(field_label("automation-agent-label", "Agent"))
                             .child(
                                 row()
@@ -3412,9 +3412,9 @@ impl Plait {
                     // 5. The name
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .px(px(12.))
-                            .py(px(10.))
+                            .py(px(8.))
                             .rounded(px(ITEM_CORNER))
                             .border_1()
                             .border_color(rgb(palette.border))

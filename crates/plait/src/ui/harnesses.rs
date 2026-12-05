@@ -1026,7 +1026,7 @@ impl Plait {
         let mut text = column()
             .flex_1()
             .min_w_0()
-            .gap(px(2.))
+            .gap(px(4.))
             .child(div().flex_none().child(header));
         if let Some(version) = &harness.installable {
             text = text.child(

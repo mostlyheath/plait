@@ -275,7 +275,7 @@ impl Plait {
                 .h(px(46.))
                 .flex_shrink_0()
                 .px_3()
-                .gap(px(6.))
+                .gap(px(8.))
                 .border_b_1()
                 .border_color(rgb(colors().border))
                 .child(
@@ -313,7 +313,7 @@ impl Plait {
                         tag(id, format!("{count} {suffix}"), color)
                             .rounded_full()
                             .bg(rgba((color << 8) | 0x24))
-                            .px(px(7.))
+                            .px(px(6.))
                             .py(px(2.))
                             .whitespace_nowrap()
                     }),
@@ -490,7 +490,7 @@ impl Plait {
                 el.child(
                     row()
                         .h(px(22.))
-                        .gap(px(5.))
+                        .gap(px(4.))
                         .border_t_1()
                         .border_color(rgb(palette.border))
                         .text_size(px(11.))

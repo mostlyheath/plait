@@ -160,7 +160,7 @@ fn block(block: &Block, key: &str, picture: &dyn Fn(&str) -> Picture) -> AnyElem
                     div()
                         .flex_shrink_0()
                         .min_w(px(LIST_STEP))
-                        .pr(px(6.))
+                        .pr(px(4.))
                         .text_size(px(BODY_SIZE))
                         .line_height(px(BODY_LINE))
                         .text_color(rgb(colors().muted))

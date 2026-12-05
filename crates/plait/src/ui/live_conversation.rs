@@ -918,12 +918,12 @@ impl Plait {
             .w_full()
             .min_w_0()
             .h(px(32.))
-            .px(px(10.))
+            .px(px(8.))
             .rounded(px(CONTROL_CORNER))
             .text_size(px(12.))
             .text_color(rgb(colors().subtle))
             .justify_between()
-            .gap(px(9.))
+            .gap(px(8.))
             .when(cfg!(test), |el| {
                 let mut context = KeyContext::default();
                 context.set("folded-turn", turn_id.to_owned());
@@ -935,7 +935,7 @@ impl Plait {
                 row()
                     .min_w_0()
                     .flex_1()
-                    .gap(px(9.))
+                    .gap(px(8.))
                     .child(icon("right"))
                     .child(div().min_w_0().truncate().text_size(px(12.)).child(preview)),
             )
@@ -1640,8 +1640,8 @@ impl Plait {
                         .audited()
                         .max_h(px(140.))
                         .overflow_y_scroll()
-                        .px(px(11.))
-                        .py(px(9.))
+                        .px(px(12.))
+                        .py(px(8.))
                         .rounded(px(CONTROL_CORNER))
                         .bg(rgb(colors().rail))
                         .border_1()

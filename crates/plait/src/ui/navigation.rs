@@ -264,7 +264,7 @@ pub(super) fn anchored_row_menu(panel: Div) -> AnyElement {
 pub(super) fn card_detail_line() -> Div {
     row()
         .pl(px(15.))
-        .gap(px(5.))
+        .gap(px(4.))
         .line_height(px(14.))
         .text_size(px(11.))
         .text_color(rgb(colors().subtle))
@@ -1996,7 +1996,7 @@ impl Plait {
             .flex_shrink_0()
             .px_2()
             .pb_1()
-            .gap(px(1.))
+            .gap(px(4.))
             .child(
                 self.shortcut_row(
                     "new-local-thread",
@@ -2209,7 +2209,7 @@ impl Plait {
 /// The sidebar's top strip, which moves the window and holds its toggle.
 const TOP_STRIP: f32 = 44.;
 const SWITCHER_HEIGHT: f32 = 30.;
-const SWITCHER_GAP: f32 = 6.;
+const SWITCHER_GAP: f32 = 8.;
 /// Where the machine menu opens: just under the switcher.
 pub(super) const MACHINE_MENU_TOP: f32 = TOP_STRIP + SWITCHER_HEIGHT + 4.;
 

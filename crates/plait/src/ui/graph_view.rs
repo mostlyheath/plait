@@ -857,7 +857,7 @@ impl Plait {
             .child(
                 row()
                     .h(px(16.))
-                    .gap(px(5.))
+                    .gap(px(4.))
                     .child(graph_state_mark(
                         &state,
                         state_color,

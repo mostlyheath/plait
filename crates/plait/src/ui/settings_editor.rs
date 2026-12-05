@@ -298,7 +298,7 @@ impl Plait {
         let control = column()
             .w(px(300.))
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap(px(8.))
             // At the right edge, as every other setting's control is.
             .child(choices.self_end())
             .when_some(custom, |el, field| {

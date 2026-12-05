@@ -77,7 +77,7 @@ fn card_menu_id(id: &str) -> String {
 fn detail_line() -> Div {
     row()
         .pl(px(15.))
-        .gap(px(5.))
+        .gap(px(4.))
         .line_height(px(14.))
         .text_size(px(11.))
         .text_color(rgb(colors().subtle))
@@ -1313,7 +1313,7 @@ impl Plait {
             el.h(px(22.))
                 .w_full()
                 .px(px(4.))
-                .gap(px(10.))
+                .gap(px(8.))
                 .text_size(px(11.))
                 .child(
                     div()
@@ -1429,7 +1429,7 @@ impl Plait {
                                 .w_full()
                                 .flex_wrap()
                                 .gap_x(px(8.))
-                                .gap_y(px(6.))
+                                .gap_y(px(4.))
                                 .child(
                                     row()
                                         .flex_1()
@@ -1527,7 +1527,7 @@ impl Plait {
                                     .w_full()
                                     .flex_wrap()
                                     .gap_2()
-                                    .pt(px(2.))
+                                    .pt(px(4.))
                                     .child(
                                         div()
                                             .flex_1()

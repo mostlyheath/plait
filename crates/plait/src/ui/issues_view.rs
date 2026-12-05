@@ -1704,7 +1704,7 @@ impl Plait {
                     .min_h_0()
                     .min_w_0()
                     .overflow_y_scroll()
-                    .gap_px()
+                    .gap_1()
                     .children(rows)
                     .when(empty, |el| {
                         el.child(tag(

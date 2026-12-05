@@ -391,9 +391,9 @@ impl Plait {
             .justify_between()
             .gap_x_2()
             .pl(px(8.))
-            .pr(px(6.))
+            .pr(px(8.))
             .pt(px(4.))
-            .pb(px(6.))
+            .pb(px(8.))
             .text_size(px(12.))
             .text_color(rgb(colors().muted))
             .child(left_controls)
@@ -830,7 +830,7 @@ impl Plait {
             stack = stack.child(
                 row()
                     .h(px(ROW_HEIGHT))
-                    .px(px(9.))
+                    .px(px(8.))
                     .gap_2()
                     .w_full()
                     .min_w_0()
@@ -856,7 +856,7 @@ impl Plait {
                                 "Edit",
                             )
                             .h(px(22.))
-                            .px(px(7.))
+                            .px(px(6.))
                             .rounded(px(ITEM_CORNER))
                             .aria_label("Cancel queued message into draft")
                             .disabled(cancelling || !self.host.connection.connected)
@@ -878,7 +878,7 @@ impl Plait {
                             },
                         )
                         .h(px(22.))
-                        .px(px(7.))
+                        .px(px(6.))
                         .rounded(px(ITEM_CORNER))
                         .aria_label("Cancel queued message")
                         .disabled(cancelling || !self.host.connection.connected)
@@ -900,7 +900,7 @@ impl Plait {
             stack = stack.child(
                 row()
                     .h(px(ROW_HEIGHT))
-                    .px(px(9.))
+                    .px(px(8.))
                     .gap_2()
                     .w_full()
                     .min_w_0()
@@ -919,7 +919,7 @@ impl Plait {
                             },
                         )
                         .h(px(22.))
-                        .px(px(7.))
+                        .px(px(6.))
                         .rounded(px(ITEM_CORNER))
                         .text_color(rgb(if sending {
                             colors().blue
@@ -949,7 +949,7 @@ impl Plait {
                             "Retry safely",
                         )
                         .h(px(22.))
-                        .px(px(7.))
+                        .px(px(6.))
                         .rounded(px(ITEM_CORNER))
                         .aria_description(detail.to_owned())
                         .disabled(
@@ -1308,7 +1308,7 @@ fn box_control(control: Control) -> Control {
     control
         .h(px(24.))
         .rounded(px(ITEM_CORNER))
-        .px(px(7.))
+        .px(px(6.))
         .font_weight(FontWeight::NORMAL)
 }
 

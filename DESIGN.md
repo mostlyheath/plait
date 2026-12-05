@@ -1238,7 +1238,7 @@ the floors do today.
 | Segmented control | a track in the navigation fill with a border; segments 22 high |
 | Key hints | 17 high, 4 corners, 10.5-point code font, on the hover fill |
 | Dots | 7; 9 where a card or bar names the state |
-| Spacing | a 4-point base |
+| Spacing | Gaps, padding, and margins are 4, 8, 12, 16, 24, or 32; inside a control 2 and 6 are also allowed; space inside a group is at least one step smaller than the space around it |
 
 The shared control currently draws a hollow 1.5-point blue inset outline on
 keyboard focus. The specified 1-point exterior gap awaits native review

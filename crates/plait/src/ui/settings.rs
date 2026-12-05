@@ -92,8 +92,8 @@ pub(super) fn framed(column: Div) -> Div {
         .flex()
         .flex_1()
         .min_h_0()
-        .px(px(30.))
-        .pb_5()
+        .px(px(32.))
+        .pb_6()
         .child(column)
 }
 
@@ -218,7 +218,7 @@ pub(super) fn setting(
             column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap(px(4.))
                 .child(
                     div()
                         .text_size(px(TYPE_CONTROL_SIZE))
