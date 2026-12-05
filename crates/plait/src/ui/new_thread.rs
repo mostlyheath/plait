@@ -119,6 +119,15 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let open = self.project_draft(checkout, None);
+        self.open_tab_target(open, window, cx);
+    }
+
+    pub(super) fn project_draft(
+        &self,
+        checkout: std::path::PathBuf,
+        issue: Option<super::issues_view::IssueDraft>,
+    ) -> super::tab_lifecycle::OpenTab {
         let root = if !self.host_workspace.checkout_carried
             && self.project_of(&self.host.creation.checkout) == checkout
         {
@@ -126,14 +135,7 @@ impl Plait {
         } else {
             checkout
         };
-        self.open_tab_target(
-            plait_client::tabs::TabTarget::Draft {
-                id: plait_client::host_state::request_id(),
-                checkout: self.tab_checkout(root),
-            },
-            window,
-            cx,
-        );
+        super::tab_lifecycle::OpenTab::draft(self.tab_checkout(root), issue)
     }
 
     fn draft_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Composer> {

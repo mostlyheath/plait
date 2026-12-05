@@ -12,11 +12,59 @@ static RECORD: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 pub(super) enum Intent {
-    Open(TabTarget),
+    Open(OpenTab),
     Activate(TabId),
     Close(TabId),
     Navigate(TabNavigation),
 }
+/// The initial draft travels with the request through checkout verification and
+/// the previous tab's save. A refused or superseded request drops both.
+#[derive(Clone)]
+pub(super) struct OpenTab {
+    pub target: TabTarget,
+    issue: Option<Box<super::issues_view::IssueDraft>>,
+}
+
+impl From<TabTarget> for OpenTab {
+    fn from(target: TabTarget) -> Self {
+        Self {
+            target,
+            issue: None,
+        }
+    }
+}
+
+impl OpenTab {
+    pub(super) fn draft(
+        checkout: plait_client::tabs::CheckoutKey,
+        issue: Option<super::issues_view::IssueDraft>,
+    ) -> Self {
+        Self {
+            target: TabTarget::Draft {
+                id: plait_client::host_state::request_id(),
+                checkout,
+            },
+            issue: issue.map(Box::new),
+        }
+    }
+
+    fn open(
+        self,
+        app: &mut Plait,
+        connection: Option<u64>,
+    ) -> Result<(), plait_client::tabs::TabError> {
+        let seed = match (&self.target, self.issue) {
+            (TabTarget::Draft { id, .. }, Some(issue)) => Some((id.clone(), issue)),
+            _ => None,
+        };
+        app.tabs.model.open(self.target, connection)?;
+        if let Some((id, issue)) = seed {
+            app.seed_issue_draft(id, *issue);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum EditorRecord {
     Memory(Box<ParkedEditor>),
@@ -54,8 +102,8 @@ impl Lifecycle {
             update(target);
         }
         for intent in &mut self.pending {
-            if let Intent::Open(target) = intent {
-                update(target);
+            if let Intent::Open(open) = intent {
+                update(&mut open.target);
             }
         }
     }
@@ -67,8 +115,8 @@ impl Lifecycle {
         checkouts: &[plait_client::tabs::CheckoutKey],
     ) {
         for intent in &mut self.pending {
-            if let Intent::Open(target) = intent {
-                let checkout = match target {
+            if let Intent::Open(open) = intent {
+                let checkout = match &mut open.target {
                     TabTarget::Existing { checkout, .. }
                     | TabTarget::Draft { checkout, .. }
                     | TabTarget::Worktrees { checkout }
@@ -102,7 +150,7 @@ impl Plait {
         }
         if self.host.creation.creating || self.host.creation.pending_create.is_some() {
             let same_checkout = match &intent {
-                Intent::Open(target) => target.checkout().root == self.host.creation.checkout,
+                Intent::Open(open) => open.target.checkout().root == self.host.creation.checkout,
                 Intent::Activate(id) => self.tabs.model.get(*id).is_some_and(|t| {
                     t.session().target().checkout().root == self.host.creation.checkout
                 }),
@@ -129,12 +177,12 @@ impl Plait {
         let unchanged = match &intent {
             Intent::Close(id) => self.tabs.model.active() != Some(*id),
             Intent::Activate(id) => self.tabs.model.active() == Some(*id),
-            Intent::Open(target) => self
+            Intent::Open(open) => self
                 .tabs
                 .model
                 .active()
                 .and_then(|id| self.tabs.model.get(id))
-                .is_some_and(|tab| tab.session().target() == target),
+                .is_some_and(|tab| tab.session().target() == &open.target),
             Intent::Navigate(_) => false,
         };
         if unchanged {
@@ -323,7 +371,7 @@ impl Plait {
             .collect();
         let graph_supported = self.graph_supported();
         let result = match intent {
-            Intent::Open(target) => self.tabs.model.open(target, connection).map(|_| ()),
+            Intent::Open(open) => open.open(self, connection),
             Intent::Activate(id) => self.tabs.model.activate(id),
             Intent::Close(id) => {
                 let nonempty = self.tabs.model.get(id).is_some_and(|tab| {

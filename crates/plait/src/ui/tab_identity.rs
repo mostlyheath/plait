@@ -501,12 +501,14 @@ impl Plait {
 
     pub(super) fn open_tab_target(
         &mut self,
-        mut target: TabTarget,
+        open: impl Into<super::tab_lifecycle::OpenTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut open = open.into();
+        let target = &open.target;
         if (!self.tabs.identity.verified && !target.is_worktrees()) || cfg!(test) {
-            self.request_tab(Intent::Open(target), window, cx);
+            self.request_tab(Intent::Open(open), window, cx);
             return;
         }
         self.tabs.identity.opening += 1;
@@ -551,7 +553,7 @@ impl Plait {
                 {
                     return;
                 }
-                let checkout = match &mut target {
+                let checkout = match &mut open.target {
                     TabTarget::Existing { checkout, .. }
                     | TabTarget::Draft { checkout, .. }
                     | TabTarget::Worktrees { checkout }
@@ -566,7 +568,7 @@ impl Plait {
                         .checkouts
                         .insert(checkout.root.clone(), directory);
                 }
-                this.request_tab(Intent::Open(target), window, cx);
+                this.request_tab(Intent::Open(open), window, cx);
             });
         })
         .detach();
