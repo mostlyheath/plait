@@ -86,6 +86,14 @@ for evidence and limits.
   **Open in Sidelit** handoff. Rendered Markdown is built. The design and
   host contract are agreed; see [Documents](DOCUMENTS.md).
 
+- Show the agents a thread starts, as they start: each agent or background
+  command the thread's harness reports, with what it is, whether it is
+  still running, and what it is doing. Agreed on 2026-12-05
+  ([#353](https://github.com/mostlyheath/plait/issues/353)); see
+  [Agents a thread starts](#harnesses-and-tools), the
+  [design](../DESIGN.md#agents--planned-steps-59-and-60), steps 59 and 60,
+  and the [host contract](HOST.md#agents-a-thread-starts). Not built.
+
 ### Later
 
 - Decide whether runs survive a host restart, after v0.1.0. Detached Pi
@@ -243,6 +251,24 @@ permission and sandbox modes, which the UI must identify accurately. The host
 stores translated events and never replays interrupted work. Agree capability,
 protocol, and version checks before adding an adapter.
 
+**Agents a thread starts (agreed).** The owner agreed this change to the
+host contract and to stored state on 2026-12-05, for
+[#353](https://github.com/mostlyheath/plait/issues/353). The host reports,
+read-only, the agents a thread's harness starts and the commands it leaves
+running in the background: a kind, a state, a task, and whatever else the
+harness reported. Plait starts, steers, and stops none of them and adds no
+orchestration. The desktop draws only what was reported and never infers a
+state, a model, or progress. The host keeps each agent with the thread's
+conversation; one whose end was never reported stays unknown and is not
+run again. The additions are opt-in under a capability, with no new
+protocol version, so older clients and hosts keep their reply shapes and a
+thread on an older host looks as it does today. The report's shape names
+no harness; only the Claude Code adapter fills it in the first build, and
+Codex, Pi, and ACP need their own agreement. A command is matched to a
+harness only by its program's name. An agent's whole transcript and a
+command's output are not part of it. See
+[Host](HOST.md#agents-a-thread-starts).
+
 Pi discovers skills, instructions, templates, and configured MCP tools.
 Project resources require trust; changed MCP configurations require renewed
 enablement. Sandboxed projects require approval for every MCP call. Approval
@@ -309,8 +335,6 @@ an older host shows no such controls.
   thread's branch, when its run started, totals of what it changed, what it
   is doing, and its pending approval. Send when a turn started and finished
   with its record. See the [design](../DESIGN.md#needs-agreement).
-- Report, read-only, the agents a thread's harness starts itself. Plait
-  starts none and adds no orchestration.
 - Read provider limits and reset times, and say so when a limit ends a run.
 - Read pull-request and remote check state for a pushed branch.
 
