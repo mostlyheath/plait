@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""Collect change notes into CHANGELOG.md and read a release's section.
+"""Check change notes and write a release's notes from them.
 
 Each pull request with a change people will notice adds one file to
 `changes/`, so parallel pull requests never edit the same lines. Its first
 line is a category (Added, Changed, Fixed or Removed), and the rest is the
 note, in plain words for someone using Plait.
 
-`changelog.py collect <tag>` moves every note into a new section at the top
-of CHANGELOG.md and deletes the note files. A release-prep pull request runs
-it. `changelog.py section <tag>` prints that section for the release notes,
-and fails if the section is missing or any notes still await collection.
+A note belongs to the first release after the commit that added it. Notes
+stay in `changes/` after they ship: the release tags decide which release
+each one belongs to, so a release needs no commit of its own and `main`
+changes only through pull requests.
+
+`changelog.py check` validates every note; pull requests run it.
+`changelog.py notes <tag> <previous>` prints the notes added since the
+`previous` tag (empty for the first release) for the release `tag`. A preview
+with no new notes is refused, so each one says what changed; a final release
+with none promotes the last preview and says so.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CATEGORIES = ("Added", "Changed", "Fixed", "Removed")
-HEADER = "# Changelog\n\nWhat changed in each Plait release, newest first.\n"
 TAG = re.compile(r"^v\d+\.\d+\.\d+(-preview\.\d+)?$")
 
 
@@ -39,72 +45,74 @@ def parse_note(path):
     return category, text
 
 
-def notes(directory):
+def note_files(directory):
     """Every note file except the README, in a stable order."""
-    files = sorted(p for p in directory.glob("*.md") if p.name != "README.md")
-    return [(path, *parse_note(path)) for path in files]
+    return sorted(p for p in directory.glob("*.md") if p.name != "README.md")
 
 
-def render(tag, entries):
-    lines = [f"## {tag}", ""]
+def git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def added_since(previous, root=ROOT):
+    """Note files added after the `previous` tag and still present at HEAD.
+
+    With `--no-renames` a renamed note counts as added, so renaming a shipped
+    note ships it again; edits in place do not.
+    """
+    if previous:
+        try:
+            git(root, "rev-parse", "--verify", "--quiet", f"{previous}^{{commit}}")
+        except subprocess.CalledProcessError as error:
+            raise Invalid(f"tag {previous} is not in this checkout; fetch tags first") from error
+        names = git(
+            root, "diff", "--no-renames", "--diff-filter=A", "--name-only",
+            previous, "HEAD", "--", "changes/",
+        ).splitlines()
+    else:
+        names = [str(p.relative_to(root)) for p in note_files(root / "changes")]
+    paths = [root / name for name in names if name.endswith(".md")]
+    return sorted(p for p in paths if p.name != "README.md" and p.exists())
+
+
+def render(entries):
+    lines = []
     for category in CATEGORIES:
-        items = [text for _, kind, text in entries if kind == category]
+        items = [text for kind, text in entries if kind == category]
         if items:
             lines += [f"### {category}", ""] + [f"- {item}" for item in items] + [""]
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
 
 
-def sections(text):
-    """Map each `## <tag>` heading to its body, keeping the preamble apart."""
-    parts = re.split(r"(?m)^## ", text)
-    found = {}
-    for part in parts[1:]:
-        heading, _, body = part.partition("\n")
-        found[heading.strip()] = body.strip()
-    return parts[0], found
-
-
-def collect(tag, root=ROOT):
+def notes(tag, previous, root=ROOT):
     if not TAG.match(tag):
         raise Invalid(f"not a release tag: {tag}")
-    directory = root / "changes"
-    entries = notes(directory)
-    if not entries:
-        raise Invalid("no change notes to collect in changes/")
-    changelog = root / "CHANGELOG.md"
-    current = changelog.read_text(encoding="utf-8") if changelog.exists() else HEADER
-    preamble, existing = sections(current)
-    if tag in existing:
-        raise Invalid(f"CHANGELOG.md already has a section for {tag}")
-    rest = current[len(preamble):]
-    changelog.write_text(preamble.rstrip() + "\n\n" + render(tag, entries) + "\n" + rest, encoding="utf-8")
-    for path, _, _ in entries:
-        path.unlink()
-    return len(entries)
+    entries = [parse_note(path) for path in added_since(previous, root)]
+    if entries:
+        return render(entries)
+    if "-preview." in tag:
+        raise Invalid(f"no change notes were added since {previous or 'the start'}; add one to changes/")
+    return f"Everything in {previous}, now as the release." if previous else "The first release."
 
 
-def section(tag, root=ROOT):
-    changelog = root / "CHANGELOG.md"
-    if not changelog.exists():
-        raise Invalid("CHANGELOG.md is missing")
-    _, found = sections(changelog.read_text(encoding="utf-8"))
-    body = found.get(tag)
-    if not body:
-        raise Invalid(f"CHANGELOG.md has no section for {tag}; run the release-prep step first")
-    if notes(root / "changes"):
-        raise Invalid(f"add the outstanding change notes to the {tag} section before releasing")
-    return body
+def check(root=ROOT):
+    files = note_files(root / "changes")
+    for path in files:
+        parse_note(path)
+    return len(files)
 
 
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("collect", "section"):
-        print("usage: changelog.py collect|section <tag>", file=sys.stderr)
-        return 2
     try:
-        if argv[1] == "collect":
-            print(f"Collected {collect(argv[2])} notes into CHANGELOG.md")
+        if argv[1:2] == ["check"] and len(argv) == 2:
+            print(f"{check()} change notes are valid")
+        elif argv[1:2] == ["notes"] and len(argv) in (3, 4):
+            print(notes(argv[2], argv[3] if len(argv) == 4 else ""))
         else:
-            print(section(argv[2]))
+            print("usage: changelog.py check | notes <tag> [<previous tag>]", file=sys.stderr)
+            return 2
     except Invalid as error:
         print(f"changelog: {error}", file=sys.stderr)
         return 1

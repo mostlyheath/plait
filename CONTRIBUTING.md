@@ -56,8 +56,8 @@ not replay interrupted effects.
   a pull request with passing checks; a merge publishes nothing, and a person
   starts each release. See [Releasing](docs/RELEASING.md).
 - A change a person using Plait will notice adds a one-line note to
-  [`changes/`](changes/README.md). Releases publish those notes as the
-  changelog.
+  [`changes/`](changes/README.md). Each release publishes the notes
+  added since the previous one.
 - Describe the change, checks, results, and remaining verification limits;
   include screenshots for UI changes. Keep credentials, private transcripts,
   local settings, and build output out of Git.
