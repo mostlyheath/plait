@@ -566,12 +566,7 @@ impl Plait {
     }
 
     pub(super) fn provider_form(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = column()
-            .gap_3()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(colors().border));
+        let mut panel = column().gap_3();
         let enabled = !self.providers.busy && self.host.connection.connected;
         match self.providers.form.as_ref() {
             Some(Form::Key { provider, field }) => {
@@ -782,7 +777,7 @@ impl Plait {
     pub(super) fn provider_settings(&self, cx: &mut Context<Self>) -> Div {
         // A harness sign-in is drawn in Settings → New threads.
         if self.providers.form.is_some() && self.harness_flow().is_none() {
-            return settings::section("Providers")
+            return settings::card_section("Providers")
                 .when(self.providers.busy, |el| {
                     el.child(tag(
                         "providers-form-busy",
@@ -793,12 +788,12 @@ impl Plait {
                 .when_some(self.providers.note.clone(), |el, note| {
                     el.child(tag("providers-form-note", note, colors().amber).line_height(px(18.)))
                 })
-                .child(self.provider_form(cx));
+                .child(settings::card([self.provider_form(cx)]));
         }
         // Decided from the host's whole list, never from the filtered rows, so
         // the field does not appear or vanish while someone types in it.
         let find = self.providers.rows.len() > FIND_FROM;
-        let mut section = settings::section("Providers")
+        let section = settings::card_section("Providers")
             .children(self.catalog_settings())
             .child(tag(
                 "providers-intro",
@@ -817,6 +812,7 @@ impl Plait {
             .filter(|_| find)
             .map_or("", |field| field.read(cx).text());
         let arranged = providers::arrange(&self.providers.rows, query, self.providers.all);
+        let mut rows = Vec::new();
         for index in arranged.rows {
             let provider = &self.providers.rows[index];
             let mut controls = row().relative().gap_1().items_center();
@@ -860,7 +856,6 @@ impl Plait {
                     settings::row_actions_button(
                         ("provider-actions", index),
                         format!("Actions for {}", provider.name),
-                        "provider-row",
                         menu_open,
                     )
                     .on_activate(cx, {
@@ -884,34 +879,33 @@ impl Plait {
                     cx,
                 )));
             }
-            section = section.child(
-                column().gap_1().py_2().child(
-                    row()
-                        .id(("provider-row", index))
-                        .group("provider-row")
-                        .gap_3()
-                        .justify_between()
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_size(px(13.)).child(provider.name.clone()))
-                                .child(tag(
-                                    ("provider-summary", index),
-                                    format!(
-                                        "{} · {}",
-                                        provider.credential_label(),
-                                        provider.model_label()
-                                    ),
-                                    colors().subtle,
-                                )),
-                        )
-                        .child(controls),
-                ),
+            rows.push(
+                row()
+                    .id(("provider-row", index))
+                    .gap_3()
+                    .justify_between()
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(settings::setting_name(provider.name.clone()))
+                            .child(tag(
+                                ("provider-summary", index),
+                                format!(
+                                    "{} · {}",
+                                    provider.credential_label(),
+                                    provider.model_label()
+                                ),
+                                colors().subtle,
+                            )),
+                    )
+                    .child(controls),
             );
         }
         let reload_failed = self.providers.load_failed && !self.providers.unsupported;
-        section
+        let actions = row()
+            .gap_2()
+            .flex_wrap()
             .when(arranged.hidden > 0, |el| {
                 el.child(
                     button(
@@ -924,31 +918,32 @@ impl Plait {
                     }),
                 )
             })
+            // Reload is in the palette; it stays here when the list failed to load.
+            .when(reload_failed, |el| {
+                el.child(
+                    button("reload-providers", "Reload providers")
+                        .disabled(!enabled)
+                        .when(enabled, |el| {
+                            el.on_activate(cx, |this, _, cx| this.load_providers(true, cx))
+                        }),
+                )
+            })
             .child(
-                row()
-                    .gap_2()
-                    .flex_wrap()
-                    // Reload is in the palette; it stays here when the list failed to load.
-                    .when(reload_failed, |el| {
-                        el.child(
-                            button("reload-providers", "Reload providers")
-                                .disabled(!enabled)
-                                .when(enabled, |el| {
-                                    el.on_activate(cx, |this, _, cx| this.load_providers(true, cx))
-                                }),
-                        )
-                    })
-                    .child(
-                        button("add-endpoint", "Add endpoint")
-                            .disabled(!enabled)
-                            .when(enabled, |el| {
-                                el.on_activate(cx, |this, window, cx| {
-                                    this.close_provider_form(cx);
-                                    this.edit_endpoint(None, window, cx);
-                                })
-                            }),
-                    ),
-            )
+                button("add-endpoint", "Add endpoint")
+                    .disabled(!enabled)
+                    .when(enabled, |el| {
+                        el.on_activate(cx, |this, window, cx| {
+                            this.close_provider_form(cx);
+                            this.edit_endpoint(None, window, cx);
+                        })
+                    }),
+            );
+        let section = if rows.is_empty() {
+            section.child(settings::card([actions]))
+        } else {
+            section.child(settings::card(rows)).child(actions)
+        };
+        section
             .when(!self.host.connection.connected, |el| {
                 el.child(tag(
                     "providers-disconnected",
@@ -967,7 +962,7 @@ impl Plait {
                 el.child(tag("providers-note", note, colors().amber).line_height(px(18.)))
             })
             .when(self.providers.form.is_some(), |el| {
-                el.child(self.provider_form(cx))
+                el.child(settings::card([self.provider_form(cx)]))
             })
     }
 }

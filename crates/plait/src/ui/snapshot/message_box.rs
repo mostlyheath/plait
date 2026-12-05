@@ -148,6 +148,27 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
             let frame = harness.draw_a11y();
             frame.assert_no_duplicates(&format!("message-box idle ({suffix})"));
             assert!(frame.has_node(Role::Image, |n| n.label.as_deref() == Some("Pi")));
+            let machine = frame
+                .nodes
+                .iter()
+                .find(|n| n.path.contains("message-box-machine"))
+                .expect("the message box names the machine");
+            assert!(
+                machine
+                    .label
+                    .as_deref()
+                    .is_some_and(|l| l.starts_with("Machine: ")),
+                "{machine:?}"
+            );
+            let model = frame
+                .nodes
+                .iter()
+                .find(|n| n.path.contains("thread-model"))
+                .expect("the model control");
+            assert!(
+                machine.bounds.left() <= model.bounds.left(),
+                "the machine leads the settings row ({suffix}): {machine:?} {model:?}"
+            );
             assert!(frame.has_node(Role::Button, |n| {
                 n.label.as_deref() == Some("Change thread model: Claude Sonnet")
             }));
@@ -317,6 +338,11 @@ fn message_box_states_name_their_controls_and_notices_at_both_sizes() {
                 n.label
                     .as_deref()
                     .is_some_and(|l| l.starts_with("Harness: "))
+            }));
+            assert!(frame.has_node(Role::Label, |n| {
+                n.label
+                    .as_deref()
+                    .is_some_and(|l| l.starts_with("Machine: "))
             }));
             assert!(frame.has_node(Role::Button, |n| {
                 n.label.as_deref().is_some_and(|l| l.starts_with("Model: "))

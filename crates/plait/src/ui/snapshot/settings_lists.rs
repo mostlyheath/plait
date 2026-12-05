@@ -134,7 +134,7 @@ impl Harness {
 /// Every scene here, for the picture run. State is injected.
 pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, height: f32) {
     let scene = |build: &dyn Fn(&mut Harness), name: &str| {
-        let mut h = Harness::new(repo, out, width, height);
+        let mut h = super::settings_pages::settings_harness(repo, out, width, height);
         h.connect(repo, false);
         build(&mut h);
         h.capture(&format!("lists-{name}-{suffix}"));
@@ -218,16 +218,27 @@ pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, he
         "providers-failed",
     );
     scene(&|h| open(h, SettingsTab::Keyboard), "keyboard");
+    // Bring the row into view before pointing at it in a short window.
+    let find_new_thread = |h: &mut Harness| {
+        open(h, SettingsTab::Keyboard);
+        h.update(|p, _, cx| {
+            p.keyboard
+                .search
+                .clone()
+                .expect("shortcut search")
+                .update(cx, |field, cx| field.set_text("New Thread", cx));
+        });
+    };
     scene(
         &|h| {
-            open(h, SettingsTab::Keyboard);
+            find_new_thread(h);
             hover_label(h, "Actions for New Thread");
         },
         "keyboard-hover",
     );
     scene(
         &|h| {
-            open(h, SettingsTab::Keyboard);
+            find_new_thread(h);
             h.update(|p, _, cx| {
                 p.preferences
                     .value
@@ -236,6 +247,7 @@ pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, he
                 super::super::actions::install(cx, &p.preferences.value.keymap);
             });
             click_label(h, "Actions for New Thread");
+            assert!(h.node("Reset New Thread shortcut").is_some());
         },
         "keyboard-menu",
     );
@@ -326,7 +338,7 @@ fn assert_menu_opens_from_the_keyboard(h: &mut Harness, button: &str) {
 
 #[cfg(debug_assertions)]
 fn harness(repo: &Path, tab: SettingsTab) -> Harness {
-    let mut h = Harness::new(repo, None, 1380., 860.);
+    let mut h = super::settings_pages::settings_harness(repo, None, 1380., 860.);
     h.connect(repo, false);
     h.update(|p, _, _| p.preferences.value.machines = Default::default());
     open(&mut h, tab);
@@ -353,8 +365,12 @@ fn a_machine_row_has_its_menu_and_no_use_button() {
     ] {
         assert!(!offered(&mut h, gone), "{gone} is not on the row");
     }
-    assert!(offered(&mut h, "Actions for workstation"));
-    assert!(offered(&mut h, "Actions for This Mac"));
+    let local = h.node("Actions for This Mac").expect("local machine row");
+    let remote = h
+        .node("Actions for workstation")
+        .expect("remote machine row");
+    assert_eq!(local.center().x, remote.center().x);
+    assert!(remote.center().y - local.center().y >= px(52.));
     assert_button_keeps_its_place(&mut h, "Actions for workstation");
 
     // The menu holds each action and the tints; this Mac is not renamed or removed.

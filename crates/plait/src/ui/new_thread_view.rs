@@ -169,7 +169,15 @@ impl Plait {
         let model = self
             .draft_model_name()
             .unwrap_or_else(|| "Choose a model".into());
-        let mut left = Vec::new();
+        // The machine leads the row: a picker when there is a choice, and a
+        // label when this window has only one saved machine.
+        let compact = self.compact_thread_controls();
+        let machine = if self.preferences.value.machines.list().len() > 1 {
+            self.draft_machine_control(cx)
+        } else {
+            self.message_machine_label(compact).into_any_element()
+        };
+        let mut left = vec![machine];
         left.push(
             menu_chip(
                 "draft-model",
@@ -194,10 +202,6 @@ impl Plait {
         }
         if let Some(chip) = self.draft_permissions(cx) {
             left.push(chip.into_any_element());
-        }
-        // One saved machine is named by the header; the control is the picker.
-        if self.preferences.value.machines.list().len() > 1 {
-            left.push(self.draft_machine_control(cx));
         }
         MessageBoxParts {
             left,

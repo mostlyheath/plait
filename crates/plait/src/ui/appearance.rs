@@ -326,7 +326,7 @@ impl Plait {
     }
 
     /// Settings → Appearance: the font interface labels, prose, and controls use.
-    fn interface_font_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn interface_font_setting(&self, cx: &mut Context<Self>) -> Div {
         let chosen = self.preferences.value.interface_font;
         let bundled = bundled_ui_font_loaded();
         let mut choices = segmented();
@@ -350,7 +350,7 @@ impl Plait {
         } else {
             "Labels, controls, and conversation text. Plex Sans is bundled; System uses macOS's interface font."
         };
-        super::settings::setting("Interface font", detail, choices)
+        super::settings::card_setting("Interface font", detail, choices)
     }
 
     /// Draw code at the saved point size, remeasuring open views when it changes.
@@ -536,7 +536,7 @@ impl Plait {
     }
 
     /// Settings → Appearance: the font code, paths, and commands are drawn in.
-    fn code_font_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn code_font_setting(&self, cx: &mut Context<Self>) -> Div {
         let (tint, note) = self.code_font_note(&self.typed_code_font(cx).unwrap_or_default());
         let offered = self.code_font.offered.clone();
         let control = column()
@@ -565,7 +565,7 @@ impl Plait {
                     }),
                 ))
             });
-        super::settings::setting(
+        super::settings::card_setting(
             "Code font",
             "Code, file paths, and commands. Type the name of an installed monospaced font, or leave it empty for the system's.",
             control,
@@ -573,7 +573,7 @@ impl Plait {
     }
 
     /// Settings → Appearance: the point size code, paths, and commands are drawn at.
-    fn code_size_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn code_size_setting(&self, cx: &mut Context<Self>) -> Div {
         let chosen = self.preferences.value.code_size();
         let mut choices = segmented();
         for (index, (label, size)) in [("12 pt", 12u8), ("13 pt", 13), ("14 pt", 14)]
@@ -592,7 +592,7 @@ impl Plait {
                     .on_activate(cx, move |this, _, cx| this.set_code_size(size, cx)),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Code size",
             "Point size for code, file paths, and commands (12–14).",
             choices,
@@ -626,7 +626,7 @@ impl Plait {
         cx.notify();
     }
 
-    fn turns_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn turns_setting(&self, cx: &mut Context<Self>) -> Div {
         use plait_client::preferences::Turns;
         let mut choices = segmented();
         for (index, (label, style)) in [("Bubbles", Turns::Bubbles), ("Line", Turns::Line)]
@@ -646,14 +646,14 @@ impl Plait {
                     .on_activate(cx, move |this, _, cx| this.set_turns(style, cx)),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Turns",
             "Show requests in bubbles or connect turns with a line.",
             choices,
         )
     }
 
-    pub(super) fn thread_tabs_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn thread_tabs_setting(&self, cx: &mut Context<Self>) -> Div {
         use plait_client::preferences::ThreadTabs;
         let mut choices = segmented()
             .id("thread-tabs-setting")
@@ -682,14 +682,14 @@ impl Plait {
                 }),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Thread tabs",
             "Show open tabs in the header. Tab shortcuts work in either setting.",
             choices,
         )
     }
 
-    fn fold_earlier_turns_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn fold_earlier_turns_setting(&self, cx: &mut Context<Self>) -> Div {
         let fold = self.preferences.value.fold_earlier_turns();
         let mut choices = segmented();
         for (index, (label, value)) in [("On", true), ("Off", false)].into_iter().enumerate() {
@@ -707,14 +707,14 @@ impl Plait {
                     }),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Fold earlier turns",
             "Show turns before the latest as their request and closing line. Activate a folded request to open it.",
             choices,
         )
     }
 
-    fn reasoning_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn reasoning_setting(&self, cx: &mut Context<Self>) -> Div {
         let show = self.preferences.value.show_reasoning_traces();
         let mut choices = segmented();
         for (index, (label, value)) in [("On", true), ("Off", false)].into_iter().enumerate() {
@@ -736,14 +736,14 @@ impl Plait {
                     }),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Show reasoning traces",
             "Include the agent’s live and saved reasoning in the conversation.",
             choices,
         )
     }
 
-    fn finished_work_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn finished_work_setting(&self, cx: &mut Context<Self>) -> Div {
         let enabled = self.preferences.value.fold_finished_work();
         let mut choices = segmented();
         for (index, (label, value)) in [("On", true), ("Off", false)].into_iter().enumerate() {
@@ -765,7 +765,7 @@ impl Plait {
                     }),
             );
         }
-        super::settings::setting(
+        super::settings::card_setting(
             "Fold finished work",
             "Show the steps before a finished turn’s final reply in one expandable row.",
             choices,
@@ -838,13 +838,7 @@ impl Plait {
                     .on_activate(cx, move |this, _, cx| this.set_appearance(value, cx)),
             );
         }
-        column()
-            .gap_4()
-            .child(super::settings::setting(
-                "Light or dark",
-                "System follows macOS between light and dark.",
-                choices,
-            ))
+        let lists = column()
             .child(
                 row()
                     .gap_4()
@@ -855,9 +849,18 @@ impl Plait {
             // A scheme file that would not load is never folded away.
             .children(self.themes.errors.iter().enumerate().map(|(index, error)| {
                 tag(("theme-error", index), error.clone(), colors().amber).line_height(px(16.))
-            }))
-            .child(self.turns_setting(cx))
-            .child(self.reasoning_setting(cx))
+            }));
+        super::settings::card([
+            self.thread_tabs_setting(cx),
+            super::settings::card_setting(
+                "Light or dark",
+                "System follows macOS between light and dark.",
+                choices,
+            ),
+            lists,
+            self.turns_setting(cx),
+            self.reasoning_setting(cx),
+        ])
     }
 
     /// Advanced, in Appearance: the theme files, fonts, code size, and folding.
@@ -869,33 +872,28 @@ impl Plait {
             ),
             None => "No themes folder: the home directory is unknown.".into(),
         };
-        column()
-            .gap_4()
-            .child(
-                column()
-                    .gap_2()
-                    .child(
-                        tag("themes-folder-note", folder_note, colors().subtle)
-                            .line_height(px(16.)),
-                    )
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(
-                                button("themes-open-folder", "Open themes folder")
-                                    .on_activate(cx, |this, _, cx| this.open_themes_folder(cx)),
-                            )
-                            .child(
-                                button("themes-reload", "Reload")
-                                    .on_activate(cx, |this, _, cx| this.load_themes(cx)),
-                            ),
-                    ),
-            )
-            .child(self.interface_font_setting(cx))
-            .child(self.code_font_setting(cx))
-            .child(self.code_size_setting(cx))
-            .child(self.fold_earlier_turns_setting(cx))
-            .child(self.finished_work_setting(cx))
+        let files = super::settings::card_setting(
+            "Theme files",
+            folder_note,
+            row()
+                .gap_2()
+                .child(
+                    button("themes-open-folder", "Open themes folder")
+                        .on_activate(cx, |this, _, cx| this.open_themes_folder(cx)),
+                )
+                .child(
+                    button("themes-reload", "Reload")
+                        .on_activate(cx, |this, _, cx| this.load_themes(cx)),
+                ),
+        );
+        super::settings::card([
+            files,
+            self.interface_font_setting(cx),
+            self.code_font_setting(cx),
+            self.code_size_setting(cx),
+            self.fold_earlier_turns_setting(cx),
+            self.finished_work_setting(cx),
+        ])
     }
 
     fn theme_list(&self, light: bool, cx: &mut Context<Self>) -> impl IntoElement {

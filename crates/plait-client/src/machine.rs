@@ -98,23 +98,11 @@ pub fn window_title(name: &str) -> String {
     format!("Plait — {name}")
 }
 
-/// The message box's machine label. The short form is the name alone, beside
-/// its glyph, for a row with no room for the words.
-pub fn runs_on(name: &str, short: bool) -> String {
-    if short {
-        name.to_owned()
-    } else {
-        format!("Runs on {name}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "local-host")]
     use super::local_name;
-    use super::{
-        FALLBACK_NAME, Link, Reach, display_name, runs_on, summary, switcher_hint, window_title,
-    };
+    use super::{FALLBACK_NAME, Link, Reach, display_name, summary, switcher_hint, window_title};
 
     #[test]
     fn the_switcher_hints_at_the_reach_or_says_a_state_that_is_not_connected() {
@@ -154,8 +142,6 @@ mod tests {
         );
         assert_eq!(Link::Connecting.word(), "Connecting…");
         assert_eq!(window_title("studio"), "Plait — studio");
-        assert_eq!(runs_on("studio", false), "Runs on studio");
-        assert_eq!(runs_on("studio", true), "studio");
     }
 
     #[test]

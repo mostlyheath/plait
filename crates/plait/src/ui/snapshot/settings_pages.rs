@@ -3,6 +3,17 @@
 //! Agents, Linear, and About pages.
 use super::*;
 
+/// Settings scenes inject their host state and only need repository reads.
+pub(super) fn settings_harness(
+    repo: &Path,
+    out: Option<&Path>,
+    width: f32,
+    height: f32,
+) -> Harness {
+    let client = test_host::TestHost::read_client(std::env::temp_dir());
+    Harness::with_client(repo, out, width, height, None, client)
+}
+
 fn open(h: &mut Harness, tab: SettingsTab) {
     h.update(|p, window, cx| {
         p.show_settings(true, window, cx);
@@ -15,7 +26,7 @@ fn open(h: &mut Harness, tab: SettingsTab) {
 fn modern_host(h: &mut Harness) {
     h.update(|p, _, cx| {
         p.host.connection.status.as_mut().unwrap().protocol_version = 6;
-        p.inject_harnesses(Some(sample_harnesses("ready", None)));
+        p.inject_harnesses(Some(claude_harnesses("ready", None)));
         cx.notify();
     });
 }
@@ -61,8 +72,8 @@ pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         p.naming.saved = Some(plait_client::host::thread_naming::Settings::default());
     });
     open(harness, SettingsTab::NewThreads);
-    harness.capture(&format!("pages-new-threads-{suffix}"));
-    harness.update(|p, _, _| p.settings_scroll.scroll_to_bottom());
+    capture_both(harness, &format!("pages-new-threads-{suffix}"));
+    harness.update(|p, _, _| p.settings_scroll.scroll_to_top_of_item(1));
     harness.capture(&format!("pages-new-threads-agents-{suffix}"));
     harness.update(|p, _, _| {
         p.settings_advanced.insert(SettingsTab::NewThreads);
@@ -126,6 +137,9 @@ pub(super) fn walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         p.settings_scroll.set_offset(point(px(0.), px(0.)));
     });
 
+    open(harness, SettingsTab::Editor);
+    harness.capture(&format!("pages-editor-{suffix}"));
+
     open(harness, SettingsTab::Keyboard);
     harness.update(|p, _, _| p.updates = sheet::update_offer());
     harness.capture(&format!("pages-foot-update-{suffix}"));
@@ -154,7 +168,7 @@ fn settings_pages_snapshots() {
     let scratch = std::env::temp_dir().join(format!("plait-pages-shots-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
     for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
-        let mut h = Harness::new(&repo, Some(&output), width, height);
+        let mut h = settings_harness(&repo, Some(&output), width, height);
         walk(&mut h, &repo, suffix);
     }
     std::fs::remove_dir_all(scratch).unwrap();
@@ -184,7 +198,7 @@ fn the_connection_line_shows_only_when_not_connected() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-line-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 900., 600.);
+    let mut h = settings_harness(&repo, None, 900., 600.);
     h.connect(&repo, false);
     modern_host(&mut h);
     open(&mut h, SettingsTab::NewThreads);
@@ -245,7 +259,7 @@ fn the_foot_line_is_the_same_on_every_page_and_reports_updates() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-foot-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 900., 600.);
+    let mut h = settings_harness(&repo, None, 900., 600.);
     h.connect(&repo, false);
     modern_host(&mut h);
     open(&mut h, SettingsTab::NewThreads);
@@ -284,7 +298,7 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-adv-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 1380., 2000.);
+    let mut h = settings_harness(&repo, None, 1380., 2000.);
     h.connect(&repo, false);
     modern_host(&mut h);
     h.update(|p, _, _| {
@@ -301,7 +315,13 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
     assert!(!has_button_starting(&closed, "Choose the"));
     // What stays outside it.
     assert!(has_button(&closed, "Automatic thread naming: Off"));
-    assert!(has_button_starting(&closed, "Default model"));
+    for name in [
+        "Default harness for new threads: Pi",
+        "Default model for new threads: ",
+        "Default thinking for new threads: ",
+    ] {
+        assert!(has_button_starting(&closed, name), "{name}");
+    }
     h.update(|p, _, _| {
         p.settings_advanced.insert(SettingsTab::NewThreads);
     });
@@ -386,7 +406,7 @@ fn an_agents_state_says_its_version_and_path_to_assistive_technology() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-agent-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 1380., 1600.);
+    let mut h = settings_harness(&repo, None, 1380., 1600.);
     h.connect(&repo, false);
     modern_host(&mut h);
     h.update(|p, _, _| {
@@ -428,7 +448,7 @@ fn linear_and_agent_routes_land_on_the_pages_that_now_hold_them() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-routes-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 900., 600.);
+    let mut h = settings_harness(&repo, None, 900., 600.);
     h.connect(&repo, false);
     modern_host(&mut h);
     let machine = h
@@ -486,7 +506,7 @@ fn the_view_item_still_reads_and_writes_hide_changed_files() {
     }
     let scratch = std::env::temp_dir().join(format!("plait-pages-files-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
-    let mut h = Harness::new(&repo, None, 900., 600.);
+    let mut h = settings_harness(&repo, None, 900., 600.);
     h.connect(&repo, false);
     let hidden = |h: &mut Harness| {
         h.window

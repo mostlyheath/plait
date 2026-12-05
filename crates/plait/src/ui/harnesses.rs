@@ -940,11 +940,30 @@ impl Plait {
     /// host's note, version, install path, and protection are on hover.
     pub(super) fn harness_settings(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.harnesses.busy;
-        let mut page = settings::section("Agent harnesses").child(tag(
+        let mut page = settings::card_section("Agent harnesses").child(tag(
             "harnesses-intro",
             "Pi is built in. Codex and Claude Code use their own installs and sign-ins.",
             colors().muted,
         ));
+        let listed = self.host.connection.connected && self.host.protocol() >= 4;
+        if !listed
+            || !self
+                .harness_rows()
+                .iter()
+                .any(|row| row.id == HarnessId::Pi)
+        {
+            // Pi is built in. Its desktop preference is available before the host replies.
+            let header = row()
+                .children(harness_logo(HarnessId::Pi))
+                .child(settings::setting_name(HarnessId::Pi.label()));
+            page = page.child(
+                settings::card([header, self.approval_setting(cx)])
+                    .id("builtin-pi-card")
+                    .role(Role::Group)
+                    .aria_label("Pi settings")
+                    .audited(),
+            );
+        }
         if !self.host.connection.connected {
             return page.child(tag(
                 "harnesses-disconnected",
@@ -976,7 +995,7 @@ impl Plait {
                 ))
             });
         }
-        let mut list = column().gap_4();
+        let mut list = column().gap(px(10.));
         for (index, row) in rows.iter().enumerate() {
             list = list.child(self.harness_entry(index, row, busy, cx));
         }
@@ -989,7 +1008,7 @@ impl Plait {
         harness: &HarnessRow,
         busy: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> impl IntoElement {
         let (word, attention) = row_state(harness);
         let tint = if attention {
             colors().amber
@@ -1004,7 +1023,9 @@ impl Plait {
             .children(harness_logo(harness.id).map(|logo| logo.text_color(rgb(colors().text))))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .flex_1()
+                    .font_weight(TYPE_MEDIUM)
+                    .text_size(px(TYPE_ROW_SIZE))
                     .text_color(rgb(colors().text))
                     .child(a11y_text(("harness-name", index), harness.name.clone())),
             )
@@ -1023,11 +1044,44 @@ impl Plait {
                 .into_any_element(),
             None => header.into_any_element(),
         };
-        let mut text = column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(4.))
-            .child(div().flex_none().child(header));
+        let modes = if harness.id == HarnessId::Pi {
+            Some(self.approval_setting(cx))
+        } else if harness.setup {
+            None
+        } else {
+            self.default_mode_setting(index, harness, busy, cx)
+        };
+        let flow = (self.harness_flow() == Some(harness.id)).then(|| {
+            column()
+                .gap_2()
+                .when_some(self.providers.note.clone(), |el, note| {
+                    el.child(tag(("harness-sign-in-note", index), note, colors().amber))
+                })
+                .child(self.provider_form(cx))
+        });
+        settings::card(
+            std::iter::once(div().child(header))
+                .chain(self.harness_setup_row(index, harness, busy, cx))
+                .chain(modes)
+                .chain(flow),
+        )
+        .id(("harness-card", index))
+        .role(Role::Group)
+        .aria_label(format!("{} settings", harness.name))
+        .audited()
+    }
+
+    fn harness_setup_row(
+        &self,
+        index: usize,
+        harness: &HarnessRow,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !harness.setup && harness.installable.is_none() && !harness.signed_out {
+            return None;
+        }
+        let mut text = column().flex_1().min_w_0().gap(px(4.));
         if let Some(version) = &harness.installable {
             text = text.child(
                 tag(
@@ -1044,9 +1098,6 @@ impl Plait {
             );
         }
         let mut entry = row().items_start().gap_3().child(text);
-        let modes = (!harness.setup)
-            .then(|| self.default_mode_setting(index, harness, busy, cx))
-            .flatten();
         if harness.setup {
             let id = harness.id;
             let setting_up = self.harness_setting_up(id);
@@ -1111,35 +1162,20 @@ impl Plait {
                     }),
             );
         }
-        let flow = (self.harness_flow() == Some(harness.id)).then(|| {
-            column()
-                .gap_2()
-                .when_some(self.providers.note.clone(), |el, note| {
-                    el.child(tag(("harness-sign-in-note", index), note, colors().amber))
-                })
-                .child(self.provider_form(cx))
-        });
-        let entry = match modes {
-            Some(modes) => column().gap_3().child(entry).child(modes),
-            None => column().child(entry),
-        };
-        entry.when_some(flow, |el, flow| el.gap_3().child(flow))
+        Some(entry)
     }
 
     /// Advanced, in New threads: which executable each installed harness runs.
-    /// `None` when the host lists no harness that can be pointed elsewhere.
-    pub(super) fn harness_path_settings(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn harness_path_settings(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if !self.host.connection.connected || self.host.protocol() < 4 {
-            return None;
+            return Vec::new();
         }
         let busy = self.harnesses.busy;
-        let mut list = column().gap_3();
-        let mut any = false;
+        let mut rows = Vec::new();
         for (index, harness) in self.harness_rows().iter().enumerate() {
             if !harness.has_path() {
                 continue;
             }
-            any = true;
             let (id, name) = (harness.id, harness.name.clone());
             let buttons = row()
                 .flex_shrink_0()
@@ -1179,7 +1215,7 @@ impl Plait {
                 .as_ref()
                 .filter(|editor| editor.id == harness.id)
                 .map(|editor| self.harness_path_editor(index, editor, busy, cx));
-            list = list.child(
+            rows.push(
                 column()
                     .gap_2()
                     .child(
@@ -1187,18 +1223,15 @@ impl Plait {
                             .justify_between()
                             .gap_4()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(TYPE_CONTROL_SIZE))
-                                    .text_color(rgb(colors().muted))
-                                    .child(format!("{} executable", harness.name)),
+                                settings::setting_name(format!("{} executable", harness.name))
+                                    .min_w_0(),
                             )
                             .child(buttons),
                     )
                     .children(editor),
             );
         }
-        any.then_some(list)
+        rows
     }
 
     fn harness_path_editor(
@@ -1318,11 +1351,7 @@ impl Plait {
                 }),
             );
         }
-        settings::setting(
-            "Default harness for new threads",
-            "Used when it is ready; otherwise Pi.",
-            choices,
-        )
+        settings::card_setting("Harness", "Used when it is ready; otherwise Pi.", choices)
     }
 
     /// Save the harness new drafts start in. A draft that chose its own keeps it.
@@ -1382,8 +1411,8 @@ impl Plait {
                 }),
             );
         }
-        Some(settings::setting(
-            "Default permissions for new threads",
+        Some(settings::card_setting(
+            "Permissions",
             harness.default_detail.clone(),
             choices,
         ))

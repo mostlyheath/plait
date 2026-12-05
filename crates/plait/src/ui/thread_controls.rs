@@ -25,7 +25,8 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 /// Controls and notices that join the draft inside the message box.
 #[derive(Default)]
 pub(super) struct MessageBoxParts {
-    /// Left side of the settings row (harness mark, model, effort, approval/permissions).
+    /// Left side of the settings row (machine, harness mark, model, effort,
+    /// approval/permissions).
     pub(super) left: Vec<AnyElement>,
     /// Right side of the settings row, before Stop and Send (context use).
     pub(super) right: Vec<AnyElement>,
@@ -452,11 +453,12 @@ impl Plait {
         } else {
             super::checkout_chips::BoxChips::None
         };
-        // With the sidebar open the machine and project wait for Header Chips;
-        // the branch is not part of that and stays.
-        let named = self.names_checkout_in_chips(cx);
+        // The machine leads the settings row above; only the project and
+        // branch need a second line. The branch is not part of Header Chips
+        // and stays.
+        let project = self.header_shows_project(cx);
         if chips == super::checkout_chips::BoxChips::None
-            || (!named && self.checkout_branch().is_none())
+            || (!project && self.checkout_branch().is_none())
         {
             message_box
         } else {
@@ -467,12 +469,7 @@ impl Plait {
                 .mx_auto()
                 .gap_1()
                 .child(message_box)
-                .child(self.checkout_context(
-                    None,
-                    named && chips == super::checkout_chips::BoxChips::All,
-                    named,
-                    cx,
-                ))
+                .child(self.checkout_context(None, false, project, cx))
         }
     }
 
@@ -511,7 +508,7 @@ impl Plait {
         // A harness thread runs under the harness's own mode; Plait's approvals are Pi's.
         let mode = harness.and_then(|line| line.mode.as_ref());
         let compact = self.compact_thread_controls();
-        let mut left = Vec::new();
+        let mut left = vec![self.message_machine_label(compact).into_any_element()];
         if let Some((label, tip)) = match harness {
             // With no Permissions chip to carry it, the logo's hover
             // text says what protects the checkout.

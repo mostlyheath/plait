@@ -253,31 +253,35 @@ impl Plait {
                 .child(summary)
                 .child(self.linear_key_form(true, cx));
         }
-        column().gap_2().child(summary).child(
-            row()
-                .gap_2()
-                .child(
-                    button("replace-linear-key", "Replace key")
-                        .disabled(!enabled)
-                        .when(enabled, |el| {
-                            el.on_activate(cx, |this, _, cx| {
-                                this.linear.account.replace_key(true);
-                                cx.notify();
-                            })
-                        }),
-                )
-                .child(
-                    button("sign-out-of-linear", "Sign out…")
-                        .disabled(!enabled)
-                        .when(enabled, |el| {
-                            el.on_activate(cx, |this, _, cx| {
-                                this.linear.account.ask_sign_out();
-                                this.clear_linear_field(cx);
-                                cx.notify();
-                            })
-                        }),
-                ),
-        )
+        row()
+            .justify_between()
+            .gap_4()
+            .child(summary.font_weight(TYPE_MEDIUM))
+            .child(
+                row()
+                    .gap_2()
+                    .child(
+                        button("replace-linear-key", "Replace key")
+                            .disabled(!enabled)
+                            .when(enabled, |el| {
+                                el.on_activate(cx, |this, _, cx| {
+                                    this.linear.account.replace_key(true);
+                                    cx.notify();
+                                })
+                            }),
+                    )
+                    .child(
+                        button("sign-out-of-linear", "Sign out…")
+                            .disabled(!enabled)
+                            .when(enabled, |el| {
+                                el.on_activate(cx, |this, _, cx| {
+                                    this.linear.account.ask_sign_out();
+                                    this.clear_linear_field(cx);
+                                    cx.notify();
+                                })
+                            }),
+                    ),
+            )
     }
 
     pub(super) fn linear_settings(&self, cx: &mut Context<Self>) -> Div {
@@ -326,7 +330,7 @@ impl Plait {
             Pending::SigningOut => Some("Signing out…"),
             Pending::None | Pending::Loading => None,
         };
-        settings::section("Linear")
+        settings::card_section("Linear")
             .child(
                 tag(
                     "linear-intro",
@@ -335,7 +339,7 @@ impl Plait {
                 )
                 .line_height(px(18.)),
             )
-            .child(body)
+            .child(settings::card([body]))
             .when_some(progress, |el, text| {
                 el.child(tag("linear-progress", text, colors().muted))
             })

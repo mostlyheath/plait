@@ -34,8 +34,8 @@ fn this_mac(h: &mut Harness) {
 pub(super) fn walk(output: Option<&Path>) {
     for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
         // Another machine: the header scenes' host reports itself as `studio`.
+        // The machine leads with the sidebar open, without Header Chips.
         let mut h = header::fixture(output, width, height);
-        h.update(|p, _, _| header::chips_on(p));
         if suffix == "wide" {
             capture_both(&mut h, &format!("machine-chip-remote-{suffix}"));
         } else {
@@ -47,7 +47,9 @@ pub(super) fn walk(output: Option<&Path>) {
             let chip = chip.expect("the header names the machine");
             assert!(chip.starts_with("Machine: studio · "), "{chip}");
             assert!(chip.ends_with("Connected"), "{chip}");
-            assert!(label.is_none(), "the message box repeats the machine");
+            let label = label.expect("the message box leads with the machine");
+            assert!(label.starts_with("Machine: studio · "), "{label}");
+            assert!(label.ends_with("Connected"), "{label}");
         }
         h.update(|p, _, _| p.sidebar = false);
         h.capture(&format!("machine-chip-remote-no-sidebar-{suffix}"));
@@ -56,14 +58,20 @@ pub(super) fn walk(output: Option<&Path>) {
 
         // This Mac is named by its host name, and says it is this Mac.
         let mut h = header::fixture(output, width, height);
-        h.update(|p, _, _| header::chips_on(p));
         this_mac(&mut h);
         h.capture(&format!("machine-chip-this-mac-{suffix}"));
         #[cfg(debug_assertions)]
-        assert_eq!(
-            machine_nodes(&mut h).0.as_deref(),
-            Some("Machine: workstation · This Mac · Connected")
-        );
+        {
+            let (chip, label) = machine_nodes(&mut h);
+            assert_eq!(
+                chip.as_deref(),
+                Some("Machine: workstation · This Mac · Connected")
+            );
+            assert_eq!(
+                label.as_deref(),
+                Some("Machine: workstation · This Mac · Connected")
+            );
+        }
         h.update(|p, _, _| p.sidebar = false);
         h.capture(&format!("machine-chip-this-mac-no-sidebar-{suffix}"));
     }
@@ -71,7 +79,6 @@ pub(super) fn walk(output: Option<&Path>) {
     // Under 760 the header drops the project and branch and keeps the machine;
     // the message box names the project and branch instead.
     let mut h = header::fixture(output, 720., 600.);
-    h.update(|p, _, _| header::chips_on(p));
     h.capture("machine-chip-under-760");
     #[cfg(debug_assertions)]
     {
@@ -82,7 +89,25 @@ pub(super) fn walk(output: Option<&Path>) {
                 .iter()
                 .any(|n| n.path.contains("checkout-machine"))
         );
-        // The project moves under the message box, so it is named once.
+        assert!(
+            frame
+                .nodes
+                .iter()
+                .any(|n| n.path.contains("message-box-machine"))
+        );
+        // The project moves under the message box only with Header Chips.
+        assert!(
+            !frame
+                .nodes
+                .iter()
+                .any(|n| n.path.contains("checkout-project"))
+        );
+    }
+    h.update(|p, _, _| header::chips_on(p));
+    h.capture("machine-chip-under-760-header-chips");
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
         assert!(frame.nodes.iter().any(|n| {
             n.path.contains("checkout-project") && n.path.contains("message-box-with-environment")
         }));
@@ -100,19 +125,13 @@ pub(super) fn walk(output: Option<&Path>) {
     let mut h = header::fixture(output, 900., 600.);
     h.update(|p, _, _| header::chips_on(p));
     h.change_snapshot(|s| s.model.model_id = LONG_MODEL.into());
-    h.capture("machine-runs-on-long-model-narrow");
+    h.capture("machine-chip-long-model-narrow");
     #[cfg(debug_assertions)]
     {
         let frame = h.draw_a11y();
-        for id in ["composer-send", "thread-model"] {
+        for id in ["composer-send", "thread-model", "message-box-machine"] {
             assert!(frame.nodes.iter().any(|n| n.path.contains(id)), "{id}");
         }
-        assert!(
-            !frame
-                .nodes
-                .iter()
-                .any(|n| n.path.contains("message-box-machine"))
-        );
     }
     box_chips(output);
 }
@@ -149,7 +168,9 @@ fn box_chips(output: Option<&Path>) {
         h.capture(&format!("box-chips-tabs-{suffix}"));
         #[cfg(debug_assertions)]
         {
-            assert_eq!(count(&mut h, "checkout-machine"), 1, "{suffix}");
+            // The machine is in the settings row, not repeated below the box.
+            assert_eq!(count(&mut h, "message-box-machine"), 1, "{suffix}");
+            assert_eq!(count(&mut h, "checkout-machine"), 0, "{suffix}");
             assert_eq!(count(&mut h, "project-name"), 1, "{suffix}");
             // Below the sand level there is no percentage; hover and the
             // accessible description carry it.
@@ -171,12 +192,27 @@ fn box_chips(output: Option<&Path>) {
         #[cfg(debug_assertions)]
         {
             assert_eq!(count(&mut h, "checkout-machine"), 1, "{suffix}");
+            assert_eq!(count(&mut h, "message-box-machine"), 1, "{suffix}");
             // The sand level draws it.
             assert_eq!(count(&mut h, "thread-usage"), 1);
-            // A header with room for the chips leaves the box without them.
+            // A header with room for the chips leaves the box without a
+            // second line; the machine stays in the settings row.
             if suffix == "wide" {
                 assert_eq!(count(&mut h, "message-box-with-environment"), 0);
             }
         }
     }
+}
+
+/// Only the machine-name scenes, for reviewing the header and message-box
+/// chips quickly.
+#[core::prelude::v1::test]
+#[ignore = "writes PNG files; set PLAIT_SNAPSHOT_DIR and pass --ignored"]
+fn machine_snapshots() {
+    if !isolated("machine_name::machine_snapshots") {
+        return;
+    }
+    let output = PathBuf::from(std::env::var_os("PLAIT_SNAPSHOT_DIR").expect("PLAIT_SNAPSHOT_DIR"));
+    std::fs::create_dir_all(&output).unwrap();
+    walk(Some(&output));
 }

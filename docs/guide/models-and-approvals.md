@@ -26,7 +26,7 @@ Credentials are stored on the host in `~/.pi/agent/auth.json` (mode `0600`) and 
 - Cloud credentials for Amazon Bedrock, Google Vertex, and Azure OpenAI endpoints still need to be in the host's own environment.
 - Changing an endpoint's server forgets its saved key; enter the key again.
 - An endpoint whose credentials are not plain text in `models.json` (a variable, a command, or a sign-in) can only be moved to another server by editing `models.json`.
-- Set the default harness, default model, and default thinking level in **Settings → New threads**; change an open thread's model (`Cmd-Shift-M`) or effort in the message box between runs.
+- Set **Harness**, **Model**, and **Thinking** in **Settings → New threads → Defaults**, and change an open thread's model (`Cmd-Shift-M`) or effort in the message box between runs.
 
 **Thread naming:** In **Settings → New threads → Advanced → Naming model**, choose a
 naming model to enable short, task-focused names. This model is separate from
@@ -64,7 +64,7 @@ so naming continues when the desktop closes.
 
 ![A thread waiting for approval to run cargo test in the command sandbox](../images/approval.png)
 
-- **Pi threads:** Set **Approvals** to **Ask each time** or **Automatic** in **Settings → New threads**, or override it per thread in the message box.
+- **Pi threads:** Set **Approvals** to **Ask each time** or **Automatic** in the Pi card under **Settings → New threads → Agent harnesses**, or override it per thread in the message box.
   - With **Ask each time**, every file edit and command waits for your decision in an approval card drawn in the message box's place (**Allow once** `Cmd-Option-Y`, **Deny once** `Cmd-Option-period`, acting only when the card is visible in conversation).
   - The card asks the question, gives the host's summary first, then the exact call.
   - A call that is only a plain one-line command is shown as the command; any other call is shown as the host sent it.
@@ -77,7 +77,7 @@ so naming continues when the desktop closes.
     - Archiving a thread removes its private build cache once no run or command in it is active (and unarchiving recreates it on demand).
     - Across threads, the host caps idle build caches at the smaller of 20 GB or 10% of the store volume's free space, evicting the oldest-used idle caches first.
     - Linux hosts support trusted commands only; Linux command sandboxing is planned ([LINUX-SANDBOX.md](../LINUX-SANDBOX.md)).
-- **Codex and Claude Code threads:** Use the harness's own permission modes (defaults in **Settings → New threads**, per-thread under **Permissions**):
+- **Codex and Claude Code threads:** Choose **Permissions** in the harness’s card under **Settings → New threads → Agent harnesses**, or in the message box for one thread.
   - **Codex:** `Read only`, `Ask`, `Approve for me`, `Full access` (default). Mode changes apply on the next turn.
   - **Claude Code:** `Ask`, `Accept edits`, `Plan`, `Auto` (default), `Bypass`. Mode changes apply immediately.
   - Harness permission requests appear as one-shot Plait approval cards. Plait's pre-existing dirty-file guard does not block Codex or Claude Code edits (approval cards list dirty paths as a warning). If the harness's own configuration overrides the chosen mode, an amber notice inside the message box says so.
