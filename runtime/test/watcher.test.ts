@@ -237,6 +237,7 @@ test('external metadata gets a shallow watch only when its backlink matches', as
   const admin = join(other, '.git');
   const pointer = join(checkout, '.git');
   const watcher = new CheckoutWatcher(() => {});
+  const original = fs.watch;
   const watch = t.mock.method(fs, 'watch');
   syncBuiltinESMExports();
   t.after(async () => {
@@ -254,8 +255,15 @@ test('external metadata gets a shallow watch only when its backlink matches', as
   await writeFile(join(admin, 'gitdir'), join(other, '.git'));
   watcher.sync([checkout]);
   assert.equal(adminWatches().length, 0);
+  // Fail the first metadata watch whoever asks for it. The checkout watch can report the pointer
+  // file late (macOS reports changes from just before a watch started) and attach the metadata watch
+  // itself, between the awaits here, so the first attempt need not come from the sync below.
+  let failedOnce = false;
+  watch.mock.mockImplementation(((...args: Parameters<typeof fs.watch>) => {
+    if (args[0] === admin && !failedOnce) { failedOnce = true; throw new Error('metadata watch unavailable'); }
+    return (original as (...rest: unknown[]) => fs.FSWatcher)(...args);
+  }) as typeof fs.watch);
   await writeFile(join(admin, 'gitdir'), relative(admin, pointer));
-  watch.mock.mockImplementationOnce(() => { throw new Error('metadata watch unavailable'); });
   watcher.sync([checkout]);
   assert.equal(watcher.status()[checkout], 0);
   watcher.sync([checkout]);
