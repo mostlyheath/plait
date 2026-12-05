@@ -29,6 +29,14 @@ pub(super) struct MachinesUi {
     pub connecting: Option<MachineId>,
     /// What happened last, and whether it was a failure.
     pub note: Option<(String, bool)>,
+    /// The machine a failure note is about, so removing it removes the note.
+    pub(super) note_for: Option<MachineId>,
+    /// Counts reachability checks, so a late timer cannot end a newer one.
+    pub(super) check_serial: u64,
+    /// Counts failure notes, so an older timer cannot clear a newer one.
+    pub(super) note_serial: u64,
+    /// The machine the window's startup-restore notice is about.
+    pub(super) restore_for: Option<MachineId>,
     pub failed_switch: Option<MachineId>,
     /// Why that switch failed, as the connection said.
     pub(super) failed_reason: Option<String>,
@@ -121,7 +129,23 @@ pub(super) fn probe_machine(transport: Transport) -> Result<Client, plait_client
     Ok(client)
 }
 
+/// How long a failure about a machine stays, unless the machine is still
+/// failing. A plain constant; the app has no shared one for passing notices.
+const NOTE_SECONDS: u64 = 10;
+
 impl MachinesUi {
+    /// Clears the failure note `serial` made if it is still showing and no listed machine's current
+    /// failure is behind it. Returns whether it cleared.
+    pub(super) fn expire_note(&mut self, serial: u64) -> bool {
+        let current = self.note_for.is_some() && self.note_for == self.failed_switch;
+        if self.note_serial != serial || self.note.is_none() || current {
+            return false;
+        }
+        self.note = None;
+        self.note_for = None;
+        true
+    }
+
     // A retry can target the same ID as an older attempt.
     fn finish_attempt(&mut self, id: &MachineId, generation: u64) -> bool {
         if self.generation != generation || self.connecting.as_ref() != Some(id) {
@@ -307,6 +331,7 @@ impl Plait {
         self.cancel_machine_switch();
         self.machines.forget_after_switch = removal;
         self.machine_restore_notice = None;
+        self.machines.restore_for = None;
         let generation = self.machines.generation;
         self.machines.confirm_remove = None;
         self.machines.install = None;
@@ -343,11 +368,11 @@ impl Plait {
                     Err(error) => {
                         this.machines.open_after_switch = None;
                         this.machines.draft_after_switch = None;
-                        this.machines.note =
-                            Some((format!("Could not reach {name}. {error}"), true));
+                        this.note_unreachable(&id, format!("Could not reach {name}. {error}"), cx);
                         if restoring {
                             this.machine_restore_notice =
                                 Some(format!("Could not reach {name}. {error}"));
+                            this.machines.restore_for = Some(id.clone());
                         } else {
                             this.machines.failed_switch = Some(id.clone());
                             this.machines.failed_reason = Some(error.to_string());
@@ -487,9 +512,75 @@ impl Plait {
         self.forget_machine(&id, cx);
     }
 
+    /// Says a machine could not be reached. The line clears after
+    /// `NOTE_SECONDS` unless that machine is still failing, in which case its
+    /// row keeps saying so until the next attempt.
+    pub(super) fn note_unreachable(
+        &mut self,
+        id: &MachineId,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.machines.note_serial += 1;
+        let serial = self.machines.note_serial;
+        self.machines.note = Some((text, true));
+        self.machines.note_for = Some(id.clone());
+        let wait = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(NOTE_SECONDS));
+        cx.spawn(async move |this, cx| {
+            wait.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.machines.expire_note(serial) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Everything the Machines page says about `id`.
+    fn forget_machine_messages(&mut self, id: &MachineId) {
+        // A later passing note keeps a stale `note_for`; only failures are about a machine.
+        if self.machines.note_for.as_ref() == Some(id)
+            && self
+                .machines
+                .note
+                .as_ref()
+                .is_some_and(|(_, failed)| *failed)
+        {
+            self.machines.note = None;
+            self.machines.note_for = None;
+        }
+        if self
+            .machines
+            .install
+            .as_ref()
+            .is_some_and(|state| &state.id == id)
+        {
+            self.machines.install = None;
+        }
+        if self
+            .machines
+            .update
+            .as_ref()
+            .is_some_and(|state| &state.id == id)
+        {
+            self.machines.update = None;
+        }
+        if self.machines.failed_switch.as_ref() == Some(id) {
+            self.machines.failed_switch = None;
+            self.machines.failed_reason = None;
+        }
+    }
+
     fn forget_machine(&mut self, id: &MachineId, cx: &mut Context<Self>) {
         let mut value = self.preferences.value.clone();
         if value.machines.remove(id).is_ok() {
+            self.forget_machine_messages(id);
+            if self.machines.restore_for.take().as_ref() == Some(id) {
+                self.machine_restore_notice = None;
+            }
             self.machines.parked_creations.remove(id);
             self.machines.confirm_remove = None;
             self.machines.rename = None;

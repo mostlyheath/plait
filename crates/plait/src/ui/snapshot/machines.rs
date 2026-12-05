@@ -1399,3 +1399,95 @@ fn build_cache_line_is_capability_gated_and_confirms_clear() {
     drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
 }
+
+fn checking(p: &mut Plait, id: &plait_client::machines::MachineId) -> u64 {
+    p.machines.check_serial += 1;
+    p.machines.install = Some(super::super::machine_install::MachineInstall {
+        id: id.clone(),
+        name: "workstation".into(),
+        stage: super::super::machine_install::Stage::Checking,
+    });
+    p.machines.check_serial
+}
+
+#[core::prelude::v1::test]
+fn removing_a_machine_removes_every_message_about_it() {
+    if !isolated("machines::removing_a_machine_removes_every_message_about_it") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-machine-notes-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut h = Harness::new(&repository, None, 900., 600.);
+    h.connect(&repository, false);
+    let id = workstation(&mut h);
+    h.update(|p, window, cx| {
+        p.note_unreachable(&id, "Could not reach workstation. No answer.".into(), cx);
+        p.machines.failed_switch = Some(id.clone());
+        p.machines.failed_reason = Some("No answer.".into());
+        checking(p, &id);
+        p.remove_machine(id.clone(), window, cx);
+        assert!(p.preferences.value.machines.get(&id).is_none());
+        assert!(p.machines.note.is_none() && p.machines.note_for.is_none());
+        assert!(p.machines.install.is_none());
+        assert!(p.machines.failed_switch.is_none() && p.machines.failed_reason.is_none());
+    });
+}
+
+#[core::prelude::v1::test]
+fn a_machine_check_ends_its_progress_line_on_success_failure_or_time() {
+    if !isolated("machines::a_machine_check_ends_its_progress_line_on_success_failure_or_time") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-machine-check-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut h = Harness::new(&repository, None, 900., 600.);
+    let id = workstation(&mut h);
+    h.update(|p, _, _| {
+        let failed: Result<plait_client::remote::install::Probe, String> =
+            Err("SSH connection failed".into());
+        let serial = checking(p, &id);
+        p.machines.finish_check(&id, serial, failed.clone());
+        assert!(p.machines.install.is_none(), "a failed check ends");
+        // A result from an older check leaves the newer one running.
+        let old = checking(p, &id);
+        let newer = checking(p, &id);
+        p.machines.finish_check(&id, old, failed);
+        assert!(p.machines.install.is_some());
+        // A check that never answers ends when its time is up, and only then.
+        assert!(!p.machines.end_check(old));
+        assert!(p.machines.end_check(newer));
+        assert!(p.machines.install.is_none());
+    });
+}
+
+#[core::prelude::v1::test]
+fn a_failure_clears_after_its_time_unless_the_machine_is_still_failing() {
+    if !isolated("machines::a_failure_clears_after_its_time_unless_the_machine_is_still_failing") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-machine-expiry-{}", std::process::id()));
+    let repository = fixture_repository(&scratch);
+    let mut h = Harness::new(&repository, None, 900., 600.);
+    let id = workstation(&mut h);
+    h.update(|p, window, cx| {
+        p.note_unreachable(&id, "Could not reach workstation. No answer.".into(), cx);
+        let first = p.machines.note_serial;
+        p.machines.failed_switch = Some(id.clone());
+        assert!(!p.machines.expire_note(first), "a current failure stays");
+        p.machines.failed_switch = None;
+        assert!(p.machines.expire_note(first));
+        assert!(p.machines.note.is_none());
+        // A retry with the same words is not cleared by the first timer.
+        p.note_unreachable(&id, "Could not reach workstation. No answer.".into(), cx);
+        assert!(!p.machines.expire_note(first));
+        assert!(p.machines.note.is_some());
+        // A new attempt clears the failure.
+        p.use_machine(id.clone(), window, cx);
+        assert!(p.machines.note.is_none());
+        // The startup-restore notice goes with its machine.
+        p.machine_restore_notice = Some("Could not reach workstation.".into());
+        p.machines.restore_for = Some(id.clone());
+        p.remove_machine(id.clone(), window, cx);
+        assert!(p.machine_restore_notice.is_none());
+    });
+}
