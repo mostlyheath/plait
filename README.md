@@ -18,6 +18,7 @@ curl --proto '=https' -fsSL \
 
 ## Learn more
 
+- [Get started](docs/guide/get-started.md): from download to your first commit.
 - [Guide](docs/GUIDE.md): install, projects, threads, approvals, review, undo, and settings.
 - [All documentation](docs/README.md)
 - [Contributing](CONTRIBUTING.md), which also covers licenses

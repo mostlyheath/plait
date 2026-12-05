@@ -2,6 +2,7 @@
 
 ## Use Plait
 
+- [Get started](guide/get-started.md): from download to your first commit.
 - [Guide](GUIDE.md): install, machines, projects and threads, approvals, Git
   review, undo, Linear, automations, settings, and troubleshooting. One page
   per topic:

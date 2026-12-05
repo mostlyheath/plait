@@ -4,6 +4,8 @@ Plait is a native Mac app (Apple Silicon, macOS 15 or later) for working with co
 
 Plait is not an IDE: no editor, embedded terminal, merge, or rebase. Files are read-only, and Open in Editor or Terminal uses the commands you choose in **Settings → Editor**.
 
+New to Plait? Start with [Get started](guide/get-started.md).
+
 ## Install and updates
 
 [Install and updates](guide/install.md)
