@@ -20,8 +20,8 @@ cargo run --locked --release -- /absolute/path/to/repository
 ```
 
 Omit the path to restore the last checkout and thread. Agent work requires an
-[installed host](docs/GUIDE.md#install-and-updates) or [development host](docs/HOST.md). For
-packaging and installation from a checkout, see the [guide](docs/GUIDE.md).
+[installed host](docs/guide/install.md#install-and-updates) or [development host](docs/HOST.md). For
+packaging and installation from a checkout, see the [guide](docs/guide/install.md#from-a-source-checkout).
 See [Releasing](docs/RELEASING.md) for release procedures.
 
 ## Build Plait with Plait

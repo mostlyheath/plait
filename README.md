@@ -8,7 +8,7 @@ The screenshot is Plait's real views drawn over a sample project. The thread is 
 
 ## Install
 
-Plait needs Apple Silicon and macOS 15 or later. Read [Install and updates](docs/GUIDE.md#install-and-updates) first. Download the DMG from [Releases](https://github.com/mostlyheath/plait/releases), or run this in Terminal:
+Plait needs Apple Silicon and macOS 15 or later. Read [Install and updates](docs/guide/install.md#install-and-updates) first. Download the DMG from [Releases](https://github.com/mostlyheath/plait/releases), or run this in Terminal:
 
 ```sh
 curl --proto '=https' -fsSL \

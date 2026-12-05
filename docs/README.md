@@ -3,7 +3,27 @@
 ## Use Plait
 
 - [Guide](GUIDE.md): install, machines, projects and threads, approvals, Git
-  review, undo, Linear, automations, settings, and troubleshooting.
+  review, undo, Linear, automations, settings, and troubleshooting. One page
+  per topic:
+  - [Install and updates](guide/install.md): in-app and headless updates, and
+    building from a source checkout.
+  - [First launch and the local host](guide/first-launch.md): the client, the
+    `plait-host` daemon, and what happens on first launch.
+  - [Machines](guide/machines.md): the machines a window works on.
+  - [Projects, threads, tabs, and drafts](guide/threads.md): tabs, the review
+    panel, drafts, messaging, search, the queue, and images in messages.
+  - [Models, providers, agents, and approvals](guide/models-and-approvals.md):
+    providers and models, agents (Pi, Codex, Claude Code), and command safety.
+  - [Changes, History, Files, and Worktrees](guide/changes-and-worktrees.md):
+    Git review in the app, and worktrees.
+  - [Turn records, review, and undo](guide/undo.md): host snapshots around every
+    run, and undoing a run.
+  - [Linear](guide/linear.md): signing in and browsing issues.
+  - [Automations](guide/automations.md): a thread that the host runs on a
+    schedule.
+  - [Settings](guide/settings.md): the settings pages.
+  - [Recovery and troubleshooting](guide/troubleshooting.md): what to do when
+    something goes wrong.
 - [Keyboard shortcuts](SHORTCUTS.md): the default bindings.
 - [Remote hosts](REMOTE.md): run a host on Linux and reach it over SSH or
   Tailscale.
