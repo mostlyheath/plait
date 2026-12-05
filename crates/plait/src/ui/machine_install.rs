@@ -57,6 +57,45 @@ fn ssh_target(transport: &Transport) -> Option<(SshDestination, SshOptions)> {
     }
 }
 
+/// The longest "Checking…" stays: the probe's connect limit and its command.
+const CHECK_SECONDS: u64 = 30;
+
+impl super::settings_machines::MachinesUi {
+    /// The probe answered or failed: the "Checking…" line ends either way.
+    /// Only a machine that answers and has no host is offered the install.
+    pub(super) fn finish_check(
+        &mut self,
+        id: &MachineId,
+        serial: u64,
+        result: Result<Probe, impl Sized>,
+    ) {
+        if self.check_serial != serial {
+            return;
+        }
+        let Some(state) = self.install.as_mut().filter(|s| &s.id == id) else {
+            return;
+        };
+        match result {
+            Ok(probe) if !probe.installed => state.stage = Stage::Missing(probe),
+            _ => self.install = None,
+        }
+    }
+
+    /// Ends a check that is still running when its time is up. A later result
+    /// for it is dropped, because the install state is gone.
+    pub(super) fn end_check(&mut self, serial: u64) -> bool {
+        let running = self
+            .install
+            .as_ref()
+            .is_some_and(|state| state.stage == Stage::Checking);
+        if self.check_serial != serial || !running {
+            return false;
+        }
+        self.install = None;
+        true
+    }
+}
+
 impl Plait {
     /// After an SSH connection fails, ask the machine whether Plait is there.
     pub(super) fn check_install(&mut self, id: MachineId, cx: &mut Context<Self>) {
@@ -71,20 +110,29 @@ impl Plait {
             name: machine.name.clone(),
             stage: Stage::Checking,
         });
+        self.machines.check_serial += 1;
+        let serial = self.machines.check_serial;
         let task = cx
             .background_executor()
             .spawn(async move { install::probe(&destination, &options) });
+        // An SSH login that waits for the person can outlast its connect
+        // timeout; the line must not wait with it.
+        let limit = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(CHECK_SECONDS));
+        cx.spawn(async move |this, cx| {
+            limit.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.machines.end_check(serial) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(state) = this.machines.install.as_mut().filter(|s| s.id == id) else {
-                    return;
-                };
-                match result {
-                    // SSH itself failed, or Plait is there: the connection error says why.
-                    Ok(probe) if !probe.installed => state.stage = Stage::Missing(probe),
-                    _ => this.machines.install = None,
-                }
+                this.machines.finish_check(&id, serial, result);
                 cx.notify();
             });
         })
