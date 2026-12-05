@@ -1156,7 +1156,7 @@ parentheses.
 | Raised (`raised`, new) | Menus, pickers, the palette, toasts, bubbles, standard buttons | `#272c3b` | `#ffffff` |
 | Border (`border`) | Hairlines | `#252a38` | `#e3e3df` |
 | Control outline (`edge`) | Outlines of controls, boxes, and floating surfaces; the line | `#363d52` | `#d3d4cf` |
-| Selection (`selected`) | The selected row, tab, chip, or segment | `#262b3a` | `#e7e7e3` |
+| Selection (`selected`) | The selected row, tab, chip, or segment; a clear step from every surface, raised ones included, and past hover | `#3a3e4d` | `#dadad6` |
 | Hover (`hover`) | A hovered control or row | white at 4% | black at 4% |
 | Emphasis (`strong`, new) | Titles, the selected item, bubbles, the primary button's fill | `#e9ecf4` | `#16181c` |
 | Text (`text`) | Reading text and values | `#cdd2df` | `#2b2e33` |

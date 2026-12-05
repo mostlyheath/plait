@@ -33,7 +33,9 @@ pub struct Palette {
     pub violet: u32,
     pub red: u32,
     pub amber: u32,
-    /// Selected rows. Neutral, so accents stay meaningful.
+    /// Selected rows. Neutral, so accents stay meaningful. A clear step from
+    /// every surface a row can sit on, raised menus included, and stronger
+    /// than `hover`; the fill alone marks the row.
     pub selected: u32,
     /// Outline of raised controls such as the composer and approval card.
     pub edge: u32,
@@ -76,7 +78,7 @@ pub const PLAIT_DARK: Palette = Palette {
     violet: 0xb9a8e8,
     red: 0xe59ea5,
     amber: 0xdcbd88,
-    selected: 0x2e3035,
+    selected: 0x44474d,
     edge: 0x3d4048,
     focus_edge: 0x6b8bbf,
     hover: 0xffffff0b,
@@ -109,7 +111,7 @@ pub const PLAIT_LIGHT: Palette = Palette {
     violet: 0x6f4fc2,
     red: 0xb53a4c,
     amber: 0x8a5f0a,
-    selected: 0xe7e7e3,
+    selected: 0xdadad6,
     edge: 0xd3d4cf,
     focus_edge: 0x6f93d6,
     hover: 0x0000000a,
@@ -144,7 +146,7 @@ pub const STILLWATER: Palette = Palette {
     violet: 0xec8ac7,
     red: 0xec7368,
     amber: 0xeec96e,
-    selected: 0x2e3243,
+    selected: 0x43495b,
     edge: 0x464d66,
     focus_edge: 0x5a9aac,
     hover: 0xffffff0b,
@@ -166,7 +168,7 @@ pub const STILLWATER_DEEP: Palette = Palette {
     raised: 0x272c3b,
     border: 0x252a38,
     edge: 0x363d52,
-    selected: 0x262b3a,
+    selected: 0x3a3e4d,
     strong: 0xe9ecf4,
     text: 0xcdd2df,
     muted: 0x9aa2b8,
@@ -195,7 +197,7 @@ pub const STILLWATER_LIGHT: Palette = Palette {
     violet: 0x852261,
     red: 0xa4392c,
     amber: 0x76510b,
-    selected: 0xe3e7f2,
+    selected: 0xcacfdd,
     edge: 0xcbd1e2,
     focus_edge: 0x4f8798,
     hover: 0x1b20340a,
@@ -517,7 +519,7 @@ pub fn derive(scheme: &Scheme) -> Palette {
         violet,
         red,
         amber,
-        selected: shade(0.10),
+        selected: shade(if light { 0.20 } else { 0.17 }),
         edge: shade(0.18),
         focus_edge: mix(bg, blue, 0.75),
         hover: alpha(text, if light { 0x0a } else { 0x0b }),
@@ -600,6 +602,9 @@ pub fn contrast(a: u32, b: u32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The least contrast between a selected row's fill and any surface under it.
+    const SELECTED_STEP: f64 = 1.2;
 
     #[test]
     fn reads_both_published_layouts_and_ignores_comments() {
@@ -692,6 +697,7 @@ mod tests {
                 "{name}: hint on {surface:06x}"
             );
         }
+        assert_selected_reads(name, p);
         for surface in [p.bg, p.panel, p.raised] {
             for accent in [p.mint, p.blue, p.violet, p.red, p.amber] {
                 assert!(
@@ -700,6 +706,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A selected row is marked by its fill alone, so the fill must stand a
+    /// clear step off every surface a row sits on and read stronger than hover.
+    fn assert_selected_reads(name: &str, p: Palette) {
+        let hover = |surface| mix(surface, p.hover >> 8, f64::from(p.hover & 0xff) / 255.);
+        for surface in [p.bg, p.rail, p.panel, p.raised] {
+            let step = contrast(p.selected, surface);
+            assert!(
+                step >= SELECTED_STEP,
+                "{name}: selected {:06x} on {surface:06x} is {step}",
+                p.selected
+            );
+            let hovered = contrast(p.selected, hover(surface));
+            assert!(
+                hovered >= 1.1,
+                "{name}: selected is {hovered} from a hovered row on {surface:06x}"
+            );
+            let hover_step = contrast(hover(surface), surface);
+            assert!(
+                step >= hover_step + 0.1,
+                "{name}: selected {step} is not past hover {hover_step} on {surface:06x}"
+            );
+        }
+        // Text keeps its place on the fill.
+        let text = contrast(p.text, p.selected);
+        let secondary = contrast(p.muted, p.selected);
+        assert!(text >= 6.0, "{name}: text on selected {text}");
+        assert!(secondary >= 3.5, "{name}: muted on selected {secondary}");
     }
 
     #[test]
