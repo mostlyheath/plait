@@ -19,7 +19,7 @@ pub(super) fn machines_note(names: String) -> Div {
     row()
         .flex_shrink_0()
         .max_w(px(112.))
-        .gap(px(3.))
+        .gap(px(4.))
         .text_size(px(11.))
         .text_color(rgb(colors().subtle))
         .child(icon("machine").size(px(11.)).flex_shrink_0())
@@ -257,7 +257,7 @@ impl Plait {
                             )
                             .rounded_full()
                             .bg(rgba((amber << 8) | 0x24))
-                            .px(px(7.))
+                            .px(px(6.))
                             .py(px(2.)),
                         ),
                 )
@@ -345,7 +345,7 @@ impl Plait {
                         row()
                             .flex_shrink_0()
                             .max_w(px(120.))
-                            .gap(px(3.))
+                            .gap(px(4.))
                             .text_color(rgb(palette.subtle))
                             .child(
                                 icon("machine")
@@ -775,7 +775,7 @@ impl Plait {
         let badge = row()
             .flex_shrink_0()
             .max_w(px(96.))
-            .gap(px(3.))
+            .gap(px(4.))
             .child(
                 icon("machine")
                     .size(px(11.))

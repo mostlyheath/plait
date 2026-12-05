@@ -1206,7 +1206,7 @@ impl Plait {
                             .id("header-state")
                             .h(px(20.))
                             .flex_shrink_0()
-                            .px(px(7.))
+                            .px(px(6.))
                             .gap(px(4.))
                             .rounded_full()
                             .bg(rgba((tint << 8) | 36))

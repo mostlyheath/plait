@@ -343,7 +343,7 @@ impl Plait {
             .w_full()
             .min_w_0()
             .h(px(ROW_HEIGHT))
-            .px(px(10.))
+            .px(px(8.))
             .gap_2()
             .rounded_none()
             .rounded_t(px(SURFACE_CORNER))

@@ -1333,7 +1333,7 @@ impl Composer {
                 .w_full()
                 .max_w(px(SUGGESTION_WIDTH + SUGGESTION_GUTTER))
                 .pl(px(SUGGESTION_GUTTER))
-                .pb(px(6.))
+                .pb(px(8.))
                 .bg(rgb(colors().bg))
                 .child(list),
         )
@@ -1405,7 +1405,7 @@ impl Render for Composer {
                     .cursor(CursorStyle::IBeam)
                     .px(px(14.))
                     .pt(px(12.))
-                    .pb(px(6.))
+                    .pb(px(8.))
                     .min_h(px(42.))
                     .text_color(rgb(if self.enabled {
                         colors().text

@@ -610,7 +610,7 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Control 
     let tone = if on { Tone::Selected } else { Tone::Ghost };
     control(id, label.into(), tone)
         .h(px(22.))
-        .px(px(9.))
+        .px(px(8.))
         .flex_shrink_0()
         .rounded(px(ITEM_CORNER))
         .text_size(px(TYPE_META_SIZE))

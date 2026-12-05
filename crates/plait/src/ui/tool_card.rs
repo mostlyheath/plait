@@ -195,7 +195,7 @@ impl Plait {
         });
         (summary.is_some() || card.is_some()).then(|| {
             column()
-                .gap(px(2.))
+                .gap(px(4.))
                 .children(summary)
                 .children(card)
                 .into_any_element()

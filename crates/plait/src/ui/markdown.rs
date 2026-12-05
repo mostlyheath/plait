@@ -17,7 +17,7 @@ use std::ops::Range;
 const LIST_STEP: f32 = 20.;
 /// Width given to one character of a table cell, wide enough for monospace code.
 const CELL_CHARACTER: f32 = 8.4;
-const CELL_PADDING: f32 = 10.;
+const CELL_PADDING: f32 = 8.;
 
 /// Syntax classes drawn with the existing palette; see DESIGN.md.
 pub(super) fn token_color(token: Token) -> u32 {
@@ -210,7 +210,7 @@ impl Plait {
                 prose()
                     .flex_shrink_0()
                     .min_w(px(LIST_STEP))
-                    .pr(px(6.))
+                    .pr(px(4.))
                     .text_color(rgb(colors().muted))
                     .child(SharedString::from(
                         block.text[..marker].trim_end().to_owned(),
@@ -238,7 +238,7 @@ impl Plait {
             .w(px(width))
             .flex_shrink_0()
             .px(px(CELL_PADDING))
-            .py(px(5.));
+            .py(px(4.));
         // Text stays left-aligned inside its own box, so hit-testing is the
         // same in every column; the box moves instead.
         match align {

@@ -1058,7 +1058,7 @@ struct Place {
 
 fn anchored_place(anchor: Bounds<Pixels>, window: Size<Pixels>) -> Place {
     const MARGIN: f32 = 16.;
-    const GAP: f32 = 6.;
+    const GAP: f32 = 8.;
     let width = px(480.).min(window.width - px(2. * MARGIN)).max(px(240.));
     let left = anchor
         .left()
@@ -1125,13 +1125,13 @@ mod tests {
         let place = anchored_place(chip, window);
         assert!(place.above);
         assert_eq!(place.left, px(400.));
-        assert_eq!(place.edge, px(800. - 740. + 6.));
+        assert_eq!(place.edge, px(800. - 740. + 8.));
         assert_eq!(place.width, px(480.));
         // A control near the top: it opens downward from the control's bottom edge.
         let row = Bounds::new(point(px(300.), px(40.)), size(px(24.), px(24.)));
         let place = anchored_place(row, window);
         assert!(!place.above);
-        assert_eq!(place.edge, px(70.));
+        assert_eq!(place.edge, px(72.));
         // Near the right edge it moves left to stay inside the window.
         let right = Bounds::new(point(px(1150.), px(740.)), size(px(40.), px(24.)));
         assert_eq!(anchored_place(right, window).left, px(1200. - 480. - 16.));

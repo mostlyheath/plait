@@ -379,7 +379,7 @@ impl Plait {
                 .aria_label("Suggestions")
                 .audited()
                 .flex_wrap()
-                .gap(px(6.))
+                .gap(px(8.))
                 .children(chips)
                 .into_any_element(),
         )
@@ -775,14 +775,14 @@ impl Plait {
                     cx.notify();
                 }
             });
-        let mut options = column().gap(px(10.)).child(row().child(toggle));
+        let mut options = column().gap(px(12.)).child(row().child(toggle));
         if !open {
             return options;
         }
         let ssh = sheet.via == Via::Ssh;
         options = options.child(
             column()
-                .gap(px(5.))
+                .gap(px(4.))
                 .child(label("add-machine-via-label", "Connect over"))
                 .child(
                     row().child(
@@ -814,7 +814,7 @@ impl Plait {
         );
         let field = |id: &'static str, text: &'static str, input: &Entity<TextField>| {
             column()
-                .gap(px(5.))
+                .gap(px(4.))
                 .flex_1()
                 .min_w_0()
                 .child(label(id, text))
@@ -890,7 +890,7 @@ impl Plait {
                 column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(px(4.))
                     .child(
                         div()
                             .id(("add-machine-check", index))
@@ -936,10 +936,10 @@ impl Plait {
             .min_h_0()
             .px(px(24.))
             .py(px(16.))
-            .gap(px(14.))
+            .gap(px(16.))
             .child(
                 column()
-                    .gap(px(5.))
+                    .gap(px(4.))
                     .child(label("add-machine-label", "Machine"))
                     .child(sheet.machine.clone())
                     .child(hint(
@@ -979,7 +979,7 @@ impl Plait {
         if let Some(ready) = ready.as_ref().filter(|_| editing.is_none()) {
             body = body.child(
                 column()
-                    .gap(px(5.))
+                    .gap(px(4.))
                     .child(label("add-machine-name-label", "Name"))
                     .child(sheet.name.clone())
                     .child(hint(
@@ -1093,7 +1093,7 @@ impl Plait {
                 row()
                     .flex_shrink_0()
                     .px(px(24.))
-                    .py(px(14.))
+                    .py(px(16.))
                     .gap_3()
                     .border_b_1()
                     .border_color(rgb(palette.border))

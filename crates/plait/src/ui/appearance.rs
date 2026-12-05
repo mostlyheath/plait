@@ -542,11 +542,11 @@ impl Plait {
         let control = column()
             .w(px(260.))
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap(px(8.))
             .when_some(self.code_font.field.clone(), |el, field| el.child(field))
             .child(
                 row()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .items_start()
                     .child(div().h(px(16.)).flex().items_center().child(dot(tint)))
                     .child(tag("code-font-note", note, colors().subtle).line_height(px(16.))),
@@ -976,7 +976,7 @@ fn swatch(palette: &themes::Palette) -> Div {
     row()
         .flex_shrink_0()
         .gap(px(2.))
-        .px(px(5.))
+        .px(px(4.))
         .h(px(16.))
         .rounded_sm()
         .border_1()
