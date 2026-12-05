@@ -3,6 +3,29 @@
 What changed in each Plait release, newest first. Notes for the next release
 wait in [changes/](changes/README.md) until a release collects them.
 
+## v0.1.0-preview.91
+
+### Changed
+
+- Agent harness rows in Settings now show just the name and a short state, such as Ready or Not installed. Versions and other details are in the row's hover text.
+- Settings has six pages. Agents are on New threads, Linear is on Providers, and the version and update check are in one line at the foot. Rarely changed settings, such as fonts, the naming model, and build caches, are under Advanced, which starts closed. The host's connection line shows only when it is not connected.
+- In Settings, a machine, a provider, and a shortcut each show their main control and a ⋯ button; the rest of their actions, including Rename, Remove, Sign out, Clear and Reset, are in that button's menu. Switch machines from the machine menu at the top of the sidebar, and use the command palette to reload providers.
+- Project settings now opens on whether commands are sandboxed. Build output and the Pi agent's instructions, skills, and prompt templates are under Advanced, which starts closed; the Worktrees row is gone (File → Worktrees and the project's sidebar menu still open them), and Refresh for the agent setup is in the command palette.
+- Plait now uses one name for each idea. Pi's question before an edit or command is Approvals, with the choices Ask each time and Automatic. Whether a project's commands run sandboxed is its command policy. Permissions is kept for Codex and Claude Code. When a checkout is busy, a thread and a draft both offer Own worktree or Wait.
+- A Linear issue's Edit and Open in Linear are in one ⋯ menu, its labels show when you point at it, and Refresh is in the command palette. The machine menu shows its search field only when more than eight machines are saved.
+- Boxes no longer have a coloured line down one side. The current heading in a document's outline and the selected hunk in Changes are shown by a deeper fill, tool details sit in a box, and only quoted text keeps a thin line on its left.
+- Spacing in the interface now follows one scale, so gaps and padding are a little more even from view to view. Some rows, bars, and Settings pages shift by a point or two.
+
+### Fixed
+
+- Messages about a machine no longer stay in Settings forever. Removing a machine removes them, a "Checking whether Plait is on" line ends with its check, and a failure to reach a machine clears after ten seconds unless that machine is still failing.
+- The naming model picker in Settings now updates while it is open, so models appear when the host finishes reading provider keys, and a model that signs out is no longer listed.
+- A selected row in a menu, picker or the command palette is now easy to tell from the rows around it in every theme, dark and light.
+
+### Removed
+
+- Unused full-width History and Files views and unused commands were removed; nothing on screen changes.
+
 ## v0.1.0-preview.90
 
 ### Changed
