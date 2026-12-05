@@ -222,6 +222,23 @@ fn action_items(view: &Plait, window: &Window) -> Vec<Item> {
             let run = action.action();
             let hint = shortcut(run.as_ref(), window);
             let refusal = match action.id {
+                "thread.pin" if !view.host.connection.has_thread_pins => {
+                    Some("Update the host to pin threads.")
+                }
+                "thread.pin"
+                    if !view.host.connection.connected
+                        || view
+                            .host
+                            .thread
+                            .selected
+                            .as_deref()
+                            .and_then(|id| view.thread_index(id))
+                            .is_none_or(|index| {
+                                view.host.connection.threads()[index].archived == Some(true)
+                            }) =>
+                {
+                    Some("Open an unarchived thread first.")
+                }
                 "machine.reconnect" if !view.machine_offline() => Some("Available when offline."),
                 "file.check_links"
                     if !view.workspace.file_viewer.rendered()

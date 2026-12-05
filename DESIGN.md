@@ -2949,3 +2949,27 @@ marking where one setting ends and the next begins.
     `Approvals`, and harnesses with their own modes contain `Permissions`.
     Pi's card keeps its desktop preference available while the host list is
     unavailable. Its status appears when the host supplies it.
+  - Project settings now uses the same grouped cards on the background fill,
+    with a 16-point project header naming the machine beside it and the
+    checkout folder below. Commands, New threads, Linear, and the open
+    Advanced section (Build output) each sit in a card with loading, error,
+    and retry states inside the card that owns them; the Pi agent card holds
+    `Your Pi setup` with `Refresh`, `Instructions`, and foldable rows for
+    `MCP servers` and `Skills and prompt templates` (plus `Problems` when
+    present).
+
+### 58. Pinned threads per project
+
+Agreed on 2026-12-05 after a review of the mockup.
+
+- **Project rows.** Pinned threads come first in the order they were pinned.
+  A 1-point rule in the border colour separates them from the other threads.
+  A small pin takes the place of the age. The accessible label says “pinned”.
+- **Folded projects.** Pins stay visible. The count covers hidden threads only.
+- **Actions.** The thread menu offers `Pin to <project name>` or `Unpin`.
+  Cmd-Shift-P toggles the open thread’s pin. Archiving clears it.
+- **Done when** every window connected to the host sees the same pins and
+  activity leaves them in place.
+
+**Built.** The host stores the pin and its time, and publishes changes to
+connected clients. The sidebar updates after the host confirms the change.

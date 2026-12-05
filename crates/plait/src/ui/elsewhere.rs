@@ -599,6 +599,11 @@ impl Plait {
             if card.unread { ". Unread activity" } else { "" },
         );
         let thread_models = self.preferences.value.shown().thread_models;
+        let label = if summary.pinned {
+            format!("{label}, pinned")
+        } else {
+            label
+        };
         let label = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
             Some(model) => format!("{label}. Model {model}"),
             None => label,
@@ -673,6 +678,10 @@ impl Plait {
                                     })
                                     .when(!reachable, |el| el.text_color(rgb(palette.subtle))),
                             )
+                            .when(
+                                summary.pinned && (!thread_models || card.details.is_none()),
+                                |el| el.child(pin_icon()),
+                            )
                             .when_some(word, |el, word| {
                                 el.child(
                                     tag("elsewhere-status", word, state_color)
@@ -704,7 +713,8 @@ impl Plait {
                                     Some(model) => title(model.into_owned()),
                                     None => div().flex_1(),
                                 })
-                                .when_some(details.age, |el, age| {
+                                .when(summary.pinned, |el| el.child(pin_icon()))
+                                .when_some(details.age.filter(|_| !summary.pinned), |el, age| {
                                     el.child(div().flex_shrink_0().font_family(mono()).child(age))
                                 }),
                         )
@@ -737,30 +747,136 @@ impl Plait {
                         .absolute()
                         .top(px(27.))
                         .right(px(4.))
-                        .child(self.elsewhere_menu(menu_id, wish, machine_name, cx)),
+                        .child(self.elsewhere_menu(menu_id, wish, machine_name, index, cx)),
                 )
             })
             .into_any_element()
     }
 
-    /// A card's menu acts on the window's machine, so another machine's
-    /// card offers the one thing that can be done from here: going there.
     fn elsewhere_menu(
         &self,
         menu_id: String,
         wish: (MachineId, String),
         machine_name: String,
+        index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let open = wish.clone();
         let panel = self.row_menu_panel(menu_id, false, cx).child(
             button("elsewhere-open", format!("Open on {machine_name}"))
                 .when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
                     el.track_focus(focus)
                 })
                 .on_activate(cx, move |this, window, cx| {
-                    this.open_on_machine(wish.0.clone(), wish.1.clone(), window, cx)
+                    this.open_on_machine(open.0.clone(), open.1.clone(), window, cx)
                 }),
         );
-        anchored_row_menu(panel)
+        let found = self.elsewhere();
+        let target = self.machines.links.pin_target(&wish.0, &wish.1);
+        let project = found
+            .shared
+            .iter()
+            .find(|(_, copies)| copies.threads.contains(&index))
+            .map(|(path, _)| plait_client::state::project_name(path))
+            .or_else(|| {
+                found
+                    .only
+                    .iter()
+                    .find(|project| project.copies.threads.contains(&index))
+                    .map(|p| p.name.clone())
+            });
+        let Some(project) = project else {
+            return anchored_row_menu(panel);
+        };
+        let pinned = found.threads[index].summary.pinned;
+        let label = if pinned {
+            "Unpin".to_owned()
+        } else {
+            format!("Pin to {project}")
+        };
+        let available = target.is_some();
+        anchored_row_menu(
+            panel.child(
+                button("elsewhere-pin", label)
+                    .disabled(!available || self.navigation.pinning_elsewhere.is_some())
+                    .when(!available, |el| {
+                        el.tooltip(|_, cx| {
+                            cx.new(|_| {
+                                TextTooltip(
+                                    "Pinning needs a connected host with thread pin support."
+                                        .into(),
+                                )
+                            })
+                            .into()
+                        })
+                    })
+                    .on_activate(cx, move |this, _, cx| this.pin_elsewhere(wish.clone(), cx)),
+            ),
+        )
+    }
+
+    fn pin_elsewhere(&mut self, (machine, thread): (MachineId, String), cx: &mut Context<Self>) {
+        let Some((epoch, transport, pinned)) = self.machines.links.pin_target(&machine, &thread)
+        else {
+            return;
+        };
+        if self.navigation.pinning_elsewhere.is_some() {
+            return;
+        }
+        let host_id = self
+            .machines
+            .links
+            .rows(&machine)
+            .and_then(|rows| rows.host.as_ref())
+            .map(|h| h.id.clone());
+        self.navigation.pinning_elsewhere = Some((machine.clone(), epoch));
+        self.navigation.menu = None;
+        self.navigation.error = None;
+        let reached = transport.clone();
+        let read = cx.background_executor().spawn(async move {
+            use plait_client::host::{self, Error, Request, ThreadReply};
+            let client = super::settings_machines::probe_machine(reached)?;
+            if let Some(expected) = host_id
+                && host::workspace::view(&client)?.host.id != expected
+            {
+                return Err(Error::Protocol(
+                    "The machine’s host changed. Refresh its threads.".into(),
+                ));
+            }
+            let reply: ThreadReply = client.send(&Request::PinThread {
+                thread_id: thread.clone(),
+                pinned,
+            })?;
+            if reply.thread.id != thread || reply.thread.pinned != pinned {
+                return Err(Error::Protocol(
+                    "The host did not confirm this thread’s pin.".into(),
+                ));
+            }
+            Ok(reply.thread)
+        });
+        cx.spawn(async move |this, cx| {
+            let reply = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.navigation.pinning_elsewhere.as_ref() != Some(&(machine.clone(), epoch)) {
+                    return;
+                }
+                this.navigation.pinning_elsewhere = None;
+                if this.machines.links.current(&machine, epoch) {
+                    match reply {
+                        Ok(snapshot) => {
+                            if let Some(next) =
+                                this.machines.links.confirm_pin(&machine, epoch, &snapshot)
+                            {
+                                this.run_machine_link(machine, transport, next, cx);
+                            }
+                        }
+                        Err(error) => this.navigation.error = Some(error.to_string()),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 }

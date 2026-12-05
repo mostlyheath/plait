@@ -416,6 +416,33 @@ characters; a title with no visible text is `invalid_request`. `"archived":false
 restores a thread. Archiving changes only listing: the thread, its history, and
 its files are kept, and it can still run.
 
+### Pinned threads
+
+A host advertising `thread_pins_v1` in `host_info.capabilities` accepts this
+additive, versionless operation. An older host returns `invalid_request`.
+
+```json
+{"op":"pin_thread","thread_id":"HOST_UUID","pinned":true}
+```
+
+The success frame is `{"ok":true,"result":{"thread":SNAPSHOT}}`. The snapshot
+uses the version 7 shape with pin fields. The operation requires both fields,
+refuses extra fields (including `protocol_version`), and works during a run.
+Pinning an archived thread returns `conflict`. Archiving clears its pin in
+the same write. Repeating a pin preserves the original timestamp.
+
+On this capability, version 3 and later `watch`, `list_threads`,
+`watch_threads`, `rename_thread`, and `archive_thread`, and the versionless
+`list_threads_queue` and `watch_threads_queue`, accept `"include_pins":true`.
+Opted-in summaries and snapshots carry `pinned` (boolean, default false)
+and, while pinned, `pinned_at` (Unix milliseconds). Requests without the
+opt-in retain their existing shapes. Pins live in the host store and publish
+to the thread and list watches. The opted-in list watch includes recent pin
+changes in its 200-thread window. Pinning and unpinning preserve `updated_at`
+and paged listings keep their activity order. With `include_pins` enabled,
+`list_threads` also accepts `"pinned_only":true` to page through older pins
+on another machine without fetching its entire catalog.
+
 ### Thread naming
 
 These separate operations leave all existing status and thread reply shapes
@@ -3434,7 +3461,7 @@ and a partial frame has a 15-second deadline. SSH uses the bridge.
 
 These additive operations are versionless and do not change protocol versions 1–6. Requests accept only the `op` field; unknown fields return `invalid_request`.
 
-- `{"op":"host_info"}` returns `{"schema":1,"release":null,"build_id":null,"protocol_min":1,"protocol_max":7,"capabilities":["drain_v1","checkout_identity_v1","project_fingerprint_v1","guarded_discard_v1","build_cache_v1"],"storage_schema":1}`. Tagged host packages report the full release version, including the preview number. Untagged builds report a null release. Packaged hosts also report their build ID.
+- `{"op":"host_info"}` returns `{"schema":1,"release":null,"build_id":null,"protocol_min":1,"protocol_max":7,"capabilities":["drain_v1","checkout_identity_v1","project_fingerprint_v1","guarded_discard_v1","build_cache_v1","thread_pins_v1"],"storage_schema":1}`. Tagged host packages report the full release version, including the preview number. Untagged builds report a null release. Packaged hosts also report their build ID.
 - `{"op":"build_cache_status"}` (advertised by `build_cache_v1`) returns stored totals `{"schema":1,"total_bytes":N,"idle_bytes":N,"thread_count":N,"active_count":N,"cap_bytes":N,"measuring":false}` without walking thread caches inside the request; background sizing skips symlinks inside thread caches and sets `"measuring":true` while sizing is in progress or any thread cache has not yet been measured.
 - `{"op":"clear_build_caches"}` (advertised by `build_cache_v1`) moves idle thread build caches aside synchronously for background deletion while skipping active threads, reports freed bytes from the stored sizes without walking caches inside the request, and returns `{"schema":1,"cleared_threads":N,"cleared_bytes":N,"skipped_active":N,"total_bytes":N,"idle_bytes":0,"thread_count":N,"active_count":N,"cap_bytes":N,"measuring":false}`.
 - `{"op":"drain_for_update"}` returns `{"draining":true,"active_runs":N}`. Running and approval-waiting threads count as active. New work returns `busy` while accepted work, Stop, approvals, reads and watches continue. Repeating the request is safe.

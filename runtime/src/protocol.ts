@@ -54,7 +54,8 @@ export type SnapshotTool = {
 // Version 2 adds tool ordering (`after`) and the run's approval mode. Version 3 adds
 // thread metadata, reasoning, usage, and queued inputs. Saved snapshots from older
 // hosts lack them; `view` fills or strips them per client.
-export type Snapshot = {
+export type PinFields = { pinned?: boolean; pinned_at?: number };
+export type Snapshot = PinFields & {
   id: string; checkout: string; model: ModelChoice; status: Status;
   messages: SnapshotMessage[];
   live_text: string;
@@ -70,7 +71,7 @@ export type Snapshot = {
   records_revision?: number;
   image_input?: 'yes' | 'no' | 'unknown';
 };
-export type Summary = {
+export type Summary = PinFields & {
   id: string; checkout: string; model: ModelChoice; status: string;
   title: string; created_at: number; updated_at: number; archived: boolean; pending_approval: boolean;
   /** Version 4 only. */
@@ -105,7 +106,7 @@ export function legacy(snapshot: Snapshot) {
   };
 }
 /** The wire shape a client negotiated. Version 1 and 2 clients reject unknown fields. */
-export function view(snapshot: Snapshot, protocol: Protocol) {
+export function view(snapshot: Snapshot, protocol: Protocol, includePins = false) {
   const { approval_mode, tools, ...rest } = legacy(snapshot);
   if (protocol === 1) return { ...rest, tools: tools.map(({ after: _after, ...tool }) => tool) };
   // Tools saved before version 2 keep no `after`; clients show them in the old order.
@@ -116,6 +117,7 @@ export function view(snapshot: Snapshot, protocol: Protocol) {
     tools: snapshot.tools.map(({ after3, ...tool }) => after3 === undefined ? tool : { ...tool, after: after3 }),
     approval_mode: approval_mode ?? 'ask',
     title: snapshot.title ?? '', created_at: snapshot.created_at ?? 0, updated_at: snapshot.updated_at ?? 0,
+    ...(includePins ? pinFields(snapshot) : {}),
     archived: snapshot.archived ?? false, thinking_level: snapshot.thinking_level ?? 'off',
     queued: snapshot.queued ?? [], usage: snapshot.usage ?? null,
     live_reasoning: snapshot.live_reasoning ?? '', retry: snapshot.retry ?? null,
@@ -129,9 +131,13 @@ export function view(snapshot: Snapshot, protocol: Protocol) {
     harness: { id: harness?.id ?? 'pi', version: harness?.version ?? null, mode: harness?.mode ?? null, reported: harness?.reported ?? null },
   };
 }
+function pinFields(thread: PinFields): PinFields {
+  return { pinned: thread.pinned ?? false, ...(thread.pinned_at !== undefined ? { pinned_at: thread.pinned_at } : {}) };
+}
 /** A thread summary in the negotiated shape: the harness is a version 4 field. */
-export function summaryView(summary: Summary, protocol: Protocol): Summary {
-  const { harness, ...rest } = summary;
+export function summaryView(summary: Summary, protocol: Protocol, includePins = false): Summary {
+  const { harness, pinned, pinned_at, ...base } = summary;
+  const rest = includePins ? { ...base, ...pinFields({ pinned, pinned_at }) } : base;
   return protocol >= 4 ? { ...rest, harness: harness ?? 'pi' } : rest;
 }
 export const queuedView = (input: InputRecord): Queued => ({
@@ -156,7 +162,7 @@ export function validIdentity(value: unknown): boolean {
   const identity = value as Record<string, unknown>;
   return Object.keys(identity).length === 2 && ['dev', 'ino'].every(key => typeof identity[key] === 'string' && /^[0-9]{1,20}$/.test(identity[key] as string));
 }
-const fields: Record<string, string[]> = { install_harness: ['harness'], start_harness_sign_in: ['harness'],
+const fields: Record<string, string[]> = { pin_thread: ['thread_id', 'pinned'], install_harness: ['harness'], start_harness_sign_in: ['harness'],
   status: [], set_default_model: ['provider', 'model_id'], list_threads: ['checkout'],
   create_thread: ['checkout', 'provider', 'model_id', 'request_id'],
   submit: ['thread_id', 'request_id', 'text'], stop: ['thread_id'],
@@ -179,9 +185,10 @@ const optional5: Record<string, string[]> = { turn_records: ['before', 'limit'],
 export const RECORD_CURSOR = /^\d{1,16}:\d{1,16}:\d{1,16}:\d{1,16}$/;
 const optional4: Record<string, string[]> = { create_thread: ['harness', 'mode'], set_harness_path: ['path'], configure_thread: ['mode'] };
 const optional3: Record<string, string[]> = {
+  watch: ['include_pins'], rename_thread: ['include_pins'], archive_thread: ['include_pins'],
   set_mcp_server: ['definition'],
-  submit: ['when_busy'], list_threads: ['checkout', 'limit', 'cursor', 'archived'], history: ['before', 'limit'],
-  watch_threads: ['archived'], configure_thread: ['provider', 'model_id', 'thinking'],
+  submit: ['when_busy'], list_threads: ['checkout', 'limit', 'cursor', 'archived', 'include_pins', 'pinned_only'], history: ['before', 'limit'],
+  watch_threads: ['archived', 'include_pins'], configure_thread: ['provider', 'model_id', 'thinking'],
   create_thread: ['thinking'],
 };
 const limits: Record<string, number> = { list_threads: 200, history: 500, turn_records: 50 };
@@ -200,6 +207,8 @@ function validate3(request: Request) {
   if (request.before !== undefined && (typeof request.before !== 'string' || !(request.op === 'turn_records' ? RECORD_CURSOR : HISTORY_CURSOR).test(request.before))) invalid('Invalid before cursor.');
   if (request.op === 'turn_records' && request.before !== undefined && !(request.before as string).split(':').every(part => Number.isSafeInteger(Number(part)))) invalid('Invalid before cursor.');
   if (request.ref !== undefined && !HISTORY_REF.test(request.ref as string)) invalid('Invalid ref.');
+  if (request.pinned_only !== undefined && (typeof request.pinned_only !== 'boolean' || request.include_pins !== true)) invalid('pinned_only requires include_pins.');
+  if (request.include_pins !== undefined && typeof request.include_pins !== 'boolean') invalid('include_pins must be boolean.');
   if (request.archived !== undefined && typeof request.archived !== 'boolean') invalid('archived must be boolean.');
   if (request.when_busy !== undefined && request.when_busy !== 'follow_up' && request.when_busy !== 'steer') invalid('when_busy must be follow_up or steer.');
   if (request.thinking !== undefined && !THINKING_LEVELS.includes(request.thinking as ThinkingLevel)) invalid(`thinking must be one of ${THINKING_LEVELS.join(', ')}.`);
@@ -219,7 +228,7 @@ export function validate(value: unknown): Request {
   const expected = sixth && Object.hasOwn(fields6, known) ? fields6[known] : fifth && Object.hasOwn(fields5, known) ? fields5[known] : fourth && Object.hasOwn(fields4, known) ? fields4[known]
     : third && Object.hasOwn(fields3, known) ? fields3[known] : Object.hasOwn(fields, known) ? fields[known] : undefined;
   // `approval` stays allowed on every version so version 1 keeps its specific error.
-  const allowed = expected && [...expected, 'protocol_version', ...(['list_threads', 'create_thread', 'command_policy', 'agent_resources', 'submit'].includes(known) ? ['identity'] : []), ...(known === 'submit' ? ['approval'] : []), ...(third ? optional3[known] ?? [] : []),
+  const allowed = expected && [...expected, ...(known === 'pin_thread' ? [] : ['protocol_version']), ...(['list_threads', 'create_thread', 'command_policy', 'agent_resources', 'submit'].includes(known) ? ['identity'] : []), ...(known === 'submit' ? ['approval'] : []), ...(third ? optional3[known] ?? [] : []),
     ...(fourth ? optional4[known] ?? [] : []), ...(fifth ? optional5[known] ?? [] : []), ...(sixth ? optional6[known] ?? [] : [])];
   if (!allowed || Object.keys(request).some(key => key !== 'op' && !allowed.includes(key))) fail('invalid_request', 'Unknown operation or field.');
   if (request.identity !== undefined && !validIdentity(request.identity)) fail('invalid_request', 'Invalid checkout identity.');
@@ -231,7 +240,7 @@ export function validate(value: unknown): Request {
     fail('invalid_request', 'approval must be ask or auto and requires protocol_version 2.');
   }
   for (const key of expected) {
-    if (key === 'allow' || key === 'archived' || key === 'enabled') {
+    if (key === 'allow' || key === 'pinned' || key === 'archived' || key === 'enabled') {
       if (typeof request[key] !== 'boolean') fail('invalid_request', `${key} must be boolean.`);
     } else if (key === 'offset' || key === 'total') {
       if (!Number.isSafeInteger(request[key]) || (request[key] as number) < 0) fail('invalid_request', 'offset must be a non-negative integer.');

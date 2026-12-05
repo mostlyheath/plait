@@ -22,6 +22,7 @@ const columns = [
   ['threads', 'head', 'INTEGER NOT NULL DEFAULT 0'], ['requests', 'input', 'TEXT'], ['requests', 'entry', 'INTEGER'], ['requests', 'anchor', 'INTEGER'],
   ['threads', 'checkout', 'TEXT'], ['threads', 'status', 'TEXT'], ['threads', 'model', 'TEXT'], ['threads', 'title', 'TEXT'],
   ['threads', 'archived', 'INTEGER NOT NULL DEFAULT 0'], ['threads', 'pending', 'INTEGER NOT NULL DEFAULT 0'],
+  ['threads', 'pinned_at', 'INTEGER'], ['threads', 'pin_changed_at', 'INTEGER NOT NULL DEFAULT 0'],
   ['threads', 'created_at', 'INTEGER'], ['threads', 'updated_at', 'INTEGER'],
   ['requests', 'state', 'TEXT'], ['requests', 'queue', 'TEXT'],
   // Null for Pi, so threads saved before version 4 need no backfill.
@@ -33,6 +34,7 @@ const columns = [
 const summary = (row: Row): Summary => ({
   id: String(row.id), checkout: String(row.checkout), model: JSON.parse(String(row.model)), status: String(row.status),
   title: String(row.title ?? ''), created_at: Number(row.created_at ?? 0), updated_at: Number(row.updated_at ?? 0),
+  pinned: row.pinned_at != null, ...(typeof row.pinned_at === 'number' ? { pinned_at: row.pinned_at } : {}),
   archived: row.archived === 1, pending_approval: row.pending === 1,
   ...(typeof row.harness === 'string' ? { harness: row.harness as HarnessId } : {}),
 });
@@ -82,7 +84,9 @@ export class Store {
           AND root_dev=(SELECT json_extract(identity,'$.dev') FROM roots WHERE id=${row}.thread)
           AND root_ino=(SELECT json_extract(identity,'$.ino') FROM roots WHERE id=${row}.thread); END;`);
     }
-    this.db.exec('CREATE INDEX IF NOT EXISTS threads_recent ON threads(updated_at DESC)');
+    this.db.exec(`CREATE INDEX IF NOT EXISTS threads_recent ON threads(updated_at DESC);
+      CREATE INDEX IF NOT EXISTS threads_pin_activity ON threads(MAX(updated_at,pin_changed_at));
+      CREATE INDEX IF NOT EXISTS threads_pinned ON threads(updated_at) WHERE pinned_at IS NOT NULL;`);
     this.outputs = new CommandOutputs(this.db, { threadOutputsDir: directory });
     this.images = new Images(this.db);
     this.linear = new LinearCache(this.db);
@@ -238,15 +242,18 @@ export class Store {
       .map(row => ({ id: String(row.id), checkout: String(row.checkout), model: JSON.parse(String(row.model)), status: String(row.status) }));
   }
   /** Version 3 listing: most recently updated first, across checkouts unless one is given. */
-  summaries(options: { checkout?: string; limit: number; cursor?: string; archived: boolean }) {
+  summaries(options: { checkout?: string; limit: number; cursor?: string; archived: boolean; watchPins?: boolean; pinnedOnly?: boolean }) {
     const where = ['1=1']; const values: (string | number)[] = [];
     if (options.checkout !== undefined) { where.push('checkout=?'); values.push(options.checkout); }
     if (!options.archived) where.push('archived=0');
+    if (options.pinnedOnly) where.push('pinned_at IS NOT NULL');
     if (options.cursor !== undefined) {
       const [updated, rowid] = options.cursor.split(':').map(Number);
       where.push('(updated_at<? OR (updated_at=? AND rowid<?))'); values.push(updated, updated, rowid);
     }
-    const rows = this.db.prepare(`SELECT rowid,id,checkout,model,status,title,archived,pending,created_at,updated_at,harness FROM threads WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
+    // A change to an older pin must reach the bounded watch without changing its activity time.
+    const recent = options.watchPins ? 'MAX(updated_at,pin_changed_at)' : 'updated_at';
+    const rows = this.db.prepare(`SELECT rowid,id,checkout,model,status,title,archived,pinned_at,pending,created_at,updated_at,harness FROM threads WHERE ${where.join(' AND ')} ORDER BY ${recent} DESC, rowid DESC LIMIT ?`)
       .all(...values, options.limit + 1);
     const page = rows.slice(0, options.limit); const last = page.at(-1);
     return { threads: page.map(summary), next_cursor: rows.length > options.limit && last ? `${last.updated_at}:${last.rowid}` : null };
@@ -260,22 +267,34 @@ export class Store {
     return this.db.prepare('SELECT archived FROM threads WHERE id=?').get(id)?.archived === 1;
   }
   /** Saves the snapshot and its summary columns; reports whether the summary changed. */
-  save(snapshot: Snapshot, head = 0): boolean {
-    const previous = this.db.prepare('SELECT status,title,archived,pending,model,updated_at FROM threads WHERE id=?').get(snapshot.id);
+  save(snapshot: Snapshot, head = 0, pin?: boolean): boolean {
+    const previous = this.db.prepare('SELECT status,title,archived,pinned_at,pin_changed_at,pending,model,updated_at FROM threads WHERE id=?').get(snapshot.id);
     const now = Date.now();
+    // Run events can carry an older snapshot. Only a pin request or archive changes the stored pin.
+    let pinnedAt = typeof previous?.pinned_at === 'number' ? previous.pinned_at : null;
+    if (snapshot.archived || pin === false) pinnedAt = null;
+    else if (pin && pinnedAt === null) {
+      const last = this.db.prepare('SELECT MAX(pinned_at) AS last FROM threads').get()?.last;
+      pinnedAt = Math.max(now, Number(last ?? 0) + 1);
+    }
+    snapshot.pinned = pinnedAt !== null;
+    if (pinnedAt === null) delete snapshot.pinned_at;
+    else snapshot.pinned_at = pinnedAt;
     snapshot.created_at ??= now;
     // A status change is activity; streaming text within one status is not.
     if (snapshot.updated_at === undefined || (previous && previous.status !== null && previous.status !== snapshot.status)) snapshot.updated_at = now;
     const next = {
+      pinned_at: pinnedAt,
+      pin_changed_at: pinnedAt !== (previous?.pinned_at ?? null) ? now : Number(previous?.pin_changed_at ?? 0),
       status: snapshot.status, title: snapshot.title ?? '', archived: snapshot.archived ? 1 : 0, pending: snapshot.pending_approval ? 1 : 0,
       model: JSON.stringify(snapshot.model), updated_at: snapshot.updated_at,
     };
     // A thread never changes harness, so its column is written once and never compared.
     const harness = snapshot.harness && snapshot.harness.id !== 'pi' ? snapshot.harness.id : null;
-    this.db.prepare(`INSERT INTO threads (id,snapshot,head,checkout,status,model,title,archived,pending,created_at,updated_at,harness) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    this.db.prepare(`INSERT INTO threads (id,snapshot,head,checkout,status,model,title,archived,pinned_at,pin_changed_at,pending,created_at,updated_at,harness) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,head=MAX(threads.head,excluded.head),checkout=excluded.checkout,status=excluded.status,
-      model=excluded.model,title=excluded.title,archived=excluded.archived,pending=excluded.pending,created_at=excluded.created_at,updated_at=excluded.updated_at,harness=excluded.harness`)
-      .run(snapshot.id, JSON.stringify(boundSnapshot(snapshot)), head, snapshot.checkout, next.status, next.model, next.title, next.archived, next.pending, snapshot.created_at, next.updated_at, harness);
+      model=excluded.model,title=excluded.title,archived=excluded.archived,pinned_at=excluded.pinned_at,pin_changed_at=excluded.pin_changed_at,pending=excluded.pending,created_at=excluded.created_at,updated_at=excluded.updated_at,harness=excluded.harness`)
+      .run(snapshot.id, JSON.stringify(boundSnapshot(snapshot)), head, snapshot.checkout, next.status, next.model, next.title, next.archived, next.pinned_at, next.pin_changed_at, next.pending, snapshot.created_at, next.updated_at, harness);
     return !previous || (Object.keys(next) as (keyof typeof next)[]).some(key => previous[key] !== next[key]);
   }
   private input(id: string, row: Row): InputRecord {

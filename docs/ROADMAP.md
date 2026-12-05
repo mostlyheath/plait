@@ -269,6 +269,9 @@ changes, and tracking review per file, remain planned.
 
 ## Thread tabs and Linear
 
+Project pins are shared host state (agreed 2026-12-05). A thread stays in pin
+order until unpinned or archived. See [Pinned threads](HOST.md#pinned-threads).
+
 Thread and draft tabs have persisted order, bookmarks, keyboard navigation,
 overflow, and per-thread view state. The host stores tabs, layout, and selection
 per device; closing a tab does not stop a run or remove a worktree. Only the

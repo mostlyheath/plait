@@ -31,6 +31,12 @@ pub struct DrainReply {
 pub struct CancelReply {
     pub draining: bool,
 }
+impl HostInfo {
+    pub fn thread_pins(&self) -> bool {
+        self.capabilities.iter().any(|cap| cap == "thread_pins_v1")
+    }
+}
+
 fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::deserialize(d)
 }

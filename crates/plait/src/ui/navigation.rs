@@ -30,6 +30,7 @@ pub(super) struct Navigation {
     pub archived: bool,
     pub rename: Option<(String, Entity<TextField>)>,
     pub menu: Option<String>,
+    pub(super) pinning_elsewhere: Option<(plait_client::machines::MachineId, u64)>,
     /// A row menu takes focus on its first item when it opens, so Escape
     /// reaches it before the message box's bindings. Escape gives focus back to
     /// `menu_return`. The handle is made on first use.
@@ -64,6 +65,7 @@ impl Navigation {
             archived: false,
             rename: None,
             menu: None,
+            pinning_elsewhere: None,
             menu_focus: None,
             menu_panel: None,
             popover_blur: None,
@@ -91,6 +93,7 @@ struct RowCache {
     projects: Option<HashMap<PathBuf, usize>>,
     rows: Rc<Vec<Row>>,
     filtered: Vec<usize>,
+    dividers: Rc<HashSet<usize>>,
     /// What the other saved machines add, and what it was built from.
     elsewhere: Rc<Elsewhere>,
     elsewhere_key: Option<ElsewhereKey>,
@@ -428,39 +431,39 @@ impl Plait {
         let mut filtered = Vec::new();
         let drafted = key.draft.then(|| self.project_of(&key.checkout));
         let mut rows = Vec::new();
-        for (pi, project) in self.state.projects.iter().enumerate() {
-            let matching = grouped.get(project.checkout.as_path());
-            let draft = drafted == Some(project.checkout.as_path());
+        let mut dividers = HashSet::new();
+        for (index, project) in self.state.projects.iter().enumerate() {
             let open = !self.project_collapsed(&project.checkout);
-            let copies = elsewhere.shared.get(&project.checkout);
-            let there =
-                copies.map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
-            let own_count = matching.map_or(0, Vec::len);
+            let there = elsewhere
+                .shared
+                .get(&project.checkout)
+                .map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
+            let own = grouped
+                .remove(project.checkout.as_path())
+                .unwrap_or_default();
+            let cards = self.project_cards(&own, &there, &elsewhere);
+            filtered.extend(
+                cards
+                    .pins
+                    .iter()
+                    .chain(&cards.others)
+                    .filter_map(|row| match row {
+                        Row::Thread(index) => Some(*index),
+                        _ => None,
+                    }),
+            );
             rows.push(Row::Project {
-                index: pi,
+                index,
                 after: !rows.is_empty(),
-                folded: (!open)
-                    .then(|| own_count + there.len())
-                    .filter(|count| *count > 0),
+                folded: cards.folded_count(open),
             });
-            if draft {
-                rows.push(Row::Draft);
-            }
-            let own = match grouped.get_mut(project.checkout.as_path()) {
-                Some(indices) => {
-                    nav::sort_cards(
-                        indices,
-                        self.host.connection.threads(),
-                        &self.lists().unread,
-                    );
-                    filtered.extend_from_slice(indices);
-                    indices.as_slice()
-                }
-                None => &[],
-            };
-            if open {
-                self.push_cards(own, &there, &elsewhere, &mut rows);
-            }
+            Self::append_project_cards(
+                &mut rows,
+                &mut dividers,
+                cards,
+                open,
+                drafted == Some(project.checkout.as_path()),
+            );
         }
         for (index, project) in elsewhere.only.iter().enumerate() {
             if !elsewhere.lists_project(Some(&project.copies), false, listing) {
@@ -468,15 +471,15 @@ impl Plait {
             }
             let open = !self.navigation.elsewhere_collapsed.contains(&project.key);
             let there = elsewhere.listed_threads(&project.copies, listing);
+            let cards = self.project_cards(&[], &there, &elsewhere);
             rows.push(Row::ElsewhereProject {
                 index,
                 after: !rows.is_empty(),
-                folded: (!open && !there.is_empty()).then_some(there.len()),
+                folded: cards.folded_count(open),
             });
-            if open {
-                rows.extend(there.iter().copied().map(Row::Elsewhere));
-            }
+            Self::append_project_cards(&mut rows, &mut dividers, cards, open, false);
         }
+        cache.dividers = Rc::new(dividers);
         // Automations are the window's machine's own.
         if self.automations.section_visible() {
             let open = !self.automations.collapsed;
@@ -504,32 +507,44 @@ impl Plait {
         }
     }
 
-    /// One project's cards in the order cards take: the window's own
-    /// threads, and other machines' threads of the same project among them.
-    fn push_cards(
+    fn project_cards(
         &self,
         own: &[usize],
         there: &[usize],
         elsewhere: &Elsewhere,
-        rows: &mut Vec<Row>,
-    ) {
+    ) -> nav::ProjectCards<Row> {
         let threads = self.host.connection.threads();
-        let unread = &self.lists().unread;
-        let mut there = there.iter().copied().peekable();
-        for &index in own {
-            let (priority, updated, _) = nav::card_order(&threads[index], unread);
-            while let Some((thread, machine)) =
-                there.peek().and_then(|&other| elsewhere.thread(other))
-            {
-                let other = nav::card_order(&thread.summary, &machine.lists.unread);
-                if (other.0, other.1) >= (priority, updated) {
-                    break;
-                }
-                rows.extend(there.next().map(Row::Elsewhere));
-            }
-            rows.push(Row::Thread(index));
+        let here = own
+            .iter()
+            .map(|&i| (Row::Thread(i), &threads[i], &self.lists().unread, 0));
+        let remote = there.iter().filter_map(|&i| {
+            let (thread, machine) = elsewhere.thread(i)?;
+            Some((
+                Row::Elsewhere(i),
+                &thread.summary,
+                &machine.lists.unread,
+                thread.machine + 1,
+            ))
+        });
+        nav::project_cards(here.chain(remote))
+    }
+
+    fn append_project_cards(
+        rows: &mut Vec<Row>,
+        dividers: &mut HashSet<usize>,
+        cards: nav::ProjectCards<Row>,
+        open: bool,
+        draft: bool,
+    ) {
+        let (pins, others) = cards.visible(open);
+        rows.extend_from_slice(pins);
+        if !pins.is_empty() && (!others.is_empty() || (open && draft)) {
+            dividers.insert(rows.len() - 1);
         }
-        rows.extend(there.map(Row::Elsewhere));
+        if open && draft {
+            rows.push(Row::Draft);
+        }
+        rows.extend_from_slice(others);
     }
 
     /// What the other saved machines add to the list, as the rows last
@@ -858,6 +873,11 @@ impl Plait {
             },
             if card.unread { ". Unread activity" } else { "" },
         );
+        let name = if thread.pinned {
+            format!("{name}, pinned")
+        } else {
+            name
+        };
         let name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
             Some(model) => format!("{name}. Model {model}"),
             None => name,
@@ -924,6 +944,10 @@ impl Plait {
                                         .flex_shrink_0(),
                                 )
                             })
+                            .when(
+                                thread.pinned && (!thread_models || card.details.is_none()),
+                                |el| el.child(pin_icon()),
+                            )
                             .when_some(card.word, |el, word| {
                                 el.child(
                                     tag("thread-status", word, state_color)
@@ -954,7 +978,8 @@ impl Plait {
                                 .when_some(details.model, |el, model| {
                                     el.child(title(model.into_owned()))
                                 })
-                                .when_some(details.age, |el, age| {
+                                .when(thread.pinned, |el| el.child(pin_icon()))
+                                .when_some(details.age.filter(|_| !thread.pinned), |el, age| {
                                     el.child(div().flex_shrink_0().font_family(mono()).child(age))
                                 }),
                         )
@@ -1128,6 +1153,7 @@ impl Plait {
         let items = self.tree_items(&rows, cx);
         let empty = rows.is_empty();
         let keyboard = items.clone();
+        let dividers = self.navigation.row_cache.borrow().dividers.clone();
         column()
             .id("project-tree")
             .role(Role::Tree)
@@ -1169,7 +1195,7 @@ impl Plait {
                         self.navigation.scroll.clone(),
                         cx.processor(move |this, position, window, cx| {
                             let (_, focus) = &items[position];
-                            match rows[position] {
+                            let item = match rows[position] {
                                 Row::Project {
                                     index,
                                     after,
@@ -1201,6 +1227,15 @@ impl Plait {
                                 Row::AutomationsNew => this.automations_new_row(focus, cx),
                                 Row::Automation(index) => this.automation_card(index, focus, cx),
                                 Row::AutomationsEmpty => this.automations_empty_row(focus),
+                            };
+                            if dividers.contains(&position) {
+                                column()
+                                    .w_full()
+                                    .child(item)
+                                    .child(div().h(px(1.)).bg(rgb(colors().border)))
+                                    .into_any_element()
+                            } else {
+                                item
                             }
                         }),
                     )
@@ -1392,6 +1427,13 @@ impl Plait {
         let owner = id.to_owned();
         let rename = id.to_owned();
         let archive = id.to_owned();
+        let pin = id.to_owned();
+        let project = plait_client::state::project_name(self.project_of(&thread.checkout));
+        let pin_label = if thread.pinned {
+            "Unpin".to_owned()
+        } else {
+            format!("Pin to {project}")
+        };
         let make_automation = id.to_owned();
         let can_make_automation =
             self.automations.supported && self.automations.by_thread(id).is_none();
@@ -1436,6 +1478,24 @@ impl Plait {
                 "thread.rename",
                 "thread-rename-keys",
             ))
+            .when(!archived, |el| {
+                let supported = self.host.connection.has_thread_pins;
+                el.child(keyed(
+                    button("thread-pin", pin_label)
+                        .disabled(!supported)
+                        .when(!supported, |el| {
+                            el.tooltip(|_, cx| {
+                                cx.new(|_| TextTooltip("Update the host to pin threads.".into()))
+                                    .into()
+                            })
+                        })
+                        .on_activate(cx, move |this, window, cx| {
+                            this.toggle_thread_pin(&pin, window, cx)
+                        }),
+                    "thread.pin",
+                    "thread-pin-keys",
+                ))
+            })
             .child(keyed(
                 button(
                     "thread-archive",
@@ -1511,6 +1571,7 @@ impl Plait {
             })
             .when(!allow_thread_shortcuts, |el| {
                 el.on_action(|_: &super::RenameThread, _, cx| cx.stop_propagation())
+                    .on_action(|_: &super::PinThread, _, cx| cx.stop_propagation())
                     .on_action(|_: &super::ArchiveThread, _, cx| cx.stop_propagation())
             })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1770,6 +1831,33 @@ impl Plait {
         }
         let id = id.clone();
         self.manage_thread(id.clone(), Request::rename_thread(id, name), window, cx);
+    }
+
+    pub(super) fn toggle_thread_pin(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.host.connection.has_thread_pins {
+            return;
+        }
+        let Some(index) = self.thread_index(id) else {
+            return;
+        };
+        let thread = &self.host.connection.threads()[index];
+        if thread.archived == Some(true) {
+            return;
+        }
+        self.manage_thread(
+            id.to_owned(),
+            Request::PinThread {
+                thread_id: id.to_owned(),
+                pinned: !thread.pinned,
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn archive_thread(

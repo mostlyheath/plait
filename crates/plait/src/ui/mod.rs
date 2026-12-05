@@ -152,6 +152,7 @@ actions!(
         ToggleChangedFiles,
         RenameThread,
         ArchiveThread,
+        PinThread,
         ToggleArchived,
         FilterThreads,
         ToggleNotifications,
@@ -201,6 +202,13 @@ pub struct Plait {
     /// Whether Project settings' Advanced section is open. Closed every time
     /// Project settings opens, and never saved.
     settings_project_advanced: bool,
+    /// Whether Project settings' MCP servers list is unfolded inside the Pi
+    /// agent card. Closed every time Project settings opens, and never saved.
+    settings_project_mcp: bool,
+    /// Whether Project settings' skills and prompt templates list is unfolded
+    /// inside the Pi agent card. Closed every time Project settings opens, and
+    /// never saved.
+    settings_project_skills: bool,
     /// A person asked for an update check, so its result is reported.
     update_asked: bool,
     /// Shared by both pages: opening either starts it at the top.
@@ -280,7 +288,9 @@ pub struct Plait {
 
 impl Plait {
     fn host_client(&self) -> plait_client::host::Client {
-        self.host_client.clone()
+        self.host_client
+            .clone()
+            .with_pin_fields(self.host.connection.has_thread_pins)
     }
     fn host_is_local(&self) -> bool {
         self.host_local
@@ -442,6 +452,8 @@ impl Plait {
             settings_tab: Default::default(),
             settings_advanced: Default::default(),
             settings_project_advanced: false,
+            settings_project_mcp: false,
+            settings_project_skills: false,
             update_asked: false,
             settings_scroll: ScrollHandle::new(),
             keyboard: Default::default(),
@@ -918,6 +930,8 @@ impl Plait {
             && (!self.settings_open || self.settings_page != settings::SettingsPage::Project)
         {
             self.settings_project_advanced = false;
+            self.settings_project_mcp = false;
+            self.settings_project_skills = false;
         }
         if page.is_some() && !self.settings_open {
             self.settings_restore = window.focused(cx);
@@ -1596,6 +1610,11 @@ impl Render for Plait {
             .on_action(cx.listener(|this, _: &RenameThread, window, cx| {
                 if let Some(id) = this.host.thread.selected.clone() {
                     this.begin_rename(id, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PinThread, window, cx| {
+                if let Some(id) = this.host.thread.selected.clone() {
+                    this.toggle_thread_pin(&id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ArchiveThread, window, cx| {

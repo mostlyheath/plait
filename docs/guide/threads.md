@@ -14,6 +14,12 @@ Choose **New thread** to open a draft.
 - Expand a project to see its threads and their states, or fold it to see its count.
 - **Open project…** is below the list.
 
+Right-click a thread or open its **⋯** menu and choose **Pin to** followed by the project name.
+Pins stay at the top of that project in the order you pinned them, even when
+the project is folded. The count shows how many threads the fold hides.
+Choose **Unpin**, or press **Cmd-Shift-P** to toggle the open thread’s pin.
+Pins follow the host across windows and Macs. Archiving a thread clears its pin.
+
 **Every thread** shows the current machine’s unarchived threads by project, including threads in folded projects. Its bar counts threads that need a decision or recovery, threads that are working, and finished threads with unread activity.
 
 - Open it with **Needs you**, `Cmd-Shift-E`, or **Every Thread** in the command palette.
@@ -22,15 +28,15 @@ Choose **New thread** to open a draft.
 - Find and New thread are not repeated there: **Find anything** and **New thread** in the sidebar, or `Cmd-K` and `Cmd-N` and their menu items with the sidebar hidden, do the same.
 
 - Each thread card shows its title and a state mark.
-- Within a project, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update.
+- Among unpinned sidebar threads and in Every thread, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update.
 - In the sidebar each thread is one line, with its state word at the right. Hover over it to see its model, harness, and age; **View → Show → Thread Models** puts the model line back under every thread.
 - Every thread's cards show the harness, model, and update age when available.
 - A branch appears when Plait knows the branch of that thread's own Plait-created worktree.
 
 - Use **Show or Hide Archived Threads** in the menu or palette.
-- Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving only hides a thread from the default list and never stops an active run.
+- Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving hides a thread from the default list, clears its pin, and keeps an active run going.
 - **Cmd-Option-R** renames the open thread and **Cmd-Option-A** archives or unarchives it.
-- The host streams live updates for the newest 200 threads; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state.
+- The host streams live updates for the 200 threads with the most recent activity or pin changes; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state.
 - **Mute or Unmute Thread Alerts** and **Show Hidden Projects** are there too.
 
 Archiving the open thread with **Cmd-Option-A**, **Archive or Unarchive Thread** in the **Thread** menu, or the palette asks "Archive this thread?" first.

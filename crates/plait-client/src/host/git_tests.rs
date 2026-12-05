@@ -144,9 +144,7 @@ fn an_older_host_is_named_and_pages_are_requested_through_the_client() {
             seen
         })
     };
-    let client = Client {
-        transport: super::super::Transport::Local(path),
-    };
+    let client = Client::at_socket(path);
     let old = read::<String>(&client, Path::new("/repo"), None, Read::Status).unwrap_err();
     assert!(matches!(&old, Error::Protocol(m) if m == OLDER_HOST));
     let remote = read::<String>(&client, Path::new("/repo"), None, Read::Branches).unwrap();

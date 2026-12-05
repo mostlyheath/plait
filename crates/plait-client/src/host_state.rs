@@ -20,6 +20,7 @@ pub struct HostConnection {
     pub connected: bool,
     pub has_checkout_identity: bool,
     pub has_build_cache: bool,
+    pub has_thread_pins: bool,
     pub connecting: bool,
     pub error: Option<String>,
     pub status: Option<Status>,
@@ -262,6 +263,7 @@ impl HostState {
         self.connection.connected = false;
         self.connection.has_checkout_identity = false;
         self.connection.has_build_cache = false;
+        self.connection.has_thread_pins = false;
         self.connection.connecting = true;
         self.connection.error = None;
         if self.connection.saving {
