@@ -2448,6 +2448,258 @@ raw bytes remain in the patch. Complete page validation and patch preparation
 run off the UI thread. These operations provide no staging,
 attribution proof, or reviewed baseline, and make no change to undo semantics.
 
+## Agents a thread starts
+
+Agreed on 2026-12-05 for
+[#353](https://github.com/mostlyheath/plait/issues/353); not built. A
+harness can start agents of its own, and commands that keep running in the
+background. The host reports them so the desktop can show each one as it
+starts ([design](../DESIGN.md#agents--planned-steps-59-and-60)).
+
+- **Read-only.** The host starts, steers, and stops none of them. No
+  operation here changes an agent.
+- **Only what the harness reported.** Every field but `id`, `kind`,
+  `state`, `task`, `run`, and `started_at` is null when the harness did not report
+  it. The host never fills one from another fact: it does not call an agent
+  completed because the call that started it returned.
+- **No harness names in the shape.** Each adapter translates what its
+  harness reports. The first build fills the report for Claude Code threads
+  only; other threads report no agents.
+
+A host advertising `thread_agents_v1` in `host_info.capabilities` accepts
+the additions below. They need no protocol version. A request without
+`"include_agents":true` keeps its reply shape exactly, and an older host
+refuses that field and the two new operations with `invalid_request`. The
+desktop sends them only to a host with the capability. The two new
+operations need no flag.
+
+**Compatibility.** Older clients refuse an unknown field on a summary, a
+snapshot, and a history page, a null one included, so nothing here may
+reach a reply to a request without the opt-in: not the initial or a later
+frame of a watch, and not a snapshot returned by a write. Tests compare
+each of those replies, for every versioned read and both queue variants,
+with and without the field. Storage is additive and separate from the
+conversation's own entries, which an older build writes; a thread saved
+before this reads as having no agents.
+
+### An agent
+
+```json
+{"id":"HOST_UUID","kind":"agent","state":"running","task":"Find where frames are dropped","run":"STABLE_ID","started_at":1764950000000,"ended_at":null,"call":"STABLE_ID","parent":null,"name":"Explore","doing":{"name":"read","target":"runtime/src/claude/transcript.ts"},"note":null,"model":null,"effort":null,"steps":8,"tokens":19600,"elapsed_ms":22000,"background":false,"harness":null}
+```
+
+All keys are always present. Nullable fields use JSON null.
+
+| Field | Meaning | Bound |
+|---|---|---|
+| `id` | The host's own ID, stable for the life of the thread. One ID is one run of one task: a task the harness resumes is a new agent. The harness's task ID never crosses the socket | — |
+| `kind` | `agent`, or `command` for a command the harness reports as running in the background. An ordinary command call is a tool, not an agent | — |
+| `state` | `starting`, `running`, `paused`, `completed`, `failed`, `stopped`, or `unknown`; see below | — |
+| `task` | One line: the harness's description of the work. For a command the harness ties to a call, the command that call ran. Whitespace runs collapse to one space and control characters are removed | 200 characters |
+| `run` | The snapshot and history ID of the message that started the run the agent belongs to | — |
+| `started_at` | When the host received the report that it started, in Unix milliseconds | — |
+| `ended_at` | Null, or when the host received the report that it ended. Null for `unknown` | — |
+| `call` | Null, or the snapshot and history ID of the tool call that started it. Null for an agent started inside another agent, whose call is not in the thread's conversation | — |
+| `parent` | Null, or the `id` of the agent that started it | — |
+| `name` | Null, or what the harness calls this kind of agent | 64 characters |
+| `doing` | Null, or its latest step as `{name,target}`: the tool's name and a one-line preview of its arguments, or a null `target` when the harness named only the tool. Live only: null once the agent ended, and never stored | `name` 64, `target` 200 |
+| `note` | Null, or the harness's closing words about the agent when it ended. It is the agent's own text, as a tool's output is | 512 characters, the last kept |
+| `model`, `effort` | Null, or the model and reasoning effort the harness says the agent uses, as the harness names them | 128 and 32 characters |
+| `steps`, `tokens`, `elapsed_ms` | Null, or the harness's own counts: tool calls made, total tokens, and running time. The host does not compute them | unsigned integers |
+| `background` | Null, or whether the harness says the agent runs without its parent waiting | — |
+| `harness` | Null, or `pi`, `codex`, or `claude`: set only for a `command` whose program is that harness's own; see below | — |
+
+Characters are Unicode scalar values, as for a thread's `title`.
+
+**States.** `starting`, `running`, `paused`, `completed`, `failed`, and
+`stopped` are the harness's report, translated. `unknown` is the host's
+own, and has one cause: whatever reported the agent is gone (its process
+ended because the run finished, was stopped, or failed, or the host
+restarted and the run did not survive) before it reported how the agent
+ended. The host never turns a missing report into one of the three ends.
+
+- An end is taken whenever it arrives and from whichever report carries
+  it. A harness's list of live tasks that no longer names an agent does not
+  end it: the end may be reported afterwards.
+- An agent that ended stays ended. Later progress for it is dropped.
+- A start that repeats changes nothing. Progress or an end for an agent the
+  host never saw start makes no agent: it has no start time and no kind.
+- A client treats a state it does not know as `unknown`.
+
+**Another harness's program.** `harness` is set only when all of these
+hold: the harness ties the command to a call; that call's command, before
+any clipping, is one simple command; and its program, without its folder,
+is exactly `pi`, `codex`, or `claude`. An environment assignment, a
+wrapper, a substitution, a pipeline, or a list such as `codex … && make`
+leaves `harness` null. A harness's description of a task is never matched.
+Nothing else is read from the command: not a model, not a prompt, not a
+state. A command with a `harness` counts in `running` below; any other
+command counts in `commands`.
+
+**Order.** The host numbers a thread's agents as it records them. That
+order, not the start time, is what "oldest first" and paging mean here.
+
+**Bounds.** The host keeps the detail of the first 64 agents of one run.
+Later ones are not recorded and appear in no list, but the host tracks
+each one's state, so the counts below stay right, and counts each once in
+`dropped`. Text bounds are in the table; they do not set the snapshot's
+`truncated`.
+
+### In the snapshot
+
+`watch` at version 3 or later accepts `"include_agents":true`. Each
+snapshot then has `"agents":[AGENT]` and `"agents_truncated":false`. The
+array holds, oldest first:
+
+- every agent that has not ended, of any run;
+- every agent of the thread's latest run;
+- every agent whose `call` is one of the snapshot's `tools`.
+
+It holds at most 64 agents and counts toward the snapshot's size limit,
+after the content the earlier versions bound. When there are more, or the
+snapshot would be too large, ended agents are left out first, oldest
+first, then the newest of the rest, and `agents_truncated` is true. A
+client never reads an agent's absence from a truncated array as its end;
+`thread_agents` has the rest.
+
+An agent's start, a change of its `state`, and its end reach watchers as a
+tool's changes do. Changes to `doing`, `steps`, `tokens`, and `elapsed_ms`
+are coalesced and reach watchers at most every 250 ms.
+
+### In the thread list
+
+`list_threads` and `watch_threads` at version 3 or later, and the
+versionless `list_threads_queue` and `watch_threads_queue`, accept
+`"include_agents":true`. Each summary then has `agents`:
+
+```json
+{"agents":{"running":2,"commands":1,"revision":7}}
+```
+
+- `agents` is null for a thread that has never reported one.
+- `running` counts agents in `starting` or `running`, recorded or not:
+  every `agent`, and every `command` with a `harness`. `commands` counts
+  the other commands in those states.
+- `revision` starts at 0, is stored, and advances whenever anything a list
+  of the thread's agents would show changes: one is added, or its `state`,
+  `task`, `name`, `parent`, or `harness` changes, or `dropped` grows, or a
+  new run becomes the thread's latest. It does not advance for `doing` or
+  the counts, and it advances when a restart turns agents `unknown`.
+- A change to any of the three changes the summary, as its other fields
+  do, and the list watch coalesces it as it does any change: it promises
+  the latest numbers, not a frame for each change. What an agent is doing
+  never changes a summary.
+
+### Listing a thread's agents
+
+```json
+{"op":"thread_agents","thread_id":"HOST_UUID","run":"latest"}
+{"op":"thread_agents","thread_id":"HOST_UUID","limit":50,"before":"CURSOR"}
+```
+
+The reply is
+`{"schema":1,"agents":[AGENT],"before":null,"revision":7,"dropped":0}`.
+
+- With `"run":"latest"`, in one reply and oldest first: the agents of the
+  thread's latest run, and every agent of an earlier run that has not
+  ended. The latest run is the one started most recently, by the rule that
+  says which input started a run
+  ([Protocol version 7](#protocol-version-7)), even when it has no agents.
+  `limit` and `before` are refused.
+- Without `run`, every agent of the thread in pages, newest page first and
+  oldest first within a page, as `history` pages. `limit` is 1 to 100,
+  default 50. Pass the reply's `before` for the next older page; null means
+  the page starts the list.
+- `revision` is the summary's. `dropped` is how many agents were counted
+  and not recorded: in the latest run with `"run":"latest"`, otherwise in
+  the whole thread, the same on every page.
+- The operation takes no `protocol_version` and refuses unknown fields. An
+  unknown thread returns `not_found`. Reading never starts or resumes work.
+
+### One agent's detail
+
+```json
+{"op":"thread_agent","thread_id":"HOST_UUID","agent_id":"HOST_UUID"}
+```
+
+The reply is
+`{"schema":1,"agent":AGENT,"prompt":"What it was asked","result":"What it answered","steps":[{"name":"read","target":"src/main.rs","status":"done"}],"steps_total":17}`.
+
+- `prompt` is what the harness reports the agent was asked, and `result`
+  is the agent's final report when the harness reports one for an agent
+  that completed. Either is null otherwise. A receipt saying that an agent
+  was launched is not a result, and a command has neither. They keep their
+  first and last 4096 UTF-16 code units respectively.
+- `steps` holds the latest 20 steps the harness reported for the agent,
+  oldest first, each `{name,target,status}`: a tool's name, a one-line
+  preview of its arguments (200 characters) or null, and a tool status.
+  `steps_total` is the agent's `steps`, which can be null and can exceed
+  the steps held. For a `command`, `steps` is empty: nothing inside it is
+  reported.
+- It is not a transcript, and it carries no output of a command. The call
+  that started an agent keeps its own record in `history`, unchanged.
+- An unknown thread or agent returns `not_found`.
+
+### In history
+
+`history` at version 3 or later accepts `"include_agents":true`. The page
+then has `"agents":[AGENT]` and `"agents_truncated":false`: the recorded
+agents whose `call` is a tool item of the page, and every recorded agent
+those started, each once, oldest first. Their `doing` is null unless they
+are still running. The agents count toward the page's frame budget when
+the page is chosen; if one entry's agents cannot fit, `agents_truncated`
+is true and `thread_agents` has the rest. An agent with no `call` and no
+recorded parent is on no page: the snapshot and `thread_agents` reach it.
+
+### What is kept
+
+The host stores an agent when it starts and when anything `revision`
+counts changes. It stores the agent's `prompt`, its `result`, and its
+latest 20 steps; the steps are written with each of those changes and at
+most once a second while the agent works, so after a crash they can trail
+what was shown. `doing` is not stored. Agents are kept as long as the
+conversation is. Archiving a thread keeps them.
+
+After a host restart, an agent with no stored end whose run did not
+survive the restart is `unknown`. No agent is resumed or run again, as no
+interrupted run is.
+
+### What Claude Code reports
+
+The Claude Code adapter fills the report from the task events of the
+pinned Agent SDK, 0.3.326, and from the frames of an agent's own tool
+calls, which carry the ID of the call that started the agent.
+
+| Field | From |
+|---|---|
+| The agent itself | One per `task_id` and `run_id`, or per `task_id` within one Claude Code process when the SDK sends no `run_id`. A frame that names an earlier run of a task than the one shown is late and is dropped |
+| `kind` | `task_started.task_type`: `local_agent` is an agent. A shell task is a `command` once the SDK says it is in the background, at its start or by a later `task_updated`. Monitors, other task types, and tasks marked `ambient` are not reported |
+| `task`, `name` | `description` and `subagent_type` of `task_started`; a later `task_updated` can change the description. For a command with a `tool_use_id`, `task` is that call's command |
+| `call`, `parent`, `background` | `tool_use_id`, `parent_task_id`, and `is_backgrounded` |
+| `state` | `task_started` gives `running`. `task_updated` gives `starting` for `pending`, `paused`, and the ends. `task_notification.status` gives `completed`, `failed`, or `stopped`; `killed` is `stopped`. `background_tasks_changed` ends nothing |
+| `doing` and the detail's `steps` | The agent's own tool calls and their results, which carry the ID of the call that started the agent. `task_progress.last_tool_name` alone gives a `doing` with a null `target` |
+| `steps`, `tokens`, `elapsed_ms` | `usage` on `task_progress` and, when present, on `task_notification`: `tool_uses`, `total_tokens`, `duration_ms` |
+| `note` | `summary` of `task_notification` |
+| `prompt`, `result` | `prompt` of `task_started`, and the starting call's result only when it is a completed agent's report, not a launch receipt |
+| `model`, `effort` | Never. The task events carry neither |
+
+These fields are in the SDK's type declarations at the pinned version; none
+was seen from a running Claude Code, and the declarations do not say which
+optional ones it sends in practice. The value of `task_type` for a shell is
+not in the declarations. The runtime step checks each before using it and
+leaves a field null when the SDK does not send it. Whether a background agent or command outlives the run that started
+it, given that each run starts its own Claude Code process, has not been
+checked; if it does not, it ends as `unknown` when that process ends.
+
+### Other harnesses
+
+Not agreed and not built. Codex's app-server reports the agents a thread
+starts, their state, and their model, and each is a thread of its own, so
+the Codex adapter could fill this shape; that was read from the types of
+Codex 0.171.0, and Plait pins 0.169.0, which needs the same reading. ACP
+version 1 has no notion of an agent started by an agent: it would reach
+Plait only as an ordinary tool call. Pi threads report none.
+
 ## Workspace
 
 The first step of [Host-first Plait](HOST-FIRST.md). These additive
