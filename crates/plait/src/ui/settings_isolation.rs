@@ -122,10 +122,33 @@ impl Plait {
             )
             .into_any_element()
         };
-        settings::section("New threads")
-            .child(settings::setting("When this project is busy", "Applies only to new threads in this project. Worktrees start from HEAD; cleanup is manual.", control))
-            .when(self.admission.settings_busy, |el| el.child(tag("isolation-setting-loading", "Loading isolation setting…",colors().muted)))
-            .when_some(self.admission.note.clone(),|el,note| el.child(tag("isolation-setting-note", note,colors().amber)))
-            .when(current.is_none() && !self.admission.settings_busy, |el| el.child(button("isolation-settings-retry","Retry").on_activate(cx,|this,_,cx| this.request_isolation_setting(None,cx))))
+        let body = column()
+            .gap_2()
+            .child(settings::card_setting(
+                "When this project is busy",
+                "Applies only to new threads in this project. Worktrees start from HEAD; cleanup is manual.",
+                control,
+            ))
+            .when(self.admission.settings_busy, |el| {
+                el.child(tag(
+                    "isolation-setting-loading",
+                    "Loading isolation setting…",
+                    colors().muted,
+                ))
+            })
+            .when_some(self.admission.note.clone(), |el, note| {
+                el.child(tag("isolation-setting-note", note, colors().amber).line_height(px(18.)))
+            })
+            .when(current.is_none() && !self.admission.settings_busy, |el| {
+                el.child(
+                    row().child(
+                        button("isolation-settings-retry", "Retry").on_activate(
+                            cx,
+                            |this, _, cx| this.request_isolation_setting(None, cx),
+                        ),
+                    ),
+                )
+            });
+        settings::card_section("New threads").child(settings::card([body]))
     }
 }

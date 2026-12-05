@@ -472,8 +472,10 @@ fn assert_settings_modals(harness: &mut Harness) {
     // Project settings modal with policy, MCP servers, and repeated agent rows.
     harness.update(|plait, window, cx| {
         plait.show_project_settings(window, cx);
-        // The agent's lists are under Advanced.
+        // Open the folds so MCP servers, skills, templates, and build output are audited.
         plait.settings_project_advanced = true;
+        plait.settings_project_mcp = true;
+        plait.settings_project_skills = true;
         plait.policy.key = Some((
             plait.host.connection.epoch,
             plait.host.creation.checkout.clone(),

@@ -1,5 +1,4 @@
 //! Project settings has a fixed target independent of the selected thread.
-use super::theme::{colors, column};
 use super::{Plait, settings, settings_agent::AgentState, settings_policy::PolicyState};
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
@@ -113,6 +112,7 @@ impl Plait {
         settings::framed(
             self.settings_column(None).child(
                 settings::page("project-settings-page")
+                    .gap(px(20.))
                     .track_scroll(&self.settings_scroll)
                     .child(self.policy_settings(cx))
                     .child(self.agent_settings(cx))
@@ -123,17 +123,12 @@ impl Plait {
         )
     }
 
-    /// Build output and the Pi agent's lists, out of sight until opened.
+    /// Build output, out of sight until opened.
     /// Worktrees are not here: File → Worktrees and the sidebar's project
     /// menu open them.
     fn project_advanced(&self, cx: &mut Context<Self>) -> Div {
         let open = self.settings_project_advanced;
-        let body = open.then(|| {
-            column()
-                .gap_4()
-                .child(self.build_settings(cx))
-                .children(self.agent_lists(cx))
-        });
+        let body = open.then(|| settings::card([self.build_settings(cx)]));
         settings::advanced_section(
             ("project-advanced", 0usize),
             open,
@@ -141,9 +136,6 @@ impl Plait {
             body,
             cx,
         )
-        .pt_4()
-        .border_t_1()
-        .border_color(rgb(colors().border))
     }
 
     pub(super) fn settings_checkout(&self) -> &Path {
@@ -235,6 +227,8 @@ impl Plait {
                 });
             // Another project's page opens closed, too.
             self.settings_project_advanced = false;
+            self.settings_project_mcp = false;
+            self.settings_project_skills = false;
             self.settings_project = Some(ProjectSettings {
                 checkout: checkout.clone(),
                 #[cfg(test)]
