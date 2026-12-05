@@ -603,7 +603,7 @@ impl Plait {
             .map(|names| format!("{} · Also on {names}", project.name));
         column()
             .w_full()
-            .when(after, |el| el.pt(px(12.)))
+            .when(after, |el| el.pt(px(14.)))
             .child(
                 row()
                     .group(group.clone())
@@ -616,7 +616,7 @@ impl Plait {
                             }
                         },
                     ))
-                    .h(px(26.))
+                    .h(px(32.))
                     .gap_0()
                     .child(
                         nav_row(
@@ -649,12 +649,17 @@ impl Plait {
                         .when_some(name_tip, |el, tip| {
                             el.tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.clone())).into())
                         })
-                        .child(icon(if expanded { "down" } else { "right" }).size(px(9.)))
+                        // The chevron stays quiet so the project's name leads the group.
+                        .child(
+                            icon(if expanded { "down" } else { "right" })
+                                .size(px(9.))
+                                .text_color(rgb(colors().faint)),
+                        )
                         .child(
                             title(project.name.clone())
-                                .text_size(px(11.))
-                                .text_color(rgb(colors().subtle))
-                                .font_weight(FontWeight::MEDIUM),
+                                .text_size(px(13.5))
+                                .text_color(rgb(colors().strong))
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .when(unavailable, |el| {
                             el.child(tag("project-missing", "Missing", colors().amber))
@@ -708,7 +713,7 @@ impl Plait {
                         row.child(
                             div()
                                 .absolute()
-                                .top(px(26.))
+                                .top(px(32.))
                                 .right_0()
                                 .child(self.project_menu(pi, also_on.as_deref(), cx)),
                         )
