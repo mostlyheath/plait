@@ -109,10 +109,18 @@ conditions and the checks for a particular change.
 
 ## Performance checks
 
-The planned host-first speed check compares local-socket Git status and diff
-latency with the direct desktop path before that path is removed. The named
-`scripts/speed-check.sh` is not present in this checkout; the check remains
-planned. See [HOST-FIRST.md](HOST-FIRST.md#workspace-and-git).
+The host-first speed check compares Git reads made directly with the same reads
+made through a local host socket. `bash scripts/speed-check.sh [checkout]`
+(a relative checkout path is read from the repository root) builds
+`plait-host` and the `git_speed` example
+(`crates/plait-engine/examples/git_speed.rs`) in release mode, starts a
+disposable host with a temporary store, runs the example against the checkout
+(this checkout by default), and stops the host. For status, diff (skipped on a
+clean checkout), log, branches, and file reads it prints median and 95th
+percentile times for each path and the difference between the two medians. It
+exits nonzero if any read's difference is more than 20 ms. No result is
+recorded here; see [HOST-FIRST.md](HOST-FIRST.md#workspace-and-git) for the
+figures that document states.
 
 `bash scripts/bench-frames.sh` measures headless CPU frame costs for generated
 heavy scenes; `--debug` uses an unoptimized build. It excludes GPU
