@@ -200,6 +200,17 @@ impl RepositoryState {
         &self.data.snapshot
     }
 
+    /// The current status, or while a refresh runs the one before it. For
+    /// what should stay put across refreshes, such as the branch name; act
+    /// on `snapshot`, which never shows a stale read.
+    pub fn settled_snapshot(&self) -> Option<&Arc<Snapshot>> {
+        match &self.data.snapshot {
+            Load::Ready(snapshot) => Some(snapshot),
+            Load::Loading => self.data.previous.as_ref(),
+            Load::Empty | Load::Error(_) => None,
+        }
+    }
+
     pub fn files(&self) -> &Load<Arc<git::FileList>> {
         &self.data.files
     }
@@ -259,6 +270,8 @@ impl RepositoryState {
             ..HistoryViewState::default()
         };
         self.refresh();
+        // The previous checkout's status must not stand in for this one's.
+        self.data.previous = None;
     }
 
     /// Reread everything: status, diffs, the file list, and shown history.
@@ -305,7 +318,10 @@ impl RepositoryState {
             .selected_change()
             .or_else(|| self.view.changes.restore.take());
         self.data.epoch += 1;
-        self.data.snapshot = Load::Loading;
+        let earlier = std::mem::replace(&mut self.data.snapshot, Load::Loading);
+        if let Load::Ready(snapshot) = earlier {
+            self.data.previous = Some(snapshot);
+        }
         self.data.staged = 0;
         self.data.unstaged = 0;
         self.data.conflicts = 0;
@@ -644,6 +660,7 @@ impl RepositoryState {
                         self.data.conflicts =
                             snapshot.changes.iter().filter(|c| c.conflicted()).count();
                         self.data.root = Some(snapshot.root.clone());
+                        self.data.previous = None;
                         self.data.snapshot = Load::Ready(snapshot);
                         if let Some((file, mode)) = again {
                             self.select(file, mode);
@@ -663,6 +680,7 @@ impl RepositoryState {
                                 self.data.branches = Load::Error(error.clone());
                             }
                         }
+                        self.data.previous = None;
                         self.data.snapshot = Load::Error(error);
                     }
                 }
@@ -901,6 +919,42 @@ mod tests {
         assert!(
             matches!(s.next_job(), Some(Job::Status { path, .. }) if path == std::path::Path::new("new"))
         );
+    }
+
+    #[test]
+    fn the_last_status_stands_in_while_a_refresh_runs() {
+        let mut s = RepositoryState::new("repo".into());
+        assert!(s.settled_snapshot().is_none());
+        let job = s.next_job().unwrap();
+        s.complete(job, Reply::Status(Ok(snapshot())));
+        let first = s.settled_snapshot().cloned().unwrap();
+        s.refresh();
+        assert!(matches!(s.snapshot(), Load::Loading));
+        assert!(Arc::ptr_eq(s.settled_snapshot().unwrap(), &first));
+        let job = s.next_job().unwrap();
+        let next = snapshot();
+        s.complete(job, Reply::Status(Ok(next.clone())));
+        assert!(Arc::ptr_eq(s.settled_snapshot().unwrap(), &next));
+    }
+
+    #[test]
+    fn a_failed_status_or_another_checkout_drops_the_last_status() {
+        let mut s = RepositoryState::new("repo".into());
+        let job = s.next_job().unwrap();
+        s.complete(job, Reply::Status(Ok(snapshot())));
+        s.refresh();
+        let job = s.next_job().unwrap();
+        s.complete(job, Reply::Status(Err("not a repository".into())));
+        assert!(s.settled_snapshot().is_none());
+
+        let job = {
+            s.refresh();
+            s.next_job().unwrap()
+        };
+        s.complete(job, Reply::Status(Ok(snapshot())));
+        s.open("other".into());
+        assert!(matches!(s.snapshot(), Load::Loading));
+        assert!(s.settled_snapshot().is_none());
     }
 
     #[test]
