@@ -179,6 +179,30 @@ enum Destination {
     Thread(String),
 }
 
+/// How many times, 100 ms apart, a reference waits for its destination.
+/// A remote thread is selected after a round trip to its host.
+const REFERENCE_TRIES: usize = 100;
+
+/// What to do with a waiting reference on one try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReferenceStep {
+    /// The destination is shown: add the text if its message box accepts it.
+    Try,
+    /// The destination has not been shown yet.
+    Wait,
+    /// The destination was shown and then left: drop the text rather than
+    /// surprise whatever is open now.
+    Drop,
+}
+
+fn reference_step(arrived: bool, shown: bool) -> ReferenceStep {
+    match (arrived, shown) {
+        (_, true) => ReferenceStep::Try,
+        (false, false) => ReferenceStep::Wait,
+        (true, false) => ReferenceStep::Drop,
+    }
+}
+
 impl Plait {
     pub(super) fn issues_visible(&self) -> bool {
         self.tabs
@@ -2289,7 +2313,9 @@ impl Plait {
     }
 
     /// Appends `text` to the destination's message box once it accepts input,
-    /// trying briefly while the thread loads. Leaving it first drops the text.
+    /// trying briefly while the thread loads. Selecting a thread can finish
+    /// later (its checkout is checked on the host first), so the text waits
+    /// for it; leaving the destination once it has arrived drops the text.
     fn add_reference(
         &mut self,
         to: Destination,
@@ -2298,27 +2324,36 @@ impl Plait {
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..50 {
+            let mut arrived = false;
+            for _ in 0..REFERENCE_TRIES {
                 let done = this
                     .update_in(cx, |this, window, cx| {
-                        let composer = match &to {
-                            Destination::Draft(id)
-                                if this.draft.id.as_ref() == Some(id) && this.draft.open =>
-                            {
-                                this.draft.composer.clone()
+                        let shown = match &to {
+                            Destination::Draft(id) => {
+                                this.draft.id.as_ref() == Some(id) && this.draft.open
                             }
-                            Destination::Thread(id)
-                                if this.host.thread.selected.as_ref() == Some(id) =>
-                            {
-                                this.workspace.composers.get(id).cloned()
+                            Destination::Thread(id) => {
+                                this.host.thread.selected.as_ref() == Some(id)
                             }
-                            // Somewhere else now: drop it rather than surprise another draft.
-                            _ => return true,
                         };
-                        composer.is_some_and(|composer| {
-                            composer
-                                .update(cx, |composer, cx| composer.append_block(&text, window, cx))
-                        })
+                        match reference_step(arrived, shown) {
+                            ReferenceStep::Drop => true,
+                            ReferenceStep::Wait => false,
+                            ReferenceStep::Try => {
+                                arrived = true;
+                                let composer = match &to {
+                                    Destination::Draft(_) => this.draft.composer.clone(),
+                                    Destination::Thread(id) => {
+                                        this.workspace.composers.get(id).cloned()
+                                    }
+                                };
+                                composer.is_some_and(|composer| {
+                                    composer.update(cx, |composer, cx| {
+                                        composer.append_block(&text, window, cx)
+                                    })
+                                })
+                            }
+                        }
                     })
                     .unwrap_or(true);
                 if done {
@@ -2429,5 +2464,26 @@ impl Plait {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::{ReferenceStep, reference_step};
+
+    #[test]
+    fn a_reference_waits_for_a_thread_still_being_selected() {
+        assert_eq!(reference_step(false, false), ReferenceStep::Wait);
+    }
+
+    #[test]
+    fn a_reference_is_added_once_its_thread_is_shown() {
+        assert_eq!(reference_step(false, true), ReferenceStep::Try);
+        assert_eq!(reference_step(true, true), ReferenceStep::Try);
+    }
+
+    #[test]
+    fn a_reference_is_dropped_when_its_thread_is_left() {
+        assert_eq!(reference_step(true, false), ReferenceStep::Drop);
     }
 }
