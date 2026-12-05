@@ -12,7 +12,12 @@ curl --proto '=https' -fsSL \
 
 Use `--version <tag>` to pin a release or `--download <dir>` to verify and save the archive without installing. Initial script downloads verify SHA-256 checksums over HTTPS (detecting corruption, not publisher identity).
 
-**Signing:** Plait releases are signed with a Developer ID and notarized by Apple, so they open without a Gatekeeper prompt, and the install script has Gatekeeper check what it downloads. Earlier previews were ad-hoc signed: the script installs one of those only with `--allow-unsigned`, and its first open needs **System Settings → Privacy & Security → Open Anyway**, once. Do not disable Gatekeeper. An earlier root-owned system-wide package install (`.pkg`) migrates once with the Terminal command above, which asks for administrator access once; threads, drafts, and credentials are preserved.
+**Signing:**
+
+- Plait releases are signed with a Developer ID and notarized by Apple, so they open without a Gatekeeper prompt, and the install script has Gatekeeper check what it downloads.
+- Earlier previews were ad-hoc signed: the script installs one of those only with `--allow-unsigned`, and its first open needs **System Settings → Privacy & Security → Open Anyway**, once.
+- Do not disable Gatekeeper.
+- An earlier root-owned system-wide package install (`.pkg`) migrates once with the Terminal command above, which asks for administrator access once; threads, drafts, and credentials are preserved.
 
 ## In-app and headless updates
 
