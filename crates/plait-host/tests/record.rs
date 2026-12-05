@@ -71,15 +71,23 @@ fn record_and_prune_descendants_release_both_leases_when_the_helper_dies() {
                 .write_all(request.to_string().as_bytes())
                 .unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !marker.exists() {
-                assert!(Instant::now() < deadline);
+            // The wrapper creates the marker, then writes both pids into it; the file can
+            // exist and still be empty, so wait for the pids themselves.
+            let pids = loop {
+                let pids: Vec<i32> = fs::read_to_string(&marker)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .filter_map(|p| p.parse().ok())
+                    .collect();
+                if pids.len() == 2 {
+                    break pids;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{operation} never started a descendant"
+                );
                 std::thread::sleep(Duration::from_millis(10));
-            }
-            let pids: Vec<i32> = fs::read_to_string(&marker)
-                .unwrap()
-                .split_whitespace()
-                .map(|p| p.parse().unwrap())
-                .collect();
+            };
             if termination == "runtime" {
                 unsafe {
                     libc::killpg(child.id() as i32, libc::SIGKILL);

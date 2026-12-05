@@ -44,10 +44,26 @@ test('idle disconnect releases all connection slots without waiting for a change
   const f = await transport(t);
   const watches: ReturnType<typeof watch>[] = [];
   t.after(async () => { for (const item of watches) item.socket.destroy(); });
+  // The host frees a slot when its own thread sees the disconnect, which can be later than the
+  // client's `close`. A connection made before then is refused (closed with no reply), so a refused
+  // watch is opened again until its slot is free. Slots that are never released keep it refused.
+  const accepted = async (name: string) => {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const item = watch(f.store, name);
+      watches.push(item);
+      // Read the reply before looking at the socket: a reply and a close can arrive together.
+      for (;;) {
+        try { if (item.latest()) return item; } catch { break; }
+        if (item.socket.destroyed) break;
+        await delay(20);
+      }
+      assert(Date.now() < deadline, `${name} was refused until the deadline: connection slots were not released`);
+      await delay(40);
+    }
+  };
   for (let round = 0; round < 2; round++) {
-    const current = Array.from({ length: 60 }, (_, index) => watch(f.store, `thread-${round}-${index}`));
-    watches.push(...current);
-    await until(async () => current.every(item => item.latest()), Boolean);
+    const current = await Promise.all(Array.from({ length: 60 }, (_, index) => accepted(`thread-${round}-${index}`)));
     await Promise.all(current.map(async item => {
       const closed = once(item.socket, 'close'); item.socket.destroy(); await closed;
     }));
