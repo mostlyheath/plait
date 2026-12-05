@@ -76,6 +76,17 @@ flowchart TB
   [Downloads](../crates/plait-release/src/lib.rs) · [Installation](../crates/plait-release/src/install.rs) ·
   [Manifest verification](../crates/plait-protocol/src/update.rs)
 
+A **provider** supplies the model. A **harness** such as Pi runs the
+conversation and translates the model's requests into tool calls, so the
+model never opens a file itself.
+
+The Rust [workspace](../Cargo.toml) has no shared core crate. Client
+state that works without a window is in `plait-client`. Code that reads a
+repository or restores a file is in `plait-engine`. The desktop binary is
+`plait`. The agent runtime is the Node package `@plait/runtime` in
+`runtime/`, not a Rust crate. [`plait-interop-tests`](../crates/plait-interop-tests/tests)
+exercises transport boundaries in tests only. It is not part of the running app.
+
 **Planned.** A future iOS app could reuse the client layer. The current iOS
 check compiles that library with its default features disabled.
 [Crate boundaries](ARCHITECTURE.md#crate-boundaries) · [Dependency checks](../scripts/check.sh)
@@ -214,7 +225,10 @@ They share admission, checkout recording, and the thread view. They differ
 in how the model receives the input and who enforces tool permissions.
 [Harness dispatch](../runtime/src/external/registry.ts) · [Run and adapters](../runtime/src/runtime.ts)
 
-- **Pi.** `TurnExecutor.open` opens the thread's conversation.
+- **Pi.** Pi runs through `@earendil-works/pi-durable`, pinned to an exact
+  version in `runtime/package.json`. It is a library loaded by the host runtime, not a
+  separate service. Codex and Claude Code do not run inside that conversation.
+  `TurnExecutor.open` opens the thread's conversation.
   `TurnExecutor.run` submits the input using the selected model, thinking
   level and turn limit. Plait supplies Pi's tools. The run's Approvals
   choice (Ask each time or Automatic) governs ordinary edit and command approvals. The project command
@@ -428,6 +442,9 @@ lead to the host that owns its folders, provider setup, threads and Git.
   `plait-host bridge` as the remote user. SSH handles authentication and
   host keys. The bridge carries multiple request and watch streams over that
   one link and opens connections to the remote user's private host socket.
+  Network Git operations there use the host's credentials, so a successful
+  SSH login from this Mac does not mean the host can push to a Git remote.
+  [Remote hosts](REMOTE.md)
   [SSH invocation](../crates/plait-client/src/remote/ssh_process.rs) · [Link](../crates/plait-client/src/remote/link.rs) ·
   [Host bridge](../crates/plait-host/src/bridge.rs)
 - **Tailnet.** `tailnet::connect` opens a TCP connection to the configured
@@ -459,11 +476,11 @@ Returning reads that host's current state, including work completed while
 the window was elsewhere. [Machine controls](../crates/plait/src/ui/settings_machines.rs) ·
 [Remote paths](REMOTE.md)
 
-**Planned.** Several independent machines in one sidebar are next. Hosts
-can already report project fingerprints, and the client has a `group`
-function for matching project copies. The combined sidebar still needs
-machine-aware state for paths that can occur on more than one host.
-[Project grouping](../crates/plait-client/src/projects.rs) · [Roadmap](ROADMAP.md#next)
+**Built.** With more than one machine saved, the sidebar also lists the other
+machines' projects and threads as each last reported them. A thread on another
+machine opens from its card and moves the window there. A window still works
+on one machine at a time.
+[Sidebar rows](../crates/plait/src/ui/elsewhere.rs) · [Guide](GUIDE.md) · [Roadmap](ROADMAP.md#now--next--later)
 
 **Verification limits.** A live Mac-to-Linux run over both SSH and Tailscale,
 including closing and reopening the client, remains open. Interop tests and
@@ -655,3 +672,26 @@ a live provider. CI runs on macOS 26. The minimum supported macOS release
 needs separate exercise. The installed-runtime suite runs at release time,
 and an advisory native result is independent of whether a preview was
 published. [Verification](VERIFICATION.md#known-gaps) · [Release workflow](../.github/workflows/macos.yml)
+
+## 7. Where to start reading the code
+
+Read these in order, with one sent message in mind. No build or provider
+account is needed.
+
+1. [Composer](../crates/plait/src/ui/composer/mod.rs) and
+   [draft revisions](../crates/plait/src/ui/composer/draft.rs): what can change
+   while a send is in flight?
+2. [Admission](../runtime/src/admission.ts) and
+   [checkout queue](../runtime/src/checkout-queue.ts): when is work allowed
+   to start?
+3. [Pi turn executor](../runtime/src/turn-executor.ts): where does a proposed
+   tool call wait for a decision?
+4. [Records](../runtime/src/records.ts) and
+   [turn review](../runtime/src/turn-review.ts): how can you still inspect an
+   earlier turn's edit after a later commit?
+5. [Workspace](../runtime/src/workspace.ts) and
+   [device state](../runtime/src/devices.ts): what does a newly connected
+   window need to reconstruct?
+
+For the controls, use the [Guide](GUIDE.md). For the current host-first split,
+use [Host-first Plait](HOST-FIRST.md).
