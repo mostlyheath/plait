@@ -533,8 +533,9 @@ fn chips_wait_for_the_sidebar_or_the_switch() {
                 header_bounds(h, "project-name").is_some(),
             )
         };
-        // Sidebar open: the switcher and the thread's row say both.
-        assert_eq!(named(&mut h), (false, false), "{width}");
+        // The machine is always first. The project waits for Header Chips
+        // while the sidebar's selected row names it.
+        assert_eq!(named(&mut h), (true, false), "{width}");
         assert!(
             header_bounds(&mut h, "branch-name").is_some(),
             "branch stays"
@@ -546,7 +547,7 @@ fn chips_wait_for_the_sidebar_or_the_switch() {
             p.sidebar = false;
         });
         assert_eq!(named(&mut h), (true, true), "{width} sidebar hidden");
-        // A thread the sidebar does not list keeps its chips.
+        // A thread the sidebar does not list keeps the project chip too.
         h.update(|p, _, _| {
             p.sidebar = true;
             let project = p.active_project().checkout.clone();
@@ -555,12 +556,11 @@ fn chips_wait_for_the_sidebar_or_the_switch() {
         });
         assert_eq!(named(&mut h), (true, true), "{width} folded project");
     }
-    // Under 760 the header drops the project and branch, and the box names
-    // them; with the sidebar open neither the header nor the box names the
-    // machine or project, and the box keeps the branch.
+    // Under 760 the header drops the project and branch and keeps the
+    // machine; the box keeps the branch and leads with the machine.
     let mut h = fixture(None, 720., 600.);
     let frame = h.draw_a11y();
-    assert!(!frame.nodes.iter().any(|n| n.path.ends_with("machine-name")));
+    assert!(frame.nodes.iter().any(|n| n.path.ends_with("machine-name")));
     assert!(!frame.nodes.iter().any(|n| n.path.ends_with("project-name")));
     assert!(frame.nodes.iter().any(|n| n.path.ends_with("branch-name")));
     h.update(|p, _, _| chips_on(p));

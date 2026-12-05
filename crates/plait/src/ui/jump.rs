@@ -335,17 +335,20 @@ impl Plait {
                     }),
             );
         }
-        settings::section("Keyboard")
-            .child(settings::setting(
+        let defaults = settings::card([
+            settings::card_setting(
                 "Sidebar jumps select",
                 "Counted in sidebar order. A machine or project opens its first thread.",
                 choices,
-            ))
-            .child(settings::setting(
+            ),
+            settings::card_setting(
                 "Archive shortcut",
                 "Whether archiving the open thread by Cmd-Option-A, menu, or palette asks first.",
                 archive_choices,
-            ))
+            ),
+        ]);
+        settings::card_section("Keyboard")
+            .child(defaults)
             .child(self.shortcut_editor(cx))
             .when_some(
                 self.preference_note(Some(PreferenceGroup::Keyboard)),

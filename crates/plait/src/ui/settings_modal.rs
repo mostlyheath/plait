@@ -171,7 +171,10 @@ impl Plait {
             .shadow(floating_shadow())
             .border_1()
             .border_color(rgb(colors().edge))
-            .bg(rgb(colors().raised))
+            .bg(rgb(match self.settings_page {
+                SettingsPage::Application => colors().bg,
+                SettingsPage::Project => colors().raised,
+            }))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 // A row menu can hang past the modal's edge; a click on it is not outside.
                 if this.overlay.is_none()

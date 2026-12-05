@@ -6,6 +6,7 @@ use plait_client::{
     host::workspace::{self, HostIdentity},
     machine_links::{Answer, Counts, Reading, Rows},
     machines::Transport,
+    preferences::SidebarMachines,
     remote::ssh::SshDestination,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,7 +130,7 @@ fn three_machines(
         p.host.connection.status.as_mut().unwrap().protocol_version = 3;
         p.navigation.collapsed.clear();
         p.preferences.value.navigation = Default::default();
-        p.preferences.value.listed_machine = None;
+        p.preferences.value.sidebar_machines = SidebarMachines::All;
         *p.host.connection.threads_mut() = vec![
             thread(
                 "mine-build",
@@ -186,6 +187,7 @@ fn three_machines(
         p.rebuild_projects(cx);
         // With no link answered yet, the sidebar is the window's own.
         assert!(p.elsewhere().is_empty());
+        assert!(p.thread_machine_glyph(&p.machines.active).is_none());
         p.sync_machine_links(cx);
     });
     h.cx.run_until_parked();
@@ -424,12 +426,21 @@ fn every_machine_is_listed_in_one_sidebar() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-/// The filter above the projects lists every machine or one, without moving
-/// the window: segments for up to three machines and a menu beyond that.
+#[cfg(debug_assertions)]
+fn open_sidebar_choices(h: &mut Harness) {
+    h.keystroke("ctrl-m");
+    let frame = h.draw_a11y();
+    assert!(frame.has_node(Role::RadioGroup, |n| n.label.as_deref()
+        == Some("Sidebar shows")));
+    for choice in ["All machines", "Only this window's machine"] {
+        assert!(frame.has_node(Role::RadioButton, |n| n.label.as_deref() == Some(choice)));
+    }
+}
+
 #[cfg(debug_assertions)]
 #[core::prelude::v1::test]
-fn the_filter_lists_one_machine_or_all() {
-    if !isolated("elsewhere::the_filter_lists_one_machine_or_all") {
+fn machine_menu_lists_this_windows_machine_or_all() {
+    if !isolated("elsewhere::machine_menu_lists_this_windows_machine_or_all") {
         return;
     }
     let scratch =
@@ -447,111 +458,76 @@ fn the_filter_lists_one_machine_or_all() {
                 })
                 .collect()
         };
-        let (mut window, mut studio) = (None, None);
-        h.update(|p, _, _| {
-            window = Some(p.machines.active.clone());
-            studio = Some(p.preferences.value.machines.list()[1].id.clone());
-        });
-        let (window, studio) = (window.unwrap(), studio.unwrap());
-
-        // Every machine is listed until one is chosen.
+        let no_filter = |h: &mut Harness| {
+            assert!(
+                !h.draw_a11y()
+                    .nodes
+                    .iter()
+                    .any(|n| n.path.contains("machine-filter"))
+            );
+        };
+        let hint = |h: &mut Harness| {
+            h.draw_a11y()
+                .nodes
+                .into_iter()
+                .find(|n| n.path.ends_with("machine-switcher-hint"))
+                .and_then(|n| n.value)
+                .unwrap()
+        };
+        no_filter(&mut h);
+        assert_eq!(hint(&mut h), "All machines");
+        assert!(h.draw_a11y().has_node(Role::TreeItem, |n| {
+            n.description
+                .as_deref()
+                .is_some_and(|d| d.ends_with("Opens on studio"))
+        }));
         assert_eq!(threads(&mut h).len(), 6);
         capture_both(&mut h, &format!("sidebar-filter-all-{suffix}"));
-
-        // One other machine: its copies and threads alone. The window stays.
-        press(&mut h, "List studio only");
-        h.update(|p, _, _| {
-            assert_eq!(p.preferences.value.listed_machine.as_ref(), Some(&studio));
-            assert_eq!(p.machines.active, window);
-            assert_eq!(p.machines.connecting, None);
-        });
-        assert_eq!(
-            threads(&mut h),
-            [
-                "s-review on studio",
-                "s-older on studio",
-                "s-site on studio"
-            ]
-        );
-        let labels = tree_labels(&mut h);
-        assert!(labels.iter().any(|l| l == "site project, on studio"));
-        assert!(!labels.iter().any(|l| l.contains("Automations")));
-        capture_both(&mut h, &format!("sidebar-filter-machine-{suffix}"));
-
-        // A machine with a copy of one project lists that project alone.
-        press(&mut h, "List build only");
-        assert_eq!(threads(&mut h), ["b-suite on build"]);
-        assert!(!tree_labels(&mut h).iter().any(|l| l.starts_with("site ")));
-
-        // The window's own machine: nothing of another.
-        press(&mut h, "List This Mac only");
-        assert_eq!(threads(&mut h), ["mine-build", "mine-plan"]);
-        assert!(!tree_labels(&mut h).iter().any(|l| l.starts_with("site ")));
-
-        press(&mut h, "List every machine");
-        h.update(|p, _, _| assert_eq!(p.preferences.value.listed_machine, None));
-        assert_eq!(threads(&mut h).len(), 6);
-
-        // Beyond three machines the filter is a button with a menu.
-        h.update(|p, _, cx| {
-            let mut value = p.preferences.value.clone();
-            for name in ["render", "archive"] {
-                value
-                    .machines
-                    .add(
-                        name,
-                        Transport::Tailnet {
-                            host: name.into(),
-                            port: 7744,
-                        },
-                    )
-                    .unwrap();
-            }
-            p.set_preferences(value, crate::ui::jump::PreferenceGroup::Machines, cx);
-        });
-        h.cx.run_until_parked();
-        press(&mut h, "Machines listed: All machines");
+        open_sidebar_choices(&mut h);
         capture_both(&mut h, &format!("sidebar-filter-menu-{suffix}"));
-        press(&mut h, "List build only");
+        press(&mut h, "Only this window's machine");
         h.update(|p, _, _| {
             assert_eq!(p.navigation.menu, None);
-            assert_eq!(p.listed_machine().map(|m| m.name.as_str()), Some("build"));
+            assert_eq!(
+                p.preferences.value.sidebar_machines,
+                SidebarMachines::Window(p.machines.active.clone())
+            );
+            assert!(p.thread_machine_glyph(&p.machines.active).is_none());
+            assert_eq!(p.machines.connecting, None);
         });
-        assert_eq!(threads(&mut h), ["b-suite on build"]);
-        let frame = h.draw_a11y();
-        assert!(
-            frame
-                .nodes
-                .iter()
-                .any(|node| node.label.as_deref() == Some("Machines listed: build"))
-        );
+        assert_eq!(threads(&mut h), ["mine-build", "mine-plan"]);
+        assert_eq!(hint(&mut h), "This Mac");
+        capture_both(&mut h, &format!("sidebar-filter-machine-{suffix}"));
 
-        // A machine that lists nothing yet says so.
-        press(&mut h, "Machines listed: build");
-        press(&mut h, "List render only");
-        assert!(threads(&mut h).is_empty());
-        let frame = h.draw_a11y();
-        assert!(
-            frame
-                .nodes
-                .iter()
-                .any(|node| node.value.as_deref() == Some("Nothing is listed on render yet."))
-        );
-
-        // Removing the chosen machine lists every machine again.
-        h.update(|p, _, cx| {
-            let render = p.listed_machine().unwrap().id.clone();
-            let mut value = p.preferences.value.clone();
-            value.machines.remove(&render).unwrap();
-            p.set_preferences(value, crate::ui::jump::PreferenceGroup::Machines, cx);
-            assert!(p.listed_machine().is_none());
+        // A single ID saved in another window still lists this window's threads.
+        h.update(|p, _, _| {
+            let studio = p.preferences.value.machines.list()[1].id.clone();
+            p.preferences.value.sidebar_machines = SidebarMachines::Window(studio);
         });
+        assert_eq!(threads(&mut h), ["mine-build", "mine-plan"]);
+        open_sidebar_choices(&mut h);
+        press(&mut h, "All machines");
         assert_eq!(threads(&mut h).len(), 6);
+        h.update(|p, _, _| {
+            for machine in p.preferences.value.machines.list() {
+                assert!(p.thread_machine_glyph(&machine.id).is_some());
+            }
+            assert_eq!(p.machines.connecting, None);
+        });
+
         h.update(|p, _, cx| {
             p.preferences.value.machines = Default::default();
-            p.preferences.value.listed_machine = None;
             p.sync_machine_links(cx);
+            assert!(p.thread_machine_glyph(&p.machines.active).is_none());
         });
+        no_filter(&mut h);
+        assert_eq!(hint(&mut h), "This Mac");
+        h.keystroke("ctrl-m");
+        assert!(
+            !h.draw_a11y()
+                .has_node(Role::RadioGroup, |n| n.label.as_deref()
+                    == Some("Sidebar shows"))
+        );
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -587,12 +563,8 @@ fn needs_you_counts_and_lists_every_machine() {
         assert!(has(&mut h, "Needs you, 1"));
 
         // The count follows the filter: only listed machines count.
-        for (choice, count) in [
-            ("List This Mac only", 0),
-            ("List build only", 0),
-            ("List studio only", 1),
-            ("List every machine", 1),
-        ] {
+        for (choice, count) in [("Only this window's machine", 0), ("All machines", 1)] {
+            open_sidebar_choices(&mut h);
             press(&mut h, choice);
             assert!(has(&mut h, &format!("Needs you, {count}")), "{choice}");
         }
@@ -616,22 +588,23 @@ fn needs_you_counts_and_lists_every_machine() {
 
         // With the window's machine listed alone, the overview has no such part.
         h.update(|p, _, _| p.cancel_machine_switch());
-        press(&mut h, "List This Mac only");
+        open_sidebar_choices(&mut h);
+        press(&mut h, "Only this window's machine");
         press(&mut h, "Needs you, 0");
         assert!(!has(&mut h, "On other machines"));
         h.update(|p, window, cx| {
             p.close_overview(window, cx);
             p.preferences.value.machines = Default::default();
-            p.preferences.value.listed_machine = None;
+            p.preferences.value.sidebar_machines = SidebarMachines::All;
             p.sync_machine_links(cx);
         });
     }
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-/// In a draft, `Runs on` lists the saved machines; choosing another moves
-/// the window to it and opens a draft in its copy of the project with the
-/// words already typed. A project only on another machine starts a thread
+/// In a draft, the machine chip lists the saved machines; choosing another
+/// moves the window to it and opens a draft in its copy of the project with
+/// the words already typed. A project only on another machine starts a thread
 /// there from its own row.
 #[cfg(debug_assertions)]
 #[core::prelude::v1::test]
@@ -691,9 +664,9 @@ fn a_draft_chooses_its_machine() {
                     && node
                         .label
                         .as_deref()
-                        .is_some_and(|l| l.starts_with("Runs on "))
+                        .is_some_and(|l| l.starts_with("Machine: "))
             })
-            .expect("Runs on is a control in a draft");
+            .expect("the machine is a control in a draft");
         let center = control.bounds.center();
         super::settings_modal::click(&mut h, center.x.into(), center.y.into());
         h.update(|p, _, _| assert!(p.overlay.is_some(), "the machines are listed"));
@@ -749,7 +722,8 @@ fn a_draft_chooses_its_machine() {
         });
         capture_both(&mut h, &format!("draft-moved-machine-{suffix}"));
 
-        // With one saved machine the header names it, and the box does not.
+        // With one saved machine the message box names it as a label, not a
+        // picker.
         h.update(|p, _, cx| {
             p.preferences.value.machines = Default::default();
             p.machines.active = p.preferences.value.machines.list()[0].id.clone();
@@ -758,7 +732,7 @@ fn a_draft_chooses_its_machine() {
         let frame = h.draw_a11y();
         assert!(!frame.nodes.iter().any(|n| n.path.contains("draft-machine")));
         assert!(
-            !frame
+            frame
                 .nodes
                 .iter()
                 .any(|n| n.path.contains("message-box-machine"))

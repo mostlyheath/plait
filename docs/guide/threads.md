@@ -48,11 +48,11 @@ The sheet opens with the thread title.
 
 - Hover over a shortened title to read it in full or over the project chip for the checkout path.
 - The branch chip opens **Switch Branch**.
-- As space tightens, the header reserves up to 160 points for the title. The project and branch names shorten in the middle, then the branch disappears, followed by the project. Below a window width of 760 points, both chips are hidden.
+- As space tightens, the header reserves up to 160 points for the title. The project and branch names shorten in the middle, then the branch disappears, followed by the project. Below a window width of 760 points, the project and branch are hidden and the machine chip stays.
 - The sidebar toggle sits beside the window buttons when the sidebar is hidden.
 - Drag empty space in the header or the sidebar’s top strip to move the window.
 
-Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs and the **+** control while viewing a thread. The project and branch then sit below that thread’s message box.
+Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs and the **+** control while viewing a thread. The machine then leads that thread's message box settings row, and the project and branch sit below the box.
 
 - Drafts, Worktrees and Linear issues show their own title; Worktrees and Linear issues also have a close button (×) at the right of the header that returns to the tab you were on, as **Cmd-W** does.
 - With either setting, the header names a pending approval, a failure or an interruption.
@@ -61,7 +61,7 @@ Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs
 
 - **View → Show** holds **Thread Models**, **Header Chips**, **Diagnostics** (`Cmd-Shift-D`) and **Counts and Hints**, each off by default and remembered on this Mac. A check mark means on, and the command palette (`Cmd-K`) lists each with its state.
   - **Thread Models** shows the model under each thread in the sidebar.
-  - **Header Chips** shows the machine and project in the header while the sidebar is open.
+  - **Header Chips** shows the project in the header while the sidebar is open. The machine chip is always shown.
   - **Diagnostics** adds a line of render timings at the foot of the sheet and, in Changes, the number of patch lines and how long they took.
   - **Counts and Hints** adds the step count and `no files changed` to a turn's closing line, the node count in the Graph, and the line-number hint under the Changes diff; without it the step count is in the line's hover text, and the hint shows only the first time you open Changes after starting Plait.
 

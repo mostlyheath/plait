@@ -167,9 +167,6 @@ pub(super) use plait_client::thread_view::ThreadView as Workspace;
 
 /// Breakpoint for the wider workspace layouts.
 const EXPANDED_CHROME_WIDTH: f32 = 1150.;
-/// The line a tinted machine draws along the window's top edge.
-const MACHINE_TINT_LINE: f32 = 2.;
-
 pub struct Plait {
     document_sources: std::collections::HashSet<(plait_client::ownership::CheckoutKey, PathBuf)>,
     tabs: tabs::Tabs,
@@ -1176,12 +1173,14 @@ impl Plait {
                 self.measure_tabs(window);
             }
             let title = self.header_title();
-            let chips = self.names_checkout_in_chips(cx);
+            let project = self.header_shows_project(cx);
             header = if self.tabs.model.active().is_some()
                 && self.panels.viewport >= checkout_chips::HEADER_CHIPS_VIEWPORT
             {
+                // The machine leads whatever the sidebar names. Header Chips
+                // now decides only whether the project follows it.
                 header.child(
-                    self.checkout_context(Some(title), chips, chips, cx)
+                    self.checkout_context(Some(title), true, project, cx)
                         .flex_1()
                         .min_w_0(),
                 )
@@ -1189,9 +1188,7 @@ impl Plait {
                 // A narrow header drops the project and branch and keeps the machine.
                 header
                     .child(checkout_chips::title_label(title))
-                    .when(chips, |el| {
-                        el.child(self.machine_chip(cx).flex_shrink_0().max_w(px(150.)))
-                    })
+                    .child(self.machine_chip(cx).flex_shrink_0().max_w(px(150.)))
                     .child(div().flex_1().min_w(px(16.)))
             };
         }
@@ -1438,7 +1435,6 @@ impl Plait {
     ) -> impl IntoElement {
         // Host threads belong to this machine's checkout.
         let project = self.active_project();
-        let machine = &project.machines[0];
         let branch = self
             .state
             .repository
@@ -1463,7 +1459,6 @@ impl Plait {
             .when(self.host.thread.selected.is_none(), |el| {
                 el.child(chip("environment-project", "folder", project.name.clone()))
             })
-            .child(chip("environment-machine", "machine", machine.name.clone()))
             .when_some(
                 branch.filter(|_| self.host.thread.selected.is_none()),
                 |el, branch| el.child(chip("environment-branch", "branch", branch)),
@@ -1961,20 +1956,6 @@ impl Render for Plait {
                             }),
                     ),
             )
-            // A tinted machine marks the window's top edge, so two windows on
-            // two machines are told apart before a word is read.
-            .when_some(self.machine_tint(), |el, tint| {
-                el.child(
-                    div()
-                        .id("machine-tint-line")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(MACHINE_TINT_LINE))
-                        .bg(rgb(tint)),
-                )
-            })
             .when_some(self.tab_list(cx), |el, list| el.child(list))
             // Above the workspace, beneath images, Settings, and pickers.
             .when_some(self.toast_stack(cx), |el, toasts| el.child(toasts))

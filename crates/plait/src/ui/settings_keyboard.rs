@@ -170,7 +170,6 @@ impl Plait {
         let button = super::settings::row_actions_button(
             ("shortcut-actions", index),
             format!("Actions for {title}"),
-            "shortcut-row",
             open,
         )
         .on_activate(cx, {
@@ -203,7 +202,7 @@ impl Plait {
     }
 
     pub(super) fn shortcut_editor(&self, cx: &mut Context<Self>) -> Div {
-        let mut list = column().gap_1();
+        let mut rows = Vec::new();
         let query = self
             .keyboard
             .search
@@ -212,7 +211,7 @@ impl Plait {
         let query = query.as_str();
         let keymap = &self.preferences.value.keymap;
         let mut category = "";
-        let mut count = 0;
+
         for (index, shortcut) in actions::shortcuts().into_iter().enumerate() {
             let mut title = shortcut.title().to_owned();
             if let Some(number) = shortcut.actions[0]
@@ -231,10 +230,10 @@ impl Plait {
             {
                 continue;
             }
-            count += 1;
+            let mut item = column().gap_1();
             if category != shortcut.category() {
                 category = shortcut.category();
-                list = list.child(
+                item = item.child(
                     section_label(
                         (
                             ElementId::from("shortcut-category"),
@@ -242,7 +241,6 @@ impl Plait {
                         ),
                         category,
                     )
-                    .mt_3()
                     .mb_1(),
                 );
             }
@@ -260,10 +258,9 @@ impl Plait {
             };
             let changed = shortcut.changed(keymap);
             let required = shortcut.actions.iter().any(|action| action.required());
-            let mut item = column().gap_1().child(
+            item = item.child(
                 row()
                     .id(("shortcut-row", index))
-                    .group("shortcut-row")
                     .relative()
                     .gap_2()
                     .items_center()
@@ -272,7 +269,7 @@ impl Plait {
                         column()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(12.)).child(title.clone()))
+                            .child(super::settings::setting_name(title.clone()))
                             .when(changed, |el| {
                                 el.child(tag(
                                     ("shortcut-customized", index),
@@ -334,10 +331,10 @@ impl Plait {
                             ),
                     );
             }
-            list = list.child(item);
+            rows.push(item);
         }
-        if count == 0 {
-            list = list.child(tag(
+        if rows.is_empty() {
+            rows.push(tag(
                 "shortcuts-empty",
                 "No shortcuts match.",
                 colors().muted,
@@ -381,7 +378,7 @@ impl Plait {
         column()
             .gap_2()
             .child(search_row)
-            .child(list)
+            .child(super::settings::card(rows))
             .when(unknown > 0, |el| {
                 el.child(tag(
                     "shortcuts-unknown",

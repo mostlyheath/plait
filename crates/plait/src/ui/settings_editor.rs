@@ -5,7 +5,7 @@
 use super::{
     Plait,
     jump::PreferenceGroup,
-    settings::{section, setting},
+    settings::{card, card_section, card_setting},
     text_field::{TextField, TextFieldEvent},
     theme::*,
     thread_controls::TextTooltip,
@@ -317,7 +317,7 @@ impl Plait {
                         ),
                 )
             });
-        setting(opens.title(), detail, control)
+        card_setting(opens.title(), detail, control)
     }
 
     /// `title`, then its shortcut in parentheses when it has one.
@@ -332,17 +332,19 @@ impl Plait {
     pub(super) fn editor_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = self.with_shortcut("Open in Editor", "file.open_in_editor");
         let terminal = self.with_shortcut("Open Terminal Here", "project.open_terminal");
-        section("Editor and terminal")
-            .child(self.command_setting(
-                Opens::Files,
-                format!("{editor} opens the file in Files or Changes, at the line on screen."),
-                cx,
-            ))
-            .child(self.command_setting(
-                Opens::Terminals,
-                format!("{terminal} opens the project's checkout."),
-                cx,
-            ))
+        card_section("Editor and terminal")
+            .child(card([
+                self.command_setting(
+                    Opens::Files,
+                    format!("{editor} opens the file in Files or Changes, at the line on screen."),
+                    cx,
+                ),
+                self.command_setting(
+                    Opens::Terminals,
+                    format!("{terminal} opens the project's checkout."),
+                    cx,
+                ),
+            ]))
             .when_some(
                 self.preference_note(Some(PreferenceGroup::Editor)),
                 |el, note| el.child(tag("editor-preference-note", note, colors().subtle)),

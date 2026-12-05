@@ -42,181 +42,23 @@ fn card_menu_id(machine: &MachineId, thread: &str) -> String {
     format!("elsewhere:{}:{thread}", machine.as_str())
 }
 
-/// Up to this many saved machines, the filter is a row of segments; beyond
-/// it, a button that opens a menu.
-const FILTER_SEGMENTS: usize = 3;
-
 /// The overview shows this many threads that wait on other machines, and
 /// says how many more there are.
 const OVERVIEW_WAITING: usize = 6;
 
-/// The menu the filter opens when there are too many machines for segments.
-const FILTER_MENU: &str = "machine-filter";
-
 impl Plait {
-    /// The one machine the sidebar lists, when the person chose one and the
-    /// choice still stands.
-    pub(super) fn listed_machine(&self) -> Option<&plait_client::machines::Machine> {
-        let preferences = &self.preferences.value;
-        preferences
-            .machines
-            .listed(preferences.listed_machine.as_ref())
+    pub(super) fn shows_all_machines(&self) -> bool {
+        let prefs = &self.preferences.value;
+        prefs.sidebar_machines == plait_client::preferences::SidebarMachines::All
+            && prefs.machines.list().len() > 1
     }
 
-    /// Lists one machine in the sidebar, or every machine. It moves the
-    /// window nowhere; the choice is this device's.
-    pub(super) fn list_machine(&mut self, machine: Option<MachineId>, cx: &mut Context<Self>) {
-        if self.preferences.value.listed_machine == machine {
-            return;
-        }
-        let mut value = self.preferences.value.clone();
-        value.listed_machine = machine;
-        self.set_preferences(value, super::jump::PreferenceGroup::View, cx);
-        self.navigation.invalidate_rows();
-        cx.notify();
-    }
-
-    /// The row above the projects that chooses whose work is listed: `All`
-    /// or one machine. With one saved machine there is nothing to choose.
-    pub(super) fn machine_filter(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let saved = self.preferences.value.machines.list();
-        if saved.len() < 2 {
-            return None;
-        }
-        let listed = self.listed_machine().map(|machine| machine.id.clone());
-        let filter = if saved.len() <= FILTER_SEGMENTS {
-            self.filter_segments(listed, cx)
-        } else {
-            self.filter_button(listed, cx)
-        };
-        Some(div().px_2().pt_2().child(filter).into_any_element())
-    }
-
-    /// One choice of the filter, as a radio button.
-    fn filter_choice(
-        &self,
-        id: impl Into<ElementId>,
-        label: String,
-        spoken: String,
-        machine: Option<MachineId>,
-        chosen: bool,
-        cx: &mut Context<Self>,
-    ) -> Control {
-        let tone = if chosen { Tone::Selected } else { Tone::Ghost };
-        toned_button(id, label, tone)
-            .role(Role::RadioButton)
-            .aria_toggled(if chosen {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .aria_label(spoken)
-            .on_activate(cx, move |this, window, cx| {
-                if this.navigation.menu.as_deref() == Some(FILTER_MENU) {
-                    this.dismiss_row_menu(window, cx);
-                }
-                this.list_machine(machine.clone(), cx);
-            })
-    }
-
-    fn filter_segments(&self, listed: Option<MachineId>, cx: &mut Context<Self>) -> AnyElement {
-        let saved = self.preferences.value.machines.list();
-        let segment = |choice: Control| {
-            choice
-                .h(px(22.))
-                .flex_1()
-                .min_w_0()
-                .justify_center()
-                .rounded(px(ITEM_CORNER))
-        };
-        let mut choices = segmented()
-            .id("machine-filter")
-            .w_full()
-            .role(Role::RadioGroup)
-            .aria_label("Machines listed")
-            .audited()
-            .child(segment(self.filter_choice(
-                "machine-filter-all",
-                "All".into(),
-                "List every machine".into(),
-                None,
-                listed.is_none(),
-                cx,
-            )));
-        for (index, machine) in saved.iter().enumerate() {
-            choices = choices.child(segment(self.filter_choice(
-                ("machine-filter-one", index),
-                machine.name.clone(),
-                format!("List {} only", machine.name),
-                Some(machine.id.clone()),
-                listed.as_ref() == Some(&machine.id),
-                cx,
-            )));
-        }
-        choices.into_any_element()
-    }
-
-    fn filter_button(&self, listed: Option<MachineId>, cx: &mut Context<Self>) -> AnyElement {
-        let saved = self.preferences.value.machines.list();
-        let current = self
-            .listed_machine()
-            .map_or_else(|| "All machines".to_owned(), |machine| machine.name.clone());
-        let open = self.navigation.menu.as_deref() == Some(FILTER_MENU);
-        let trigger = toned_button("machine-filter", "", Tone::Filled)
-            .w_full()
-            .h(px(26.))
-            .px(px(9.))
-            .gap(px(6.))
-            .aria_label(format!("Machines listed: {current}"))
-            .child(icon("machine").size(px(12.)).flex_shrink_0())
-            .child(title(current))
-            .child(icon("down").size(px(9.)).flex_shrink_0())
-            .on_activate(cx, |this, window, cx| {
-                this.open_row_menu(FILTER_MENU.into(), window, cx);
-                cx.stop_propagation();
-            });
-        let menu = open.then(|| {
-            let mut panel = self
-                .row_menu_panel(FILTER_MENU.into(), false, cx)
-                .gap(px(2.))
-                .child(
-                    self.filter_choice(
-                        "machine-filter-all",
-                        "All machines".into(),
-                        "List every machine".into(),
-                        None,
-                        listed.is_none(),
-                        cx,
-                    )
-                    .justify_start()
-                    .when_some(self.navigation.menu_focus.as_ref(), |el, focus| {
-                        el.track_focus(focus)
-                    }),
-                );
-            for (index, machine) in saved.iter().enumerate() {
-                panel = panel.child(
-                    self.filter_choice(
-                        ("machine-filter-one", index),
-                        machine.name.clone(),
-                        format!("List {} only", machine.name),
-                        Some(machine.id.clone()),
-                        listed.as_ref() == Some(&machine.id),
-                        cx,
-                    )
-                    .justify_start(),
-                );
-            }
-            div()
-                .absolute()
-                .top(px(28.))
-                .right_0()
-                .child(anchored_row_menu(panel))
-        });
-        div()
-            .relative()
-            .child(trigger)
-            .children(menu)
-            .into_any_element()
+    pub(super) fn thread_machine_glyph(&self, id: &MachineId) -> Option<Svg> {
+        (self.shows_all_machines() && !self.elsewhere().is_empty()).then(|| {
+            icon("machine")
+                .size(px(12.))
+                .text_color(rgb(self.tint_of(id).unwrap_or(colors().subtle)))
+        })
     }
 
     /// What waits for the person on the other listed machines, above the
@@ -372,33 +214,46 @@ impl Plait {
         )
     }
 
-    /// `Runs on <machine>` in a draft's message box: a control that lists the
-    /// saved machines. The box draws it only when there is more than one.
+    /// The machine at the start of a draft's settings row when more than one
+    /// is saved: the same chip as a thread's label, and a control that lists
+    /// the saved machines. A tight row gives up the name first.
     pub(super) fn draft_machine_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let name = self.machine_name();
-        let label = plait_client::machine::runs_on(&name, self.compact_thread_controls());
         let summary = self.machine_summary();
+        let tint = self.machine_tint();
+        let compact = self.compact_thread_controls();
         let lead = icon("machine")
             .size(px(12.))
             .flex_shrink_0()
-            .text_color(rgb(self.machine_tint().unwrap_or(colors().subtle)));
-        super::permissions::menu_chip(
+            .text_color(rgb(tint.unwrap_or(colors().subtle)));
+        let value = if compact { "".into() } else { name.into() };
+        let tip = format!("{summary}. Choose another machine for this thread.");
+        let chip = super::permissions::menu_chip(
             "draft-machine",
             None,
             Some(lead),
-            label.into(),
-            format!("Runs on {summary}. Choose another machine for this thread.").into(),
+            value,
+            tip.clone().into(),
             self.draft_locked(),
         )
-        .aria_label(format!("Runs on {summary}"))
+        .bg(rgba(super::checkout_chips::machine_fill(tint)))
+        .text_color(rgb(colors().text))
+        .aria_label(format!("Machine: {summary}"))
+        .aria_description(tip)
         .flex_shrink(8.)
         .relative()
         .child(self.anchor_probe("draft-machine"))
         .on_activate(cx, |this, window, cx| {
             this.anchor_next("draft-machine");
             this.open_draft_machines(window, cx)
-        })
-        .into_any_element()
+        });
+        div()
+            .id("message-box-machine")
+            .flex()
+            .min_w_0()
+            .flex_shrink(8.)
+            .child(chip)
+            .into_any_element()
     }
 
     /// The saved machines, to choose where the draft's thread runs.
@@ -432,7 +287,7 @@ impl Plait {
             })
             .collect();
         let options = Options {
-            name: "Runs on".into(),
+            name: "Machine".into(),
             placeholder: "Choose the machine the new thread runs on…".into(),
             empty: "No machines.".into(),
             initial: Some(format!("draft-machine-{}", active.as_str()).into()),
@@ -744,45 +599,27 @@ impl Plait {
             if card.unread { ". Unread activity" } else { "" },
         );
         let thread_models = self.preferences.value.shown().thread_models;
-        // This line also names the machine, so it stays; only the model waits.
-        let model = card
-            .details
-            .as_ref()
-            .and_then(|d| d.model.clone())
-            .filter(|_| thread_models);
         let label = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
             Some(model) => format!("{label}. Model {model}"),
             None => label,
         };
+        let hidden = card.details.as_ref().filter(|_| !thread_models);
         let tooltip = format!(
             "{} · Opens on {machine_name}",
             card_hint(
                 &card.title,
                 None,
-                card.details
-                    .as_ref()
-                    .and_then(|d| d.model.as_deref())
-                    .filter(|_| !thread_models),
-                None,
-                None
+                hidden.and_then(|d| d.model.as_deref()),
+                hidden
+                    .and_then(|d| d.harness)
+                    .map(|harness| harness.label()),
+                hidden.and_then(|d| d.age.as_deref()),
             )
         );
         let menu_id = card_menu_id(&machine.id, &summary.id);
         let menu_open = self.navigation.menu.as_ref() == Some(&menu_id);
         let (context_id, button_id) = (menu_id.clone(), menu_id.clone());
         let open = wish.clone();
-        let details = card.details;
-        let badge = row()
-            .flex_shrink_0()
-            .max_w(px(96.))
-            .gap(px(4.))
-            .child(
-                icon("machine")
-                    .size(px(11.))
-                    .flex_shrink_0()
-                    .text_color(rgb(self.tint_of(&machine.id).unwrap_or(palette.subtle))),
-            )
-            .child(div().min_w_0().truncate().child(machine_name.clone()));
         column()
             .w_full()
             .pb(px(2.))
@@ -798,6 +635,7 @@ impl Plait {
             )
             .child(
                 nav_row(("elsewhere-thread", index), label, false)
+                    .aria_description(tooltip.clone())
                     .role(Role::TreeItem)
                     .aria_level(2)
                     .track_focus(focus)
@@ -815,6 +653,7 @@ impl Plait {
                             .line_height(px(16.))
                             .gap(px(2.))
                             .pr(px(19.))
+                            .children(self.thread_machine_glyph(&machine.id))
                             .child(row().w(px(13.)).justify_center().flex_shrink_0().child(
                                 if opening {
                                     running_mark(px(13.)).into_any_element()
@@ -850,25 +689,26 @@ impl Plait {
                                 .child(title(branch.to_owned())),
                         )
                     })
-                    .child(
-                        card_detail_line()
-                            .when_some(details.as_ref().and_then(|d| d.harness), |el, harness| {
-                                match harness_logo(harness) {
-                                    Some(logo) => {
-                                        el.child(logo.size(px(11.)).text_color(rgb(palette.subtle)))
+                    .when_some(card.details.filter(|_| thread_models), |el, details| {
+                        el.child(
+                            card_detail_line()
+                                .when_some(details.harness, |el, harness| {
+                                    match harness_logo(harness) {
+                                        Some(logo) => el.child(
+                                            logo.size(px(11.)).text_color(rgb(palette.subtle)),
+                                        ),
+                                        None => el.child(div().child(harness.label())),
                                     }
-                                    None => el.child(div().child(harness.label())),
-                                }
-                            })
-                            .child(match model {
-                                Some(model) => title(model.into_owned()),
-                                None => div().flex_1(),
-                            })
-                            .when_some(details.and_then(|d| d.age), |el, age| {
-                                el.child(div().flex_shrink_0().font_family(mono()).child(age))
-                            })
-                            .child(badge),
-                    )
+                                })
+                                .child(match details.model {
+                                    Some(model) => title(model.into_owned()),
+                                    None => div().flex_1(),
+                                })
+                                .when_some(details.age, |el, age| {
+                                    el.child(div().flex_shrink_0().font_family(mono()).child(age))
+                                }),
+                        )
+                    })
                     .on_activate(cx, move |this, window, cx| {
                         this.open_on_machine(open.0.clone(), open.1.clone(), window, cx)
                     }),

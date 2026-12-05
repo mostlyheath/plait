@@ -210,7 +210,7 @@ fn foot(h: &mut Harness, suffix: &str, name: &str, _state: &str) {
                 .label
                 .as_deref()
                 .unwrap()
-                .ends_with(&format!(", {_state}. Switch machine…"))
+                .ends_with(&format!(" · {_state}. Switch machine…"))
         );
         // The switcher is one row, 30 high, above `New thread`; Settings
         // stays in the foot, under everything else.
@@ -451,7 +451,7 @@ fn a_failed_switch_stays_on_its_row_and_a_row_opens_to_its_details() {
 
     // The arrows pass through the failed machine's two ways on, in place.
     let mut walked = vec![];
-    for _ in 0..6 {
+    for _ in 0..8 {
         h.keystroke("down");
         walked.push(
             h.window
@@ -466,6 +466,8 @@ fn a_failed_switch_stays_on_its_row_and_a_row_opens_to_its_details() {
             Choice::Retry,
             Choice::Settings,
             Choice::Machine(build.clone()),
+            Choice::AllMachines,
+            Choice::WindowMachine,
             Choice::Add,
             Choice::Manage,
         ]
@@ -673,11 +675,23 @@ fn typing_in_the_machine_menu_filters_it() {
     h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(studio.clone()))));
     #[cfg(debug_assertions)]
     assert_eq!(rows(&mut h), ["studio"]);
-    // Arrows move through what is left: the machine, then Add and Manage.
-    h.keystroke("down");
-    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Add)));
+    // The field keeps focus while arrows reach both sidebar radio items.
+    for choice in [Choice::AllMachines, Choice::WindowMachine] {
+        h.keystroke("down");
+        h.update(|p, w, cx| {
+            assert_eq!(p.machines.cursor.as_ref(), Some(&choice));
+            assert!(search_focused(p, w, cx));
+        });
+    }
     h.keystroke("up");
-    h.update(|p, _, _| assert_eq!(p.machines.cursor, Some(Choice::Machine(studio.clone()))));
+    h.keystroke("enter");
+    h.update(|p, _, _| {
+        assert!(p.navigation.menu.is_none());
+        assert!(p.shows_all_machines());
+        assert_eq!(p.machines.active, local);
+    });
+    h.keystroke("ctrl-m");
+    h.draw();
 
     // Nothing matches: the menu says so and still offers Add machine.
     type_in(&mut h, "nowhere");

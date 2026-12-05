@@ -677,7 +677,7 @@ impl Plait {
             return None;
         }
         let state = &self.machines.build_cache;
-        let mut block = column().gap_1().pb_1();
+        let mut block = column().gap_1();
         if let Some(status) = state.status.as_ref().filter(|status| !status.measuring) {
             let total = build_cache::format_bytes(status.total_bytes);
             let idle = build_cache::format_bytes(status.idle_bytes);
@@ -697,11 +697,15 @@ impl Plait {
                     .child(
                         row()
                             .gap_2()
-                            .child(tag(
-                                "machine-build-caches",
-                                format!("Build caches: {total}"),
-                                colors().subtle,
-                            ))
+                            .child(
+                                tag(
+                                    "machine-build-caches",
+                                    format!("Build caches: {total}"),
+                                    colors().text,
+                                )
+                                .font_weight(TYPE_MEDIUM)
+                                .flex_1(),
+                            )
                             .child(
                                 toned_button(
                                     "machine-build-caches-confirm",
@@ -743,16 +747,14 @@ impl Plait {
                 block = block.child(
                     row()
                         .gap_1()
-                        .child(tag(
-                            "machine-build-caches",
-                            format!("Build caches: {total}"),
-                            colors().subtle,
-                        ))
                         .child(
-                            div()
-                                .text_size(px(TYPE_META_SIZE))
-                                .text_color(rgb(colors().subtle))
-                                .child("·"),
+                            tag(
+                                "machine-build-caches",
+                                format!("Build caches: {total}"),
+                                colors().text,
+                            )
+                            .font_weight(TYPE_MEDIUM)
+                            .flex_1(),
                         )
                         .child(
                             button(
@@ -803,11 +805,15 @@ impl Plait {
             block = block.child(
                 row()
                     .gap_2()
-                    .child(tag(
-                        "machine-build-caches",
-                        "Build caches: unavailable",
-                        colors().subtle,
-                    ))
+                    .child(
+                        tag(
+                            "machine-build-caches",
+                            "Build caches: unavailable",
+                            colors().text,
+                        )
+                        .font_weight(TYPE_MEDIUM)
+                        .flex_1(),
+                    )
                     .child(
                         button("machine-build-caches-retry", "Retry")
                             .h(px(22.))
@@ -910,7 +916,7 @@ impl Plait {
     pub(super) fn machine_settings(&self, cx: &mut Context<Self>) -> Div {
         let active = &self.machines.active;
         let busy = self.machines.connecting.is_some();
-        let mut list = column().gap_1();
+        let mut rows = Vec::new();
         for (index, machine) in self.preferences.value.machines.list().iter().enumerate() {
             let address = match &machine.transport {
                 Transport::Local => "The host on this Mac".to_owned(),
@@ -971,7 +977,6 @@ impl Plait {
                 settings::row_actions_button(
                     ("machine-actions", index),
                     format!("Actions for {}", machine.name),
-                    "machine-row",
                     menu_open,
                 )
                 .on_activate(cx, {
@@ -995,12 +1000,10 @@ impl Plait {
                 )))
             });
             let tint_name = machine.tint.map(|tint| tint.label());
-            list = list.child(
+            let mut item = column().gap_1().child(
                 row()
                     .id(("machine-row", index))
-                    .group("machine-row")
                     .gap_3()
-                    .py_2()
                     .justify_between()
                     .child(
                         column()
@@ -1029,7 +1032,7 @@ impl Plait {
                                     .when_some(machine.tint, |el, tint| {
                                         el.child(dot(tint.color(colors())))
                                     })
-                                    .child(div().text_size(px(13.)).child(machine.name.clone())),
+                                    .child(settings::setting_name(machine.name.clone())),
                             })
                             .child(tag(
                                 ("machine-address", index),
@@ -1053,7 +1056,7 @@ impl Plait {
                     .child(controls),
             );
             if let Some(error) = renaming.and_then(|rename| rename.error.clone()) {
-                list = list.child(
+                item = item.child(
                     tag(
                         ("machine-rename-error-text", index),
                         error.clone(),
@@ -1066,7 +1069,7 @@ impl Plait {
                 );
             }
             if confirming {
-                list = list.child(
+                item = item.child(
                     tag(
                         ("machine-remove-note", index),
                         "Plait forgets this machine. Its host and threads stay on that machine.",
@@ -1075,6 +1078,7 @@ impl Plait {
                     .line_height(px(18.)),
                 );
             }
+            rows.push(item);
         }
         let connecting = self.machines.connecting.as_ref().and_then(|id| {
             self.preferences
@@ -1083,7 +1087,7 @@ impl Plait {
                 .get(id)
                 .map(|m| m.name.clone())
         });
-        let section = settings::section("Machines")
+        let section = settings::card_section("Machines")
             .child(
                 tag(
                     "machines-intro",
@@ -1092,7 +1096,7 @@ impl Plait {
                 )
                 .line_height(px(18.)),
             )
-            .child(list)
+            .child(settings::card(rows))
             .when_some(connecting, |el, name| {
                 el.child(tag("machines-connecting", format!("Connecting to {name}…"), colors().muted))
             })
@@ -1102,8 +1106,8 @@ impl Plait {
                         .line_height(px(18.)),
                 )
             })
-            .children(self.install_panel(cx))
-            .children(self.update_panel(cx))
+            .children(self.install_panel(cx).map(|panel| settings::card([panel])))
+            .children(self.update_panel(cx).map(|panel| settings::card([panel])))
             .child(
                 row().child(
                     button("add-machine", "Add machine…")
@@ -1115,7 +1119,7 @@ impl Plait {
             (self.host.connection.connected && self.host.connection.has_build_cache).then(|| {
                 self.advanced(
                     settings::SettingsTab::Machines,
-                    |this, cx| this.build_cache_line(cx).unwrap_or_else(column),
+                    |this, cx| settings::card(this.build_cache_line(cx)),
                     cx,
                 )
             });

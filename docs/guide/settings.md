@@ -4,8 +4,8 @@
 
 Press `Cmd-comma` (or **Plait → Settings…**) for application Settings, and open **Project settings…** from any project's sidebar **…** menu, **File → Project Settings…**, or the command palette. Opening Project settings from a sidebar project menu targets that project without switching the active thread underneath. Press `Escape`, **Done**, or click outside to close.
 
-- **Application tabs:** Settings has six pages.
-  - **New threads** (default harness, model, thinking, Pi approvals; the agents that can run a thread, with their install, sign-in, and default modes; and automatic thread naming).
+- **Application tabs:** Settings has six pages with related settings grouped into cards.
+  - **New threads** has **Harness**, **Model**, and **Thinking** in the **Defaults** card. Under **Agent harnesses**, use the Pi card for **Approvals** and the Codex or Claude Code card for **Permissions**, installation, and sign-in. **Thread naming** controls automatic names.
   - **Providers** (subscriptions, API keys, custom servers, and the Linear API key).
   - **Machines** (This Mac, remote hosts, and host updates over SSH).
   - **Keyboard** (record, search, and reset shortcuts; each row's **⋯** menu has **Clear** and **Reset**, and the one by the search field has **Reset all shortcuts**; see [SHORTCUTS.md](../SHORTCUTS.md)).

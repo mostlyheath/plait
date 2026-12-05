@@ -70,7 +70,7 @@ pub(super) enum Command {
     DraftProject(std::path::PathBuf),
     DraftHarness(HarnessId),
     DraftApproval(Option<plait_client::host::ApprovalMode>),
-    /// The machine the new-thread draft moves to, from `Runs on`.
+    /// The machine the new-thread draft moves to, from its machine chip.
     DraftMachine(plait_client::machines::MachineId),
     /// The thinking level the draft's thread starts at.
     DraftThinking(plait_client::host::ThinkingLevel),

@@ -421,12 +421,13 @@ it is drawn as built. `Fold earlier turns` stays in Settings → Appearance → 
 ## Message box
 
 Capped at 760 and centred under the conversation, with 6 above, 24 at the
-sides, and 18 below. Under the box in an open thread, the machine, project,
-and branch chips appear only where the header does not name them: with thread
-tabs, all three; in a window under 760 wide, the project and branch. With the
-sidebar open and Header Chips off, the box leaves out the machine and project
-and keeps the branch. Suggestions keep focus in the draft. Keep IME
-composition from submitting and preserve unsent revisions.
+sides, and 18 below. The machine leads the box's settings row. Under the box
+in an open thread, the project and branch chips appear only where the header
+does not name them: with thread tabs, both; in a window under 760 wide, the
+project and branch. With the sidebar open and Header Chips off, the box
+leaves out the project and keeps the branch. The machine is not repeated
+under the box. Suggestions keep focus in the draft. Keep IME composition
+from submitting and preserve unsent revisions.
 
 ### Box — Built, restyled in step 21
 
@@ -638,13 +639,16 @@ in hint text where there is room. One machine has one name everywhere.
   it reads before the project and branch. Hover text gives the name, `This
   Mac` or how it is reached, and its state. It opens the machine menu. When
   the window is under 760 wide the header drops the project and branch and
-  keeps the machine. With the sidebar open the chip waits for Header Chips
-  ([step 43](#43-header-and-the-panels-frame)). The chip keeps its own width, up to 150, while the
-  project and branch shorten beside it.
-- **Message box.** The settings row gains `Runs on <machine>` after the
-  approval mode: the machine glyph and the words, in secondary text. It is a
-  label, not a control. When the row is tight it shortens to the glyph and
-  the name before any control shortens.
+  keeps the machine. The chip is always first, with the sidebar open or
+  closed ([step 55](#55-the-machine-inside-the-thread)); Header Chips now
+  controls the project chip only. The chip keeps its own width, up to 150,
+  while the project and branch shorten beside it.
+- **Message box.** The settings row starts with the machine: its glyph and
+  name in main text on the tint's fill, or the hover fill when untinted. In a
+  thread it is a label. In a draft with more than one saved machine it is the
+  picker of [step 36](#36-every-machine-in-one-sidebar); otherwise it is a
+  label. When the row is tight it shortens to the glyph before any control
+  shortens.
 - **Window title.** `Plait — <machine>` on every machine, this Mac included.
 
 ### Switcher at the top — Built (step 29)
@@ -658,10 +662,11 @@ opens the machine menu below it. The foot keeps `Update` and Settings.
 
 - **Name.** The name the header's chip uses, so the two always agree.
 - **Hint.** Connected, how the machine is reached: `This Mac`, `SSH`, or
-  `Tailscale`. Not connected, the state in words instead, `Connecting…` or
+  `Tailscale`. With several machines listed, it reads `All machines`, and
+  hover gives the connection details. Not connected, the state in words instead, `Connecting…` or
   `Offline`, so the state is never told by the dot's colour alone. While
   the window moves to another machine, `→ <that machine>…`. A window named
-  `This Mac`, because it has no project yet, has no hint when connected.
+  `This Mac` omits the repeated reach when listing only its own threads.
 - **Menu.** It opens 4 under the control, at the control's left edge, at
   least 320 wide, and no taller than the room under it. A press on the
   control while the menu is open closes it.
@@ -671,13 +676,14 @@ opens the machine menu below it. The foot keeps `Update` and Settings.
 A person may give a machine a tint in Settings → Machines: `None`, the
 default, or one of eight swatches. It is a device preference kept with the
 machine entry. A tinted machine draws its header chip, its switcher glyph,
-and its `Runs on` glyph in the tint, the chip on a 13% fill of it, and a
-2-point line in the tint along the top edge of the window.
+and its message-box chip in the tint, the chips on a 13% fill of it. No line
+is drawn along the window's edge.
 
 This is the one exception to "colour is state": the tint is the person's
 own mark for a machine, off until they choose it. The swatches are not the
 state colours and keep 3:1 or more on Navigation, Background, and Raised in
-the dark and light defaults. A machine's name is always beside its tint.
+the dark and light defaults. Sidebar thread rows use the tint for the
+machine glyph when listing several machines.
 
 - **Swatches.** Orange, Clay, Olive, Lime, Teal, Slate, Purple, and Stone.
   Each has a lighter colour for dark grounds and a deeper one for light
@@ -697,8 +703,9 @@ the dark and light defaults. A machine's name is always beside its tint.
 
 - **Other themes.** In a theme whose grounds a swatch does not reach 3:1
   on, the swatch is moved toward that theme's emphasis text until it does.
-- **Chip.** The glyph and the fill take the tint. The name stays in the
-  chip's text colour, so it reads as well as it does untinted.
+- **Chips.** The glyph and the fill take the tint on the header chip and the
+  message-box chip. The name stays in the chip's text colour, so it reads as
+  well as it does untinted.
 - **Settings.** In each machine's `⋯` menu, this Mac included: `Tint: None`
   and the eight swatches as named items, each with its swatch, the chosen one
   marked (step 50). A tinted machine shows its swatch beside its name, and
@@ -858,7 +865,7 @@ in the window.
 The roadmap's [several machines in one sidebar](docs/ROADMAP.md#next). A
 window still works on one machine at a time: its conversation, its tabs,
 Changes, History, Files and the message box belong to that machine. What
-changes is the sidebar, which lists the projects and threads of every saved
+changes is the sidebar, which can list the projects and threads of every saved
 machine, so a person sees all their work without switching to find it.
 With one saved machine nothing here changes what is drawn.
 
@@ -897,10 +904,10 @@ the saved machines.
   the first machine, in saved order, that has the project.
 
 **Threads.** Every machine's threads are listed under their project, in
-the order threads take today. A thread on another machine carries a
-machine badge at the right of its second line: the machine glyph and the
-machine's name in hint text, the glyph in the machine's tint when it has
-one. A thread on the window's machine carries none.
+the order threads take today. With several machines listed, every thread
+starts with its machine glyph in the saved tint or the hint colour. Hover
+text and the accessible description name the machine for a thread elsewhere.
+With only this window's machine listed, rows omit the glyph.
 
 - Activating a thread on another machine moves the window to that machine
   and opens the thread there. It is the switch of the machine menu: the
@@ -913,32 +920,30 @@ one. A thread on the window's machine carries none.
   `Not reachable` in place of the state word. Activating one tries the
   switch.
 
-**Filter.** When more than one machine is saved, a row above the project
-groups chooses what is listed: `All`, the default, or one machine. It is a
-segmented control for up to three machines and a menu button beyond that.
-The choice is kept with the device's preferences, so it is the same in
-every window. Choosing a machine other than the window's lists that
-machine without moving the window to it: the window's own threads, its
-draft row and its automations are hidden while it is chosen. The segments
-use the names the person saved.
+**Filter.** The machine menu offers `Sidebar shows` below the machines
+when more than one is saved. `Only this window's machine` follows the
+active machine and is the default on a new device. `All machines` lists
+every saved machine. The device remembers the choice across launches.
+See [step 56](#56-one-machine-control).
 
 **Needs you.** The count is every listed machine's threads that need the
 person, counted as the machine menu counts them; a machine that is not
 answering counts for nothing. The overview lists what waits on other
-machines in a part of its own above the window's cards, with the same
+machines in a part of its own above the window's cards, with machine
 badges, and opening one moves the window as above.
 
 **New thread.** `New thread` and a project's own control draft on the
-window's machine. In a draft, `Runs on <machine>` in the message box
-becomes a control that lists the saved machines, each with the folder the
-draft's project has there, or `This project is not known there.` Choosing
-another moves the window to it, opens the same project there when that
-machine has a copy and a draft with no project when it has none, and keeps
-the words already typed. It connects first and never falls back to another
-machine by itself: until the machine answers the window and the draft stay
+window's machine. In a draft with more than one saved machine, the machine
+chip at the start of the message box's settings row is a control that lists
+the saved machines, each with the folder the draft's project has there, or
+`This project is not known there.` Choosing another moves the window to it,
+opens the same project there when that machine has a copy and a draft with
+no project when it has none, and keeps the words already typed. It connects
+first and never falls back to another machine by itself: until the machine
+answers the window and the draft stay
 where they are, and a failed or cancelled switch moves nothing. The words
 are copied, not moved, so the draft left behind still holds them. With one
-saved machine `Runs on <machine>` stays a label.
+saved machine the chip stays a label.
 
 **Automations** stay the window's machine's own section.
 
@@ -1331,7 +1336,7 @@ in View → Show and in the palette. There is no switch for everything.
 | Switch | Brings back | Why it is a switch |
 | --- | --- | --- |
 | Thread Models | The model line under each thread in the sidebar | A model under every thread doubles the height of the list; it is also on hover |
-| Header Chips | The machine and project chips in the header while the sidebar is visible | The sidebar's switcher and selected row already say both |
+| Header Chips | The project chip in the header while the sidebar is visible | The sidebar's selected row already names the project; the machine chip is always shown |
 | Diagnostics | A patch's timing and the diagnostics line at the foot of the sheet | It is today's `Toggle Diagnostics`, now remembered |
 | Counts and Hints | Step counts on a turn record, `no files changed`, the graph's node count, and the line-number hint in the Changes panel | Each is true but needed once, if at all |
 
@@ -1627,7 +1632,8 @@ The change every later step stands on. It moves no layout.
   permission and thinking pickers, the branch picker), menus
   (`navigation_menu`, the machine menu, the tab list), the settings modal,
   toasts, and the image overlay take the raised fill, a 1-point control
-  outline, their corners, and the floating shadow.
+  outline, their corners, and the floating shadow. Application Settings uses
+  Background behind its raised cards from step 57.
 - **Tones.** Go through every view once and set each text to the tone its
   role has in the table, including ages, counts, and paths to Hint,
   decoration to Faint, and titles and selected items to Emphasis. Replace
@@ -2002,9 +2008,9 @@ Documentation only: the two sections above, these steps, and the roadmap.
 
 ### 28. Name the machine
 
-- The header's machine chip, `Runs on <machine>` in the message box, and
-  the window title, as [Naming the machine](#naming-the-machine--built-step-28)
-  says. The same name in all three and in the sidebar.
+- The header's machine chip, the message box's machine chip, and the window
+  title, as [Naming the machine](#naming-the-machine--built-step-28) says.
+  The same name in all three and in the sidebar.
 - **Scenes:** `machine-chip-*` for this Mac and a remote machine, with the
   sidebar shown and hidden, at both window sizes, one in the light default;
   the message box with a long model name at the narrow size.
@@ -2110,12 +2116,9 @@ host or the protocol.
   can choose its machine (36e); the sidebar's thread shortcuts step
   through the window's own threads only; `Needs you` still counts the
   window's machine (36d).
-- **36c. The filter. Built.** `All` or one machine, kept per device
-  (`listed_machine` in the preferences). Segments for up to three saved
-  machines, a button with a menu beyond that. Listing another machine
-  hides the window's own threads, its draft row and its automations, and
-  moves the window nowhere; a choice for a machine since removed lists
-  every machine again. **Scenes:** `sidebar-filter-all`,
+- **36c. The filter. Built.** The device preference `listed_machine` now
+  chooses all machines or the window's own in the machine menu
+  ([step 56](#56-one-machine-control)). **Scenes:** `sidebar-filter-all`,
   `sidebar-filter-machine`, `sidebar-filter-menu`.
 - **36d. Needs you. Built.** The sidebar's count is the window's own
   threads that need the person plus those of every other listed machine,
@@ -2126,12 +2129,13 @@ host or the protocol.
   machine in one press. The overview's grid and its own counts stay the
   window's machine's, and so does `Next Thread Needing Me`.
   **Scene:** `overview-other-machines`.
-- **36e. A draft chooses its machine. Built.** In a draft, `Runs on
-  <machine>` opens a list of the saved machines; choosing one is the
-  machine menu's switch, with the draft's project and words kept to open
-  once that machine lists its threads (`DraftWish`). The project's folder
-  there comes from the copies `plait-client::elsewhere` already matched
-  (`copy_on`), so nothing new is read. A project only on another machine
+- **36e. A draft chooses its machine. Built.** In a draft with more than one
+  saved machine, the message box's machine chip opens a list of the saved
+  machines; choosing one is the machine menu's switch, with the draft's
+  project and words kept to open once that machine lists its threads
+  (`DraftWish`). The project's folder there comes from the copies
+  `plait-client::elsewhere` already matched (`copy_on`), so nothing new is
+  read. A project only on another machine
   has its `New thread on <machine>` control. **Scenes:**
   `draft-machine-picker` and `draft-moved-machine`.
 - **Bench:** the sidebar's rows are built no slower than `main` with one
@@ -2344,15 +2348,17 @@ Views: Approval card.
 
 Views: Header and tabs, Review panel frame.
 
-- The machine and project chips show only when the sidebar is hidden, or with
-  Header Chips (View → Show, no key). With the sidebar open the switcher
-  names the machine and the selected row the project. **Exception:** the
-  chips stay where the sidebar does not name what is on screen: Worktrees,
-  Linear issues, and the Graph (no row stands for them), and a thread whose
-  row is not listed (its project is folded, or hidden, or it is archived, or
-  the sidebar lists another machine). The branch chip is not part of this
-  step. The message box, which carries the project and branch where the
-  header does not, follows the same rule and keeps its branch.
+- The machine chip is always the header's first chip, with the sidebar open
+  or hidden ([step 55](#55-the-machine-inside-the-thread)). The project chip
+  shows only when the sidebar is hidden, or with Header Chips (View → Show,
+  no key). With the sidebar open the selected row names the project.
+  **Exception:** the project chip stays where the sidebar does not name what
+  is on screen: Worktrees, Linear issues, and the Graph (no row stands for
+  them), and a thread whose row is not listed (its project is folded or
+  hidden, or the thread is archived). The
+  branch chip is not part of this step. The message box, which carries the
+  project and branch where the header does not, follows the same rule and
+  keeps its branch.
 - The `Working` pill shows only when the end of the conversation is out of
   view, that is, scrolled away from, covered by the panel, or not loaded yet, and sits before
   the other controls on the right so it grows into free space and moves
@@ -2376,10 +2382,11 @@ Views: Header and tabs, Review panel frame.
   the conversation: the header toggle and `Cmd-L` close it. **Exception:**
   with no thread open (Home, a new thread) the header has no toggle, so the
   panel keeps its `×` there.
-- **Done when** a window with the sidebar open shows no machine or project
-  chip until the switch is on; the pill appearing moves nothing; the panel
-  closes from the header toggle and `Cmd-L` at both widths, with exactly one
-  close control visible; with the sidebar hidden both chips show.
+- **Done when** a window with the sidebar open always shows the machine chip
+  and shows no project chip until the switch is on; the pill appearing moves
+  nothing; the panel closes from the header toggle and `Cmd-L` at both
+  widths, with exactly one close control visible; with the sidebar hidden
+  both chips show.
 
 ### 44. Sidebar, Every thread, and Home
 
@@ -2409,11 +2416,10 @@ Views: Sidebar, Every thread, Home.
 
 Views: Message box, New thread, Changed-files strip.
 
-- In a thread, `Runs on <machine>` goes; the sidebar's switcher names the
-  machine. In a draft with more than one saved machine it stays, because it
-  is the picker. The machine, project, and branch chips under the box go
-  where the header shows them, and stay while thread tabs replace the
-  header's chips.
+- The machine leads the message box's settings row ([step
+  55](#55-the-machine-inside-the-thread)). The project and branch chips under
+  the box go where the header shows them, and stay while thread tabs replace
+  the header's chips; the machine is not repeated under the box.
 - `42% context` shows at the level where the box already turns it sand, and
   on hover.
 - The agent mark draws quietly.
@@ -2560,7 +2566,7 @@ About.
   stays and writes the same preference.
 - **Built.**
   - **Pages.** New threads, Providers, Machines, Keyboard, Editor,
-    Appearance. The agents are a section of New threads, below Defaults; the
+    Appearance. Each agent has a card under Agent harnesses on New threads, below Defaults; the
     Linear key is a section of Providers, below the providers. A route that
     named the Agents or Linear page lands on New threads or Providers, and
     the Linear routes (the Linear issues view, Project settings) scroll to the
@@ -2592,7 +2598,7 @@ About.
     pending `Clear idle caches`; an open path editor keeps it open.
   - **Agents.** The list asks the host when Settings opens (not on a
     palette-opened setup, which already returns the list); the palette entry
-    `Refresh agent harnesses` replaces the button. A row is the harness mark,
+    `Refresh agent harnesses` replaces the button. Each card opens with the harness mark,
     its name, and one state word, with a mint dot when it needs nothing and a
     sand dot when it does; a harness that works reads `Ready` even when it is
     newer than Plait has tested. What the host said about it, its version, install
@@ -2615,8 +2621,8 @@ About.
     candidate is the command picker, which would be heavier than two short
     lists. A scheme file that would not load stays visible too, since it is a
     diagnostic.
-  - **Exception: Editor.** Its two help lines were already one line each, so
-    the page is unchanged.
+  - **Editor.** Its two help lines stay beside the file and terminal choices,
+    now grouped in one card (step 57).
   - **Exception: Linear's `Reveal`, `Hide`, and `Replace key`.** Left as
     they are; moving them would add a menu for one control each.
   - **Exception: the default permissions rows.** Each harness's default mode
@@ -2653,6 +2659,7 @@ Views: Settings: Machines, Providers, Keyboard.
     that hangs past the Settings panel does not close Settings. Tab moves
     through the entries; the sidebar's menu has no arrow keys, so neither
     does this.
+  - **Lists.** Step 57 groups the rows of each machine, provider, or shortcut list in one card.
   - **Machines.** The row is the name, its address line, and `⋯`. `Use` is
     gone: the machine menu at the top of the sidebar lists every saved
     machine in every state the button had (connected, not yet connected,
@@ -2759,7 +2766,7 @@ Views: none in particular; the words across the app and the guide.
 - **Built.**
   - **Three ideas, not one.** The survey found three where the step named one.
     **Approvals** is when Pi asks before an edit or command: `Ask each time` or
-    `Automatic`, in Settings → New threads (the row is titled `Approvals`), on
+    `Automatic`, in the Pi card in Settings → New threads, on
     a Pi thread's button and menu, on a Pi draft's chip, and on the automation
     form's chip. They replace `Ask before actions`, `Auto-approve actions`,
     `Approve each action`, `Automatic approval`, and the draft chip's `Ask` and
@@ -2821,3 +2828,124 @@ Views: none in particular; the words across the app and the guide.
   README pictures and the [guide](docs/GUIDE.md); mark this section Built.
 - **Done when** a record of what was seen, for each step from 39 to 53, is in
   verification, and every hover control in the app has been seen on focus.
+
+### 55. The machine inside the thread
+
+Agreed on 2026-12-05 after a review of mockups. A machine's tint is a small
+fill or a glyph colour beside its name, never a strip along an edge.
+
+- **No edge line.** The 2-point line in the tint along the top of the
+  window (step 30) is removed. The tint stays on the header chip, the
+  switcher glyph, the message box chip, and Settings.
+- **Header.** The machine chip is always the header's first chip, with the
+  sidebar open or closed; step 43 no longer hides it when the sidebar names
+  the machine. It keeps its glyph, its tint fill, its hover text, and its
+  menu. Below 760 wide the header still keeps the machine and drops the
+  project and branch.
+- **Message box.** The machine is the first item in the settings row, ahead
+  of the harness, model and thinking: the machine glyph and name as a chip
+  on the tint's fill (or the hover fill when untinted), in main text. It
+  replaces `Runs on <machine>` in secondary text after the approval mode.
+  In a draft with more than one saved machine it is the control step 36
+  describes; otherwise it is a label. When the row is tight it shortens to
+  the glyph before any control shortens.
+- **Done when** no element draws a line in a machine's tint, the header
+  chip shows with the sidebar open, and the message box leads with the
+  machine.
+
+**Built.**
+
+- The window's top-edge line is gone. The header's machine chip no longer
+  waits for Header Chips or for the sidebar to close; only the project chip
+  does. Under 760 the header still keeps the machine.
+- The message box's settings row starts with the machine on its tint fill,
+  or the hover fill when untinted: a label in a thread, and the saved-machine
+  picker in a draft with more than one. A tight row drops the name and keeps
+  the glyph before the other controls shrink. The `Runs on` wording is gone.
+- **Choice:** with thread tabs, the machine is not repeated in the row under
+  the message box. The settings row's chip is the one machine; the project
+  and branch stay below.
+
+### 56. One machine control
+
+Agreed on 2026-12-05. The filter row of step 36 grows unwieldy past three
+machines and repeats the switcher, so the switcher at the top of the
+sidebar becomes the only machine control.
+
+- **No filter row.** The segmented `All` / machine row, and its menu button
+  beyond three machines, are removed.
+- **Sidebar shows.** The machine menu gains a part below its machines,
+  titled `Sidebar shows`, with two radio items: `All machines` and `Only
+  this window's machine`. It is the same device preference the filter
+  wrote. `Only this window's machine` is the default, agreed on 2026-12-05:
+  a window lists its own machine's threads until the person chooses `All
+  machines`. Earlier builds saved nothing for `All`, their default, so a
+  file with no choice loads with today's default; `All machines` is now
+  saved explicitly. A saved choice of one machine loads as `Only this
+  window's machine`. The part shows only
+  when more than one machine is saved. Arrows reach both
+  items from the search field, as they reach the rows.
+- **Switcher hint.** While the person has chosen `All machines` and more
+  than one is saved, the switcher's hint reads `All machines` in place of how the
+  window's machine is reached; the hover text still says how it is reached.
+- **Thread rows.** While the sidebar shows more than one machine, every
+  thread row, the window's own included, starts with its machine's glyph,
+  in the machine's tint or in hint text when it has none, so a row's
+  machine reads before its title. Another machine's row keeps its name in
+  the row's accessible description and hover text. With one machine listed
+  rows have no glyph.
+- **Done when** no filter row is drawn with any number of saved machines,
+  the menu's `Sidebar shows` part switches between all machines and the
+  window's own, the choice survives a relaunch, and rows carry their
+  machine's glyph only when several machines are listed.
+
+**Built.**
+
+- The switcher holds both sidebar choices below the machine list. The
+  arrow keys reach both radios from the search field.
+- A fresh device, and a file from an earlier build that saved no choice,
+  follow the window. `All machines` is saved explicitly as `null`, and a
+  saved machine ID now follows the window.
+- Once another machine is listed, each thread starts with its machine's
+  tinted or neutral glyph. The connected switcher shows the scope and its
+  hover gives the connection details. Connection progress and failures keep their status text.
+
+### 57. Settings as grouped cards
+
+Agreed on 2026-12-05. A Settings page read as one run of text with nothing
+marking where one setting ends and the next begins.
+
+- **Cards.** A section's heading and its one-line note sit above a card:
+  the Raised-on-Background fill a step above the page, a 1-point border,
+  a 10 corner radius. Each setting is a row inside the card, at least 52
+  high, with a 1-point rule between rows and none above the first.
+- **Rows.** The setting's name is in main text at medium weight; its help is
+  one line in hint text below it; its control is at the row's right,
+  centred on the row. Space between rows is larger than the space between a
+  name and its help.
+- **Agents.** Each harness is its own card. Its first line is the harness
+  mark, its name, and its state word with the state dot at the right; its
+  settings are rows under that line: Pi's `Approvals`, Codex's and Claude
+  Code's `Permissions`. The sentence `These apply to Pi threads…` goes,
+  since the card says whose setting it is.
+- **Names.** On New threads, `Default harness for new threads`, `Default
+  model for new threads` and `Default thinking for new threads` become
+  `Harness`, `Model` and `Thinking`, and each harness's `Default permissions
+  for new threads` becomes `Permissions`. Their accessible names keep the
+  full sense: `Default harness for new threads`, and so on.
+- **Everywhere.** Every Settings page uses the same section and row, so
+  Providers, Machines, Keyboard, Editor, Appearance and Advanced change with
+  it. A list (machines, providers, shortcuts) is one card with a row per
+  item.
+- **Done when** every Settings page draws its sections as cards with rules
+  between rows, and the agents are one card each.
+- **Built.**
+  - All six application Settings pages use bordered, 10-point cards. Rows are
+    at least 52 points high, with dividers between adjacent rows. The open
+    Advanced sections use the same cards.
+  - Defaults shows `Harness`, `Model`, and `Thinking`. Each control still
+    names its new-thread scope to assistive technology.
+  - Each harness has a card with its status on the right. Pi contains
+    `Approvals`, and harnesses with their own modes contain `Permissions`.
+    Pi's card keeps its desktop preference available while the host list is
+    unavailable. Its status appears when the host supplies it.

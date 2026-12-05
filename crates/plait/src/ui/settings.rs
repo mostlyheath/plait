@@ -105,28 +105,65 @@ fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// One titled group of settings, ruled off from the group above it.
+/// Project settings keeps its ruled sections.
 pub(super) fn section(title: &'static str) -> Div {
-    column()
+    card_section(title)
         .gap_3()
-        .flex_shrink_0()
         .pt_4()
         .border_t_1()
         .border_color(rgb(colors().border))
-        .child(
-            div()
-                .text_size(px(TYPE_ROW_SIZE))
-                .line_height(px(TYPE_ROW_LINE))
-                .font_weight(TYPE_MEDIUM)
-                // Several section headings can appear in one accessibility tree.
-                .child(a11y_text(
-                    (
-                        ElementId::from("settings-section-heading"),
-                        SharedString::from(title),
-                    ),
-                    title,
-                )),
-        )
+}
+
+/// A section heading and its optional note precede the cards.
+pub(super) fn card_section(title: &'static str) -> Div {
+    column().flex_shrink_0().gap(px(6.)).child(
+        div()
+            .text_size(px(TYPE_ROW_SIZE))
+            .line_height(px(TYPE_ROW_LINE))
+            .font_weight(TYPE_MEDIUM)
+            // Several section headings can appear in one accessibility tree.
+            .child(a11y_text(
+                (
+                    ElementId::from("settings-section-heading"),
+                    SharedString::from(title),
+                ),
+                title,
+            )),
+    )
+}
+
+const CARD_ROW: &str = "settings-card-row";
+
+/// Give every logical row one inset and only neighbouring rows a dividing rule.
+pub(super) fn card(rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    column()
+        .flex_shrink_0()
+        .rounded(px(10.))
+        .bg(rgb(colors().panel))
+        .border_1()
+        .border_color(rgb(colors().border))
+        .children(rows.into_iter().enumerate().map(|(index, content)| {
+            column()
+                .group(CARD_ROW)
+                .flex_shrink_0()
+                .min_h(px(52.))
+                .justify_center()
+                .px(px(14.))
+                .py(px(9.))
+                .when(index > 0, |row| {
+                    row.border_t_1().border_color(rgb(colors().border))
+                })
+                .child(content)
+        }))
+}
+
+pub(super) fn setting_name(name: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(TYPE_ROW_SIZE))
+        .line_height(px(TYPE_ROW_LINE))
+        .text_color(rgb(colors().text))
+        .font_weight(TYPE_MEDIUM)
+        .child(name.into())
 }
 
 type MenuAction = std::rc::Rc<dyn Fn(&mut Plait, &mut Window, &mut Context<Plait>)>;
@@ -183,13 +220,12 @@ impl MenuEntry {
 pub(super) fn row_actions_button(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
-    group: &'static str,
     open: bool,
 ) -> Control {
     icon_button(id, "more", name)
         .size(px(22.))
         .opacity(if open { 1. } else { 0. })
-        .group_hover(group, |s| s.opacity(1.))
+        .group_hover(CARD_ROW, |s| s.opacity(1.))
         .focus_visible(|s| focused_control(s).opacity(1.))
 }
 
@@ -210,28 +246,45 @@ pub(super) fn setting(
     detail: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    let name = div()
+        .text_size(px(TYPE_CONTROL_SIZE))
+        .text_color(rgb(colors().muted))
+        .child(label);
+    setting_row(name, setting_help().child(detail.into()), control, 4.).items_start()
+}
+
+pub(super) fn card_setting(
+    label: &'static str,
+    detail: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    let detail = detail.into();
+    let help = setting_help()
+        .id((ElementId::from("settings-help"), SharedString::from(label)))
+        .truncate()
+        .child(a11y_text("help", detail.clone()))
+        .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.to_string())).into());
+    setting_row(setting_name(label), help, control, 1.)
+}
+
+fn setting_help() -> Div {
+    div()
+        .text_size(px(TYPE_META_SIZE))
+        .line_height(px(TYPE_META_LINE))
+        .text_color(rgb(colors().subtle))
+}
+
+fn setting_row(name: Div, help: impl IntoElement, control: impl IntoElement, gap: f32) -> Div {
     row()
-        .items_start()
         .justify_between()
         .gap_4()
         .child(
             column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(TYPE_CONTROL_SIZE))
-                        .text_color(rgb(colors().muted))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(TYPE_META_SIZE))
-                        .line_height(px(TYPE_META_LINE))
-                        .text_color(rgb(colors().subtle))
-                        .child(detail.into()),
-                ),
+                .gap(px(gap))
+                .child(name)
+                .child(help),
         )
         .child(control)
 }
@@ -245,7 +298,7 @@ fn state_line(id: impl Into<ElementId>, text: impl Into<SharedString>, tint: u32
         .child(tag(id, text, tint).flex_1().min_w_0().line_height(px(17.)))
 }
 
-/// The disclosure both Settings surfaces share: a ruled-off `Advanced` toggle
+/// The disclosure both Settings surfaces share: an `Advanced` toggle
 /// with `body` below it while open.
 pub(super) fn advanced_section(
     id: impl Into<ElementId>,
@@ -272,9 +325,6 @@ pub(super) fn advanced_section(
     column()
         .gap_3()
         .flex_shrink_0()
-        .pt_4()
-        .border_t_1()
-        .border_color(rgb(colors().border))
         .child(row().child(toggle))
         .children(body)
 }
@@ -459,29 +509,29 @@ impl Plait {
     /// that can run it, how it is named, and under Advanced the rest.
     fn new_thread_settings(&self, cx: &mut Context<Self>) -> [Div; 4] {
         [
-            section("Defaults")
+            card_section("Defaults")
                 .child(tag(
                     "defaults-thread-note",
                     "Each thread can change these under its message box.",
                     colors().subtle,
                 ))
-                .child(self.default_harness_setting(cx))
-                .when_some(
-                    self.preference_note(Some(PreferenceGroup::Agent)),
-                    |el, note| el.child(tag("defaults-agent-note", note, colors().subtle)),
-                )
-                .child(self.default_model_setting(cx))
-                .child(self.default_thinking_setting(cx))
-                .child(self.approval_setting(cx)),
+                .child(card([
+                    column().child(self.default_harness_setting(cx)).when_some(
+                        self.preference_note(Some(PreferenceGroup::Agent)),
+                        |el, note| el.child(tag("defaults-agent-note", note, colors().subtle)),
+                    ),
+                    self.default_model_setting(cx),
+                    self.default_thinking_setting(cx),
+                ])),
             self.harness_settings(cx),
             self.naming_settings(cx),
             self.advanced(
                 SettingsTab::NewThreads,
                 |this, cx| {
-                    column()
-                        .gap_4()
-                        .child(this.naming_model_settings(cx))
-                        .children(this.harness_path_settings(cx))
+                    card(
+                        std::iter::once(this.naming_model_settings(cx))
+                            .chain(this.harness_path_settings(cx)),
+                    )
                 },
                 cx,
             ),
@@ -521,7 +571,9 @@ impl Plait {
         let usable = saved.is_none_or(|choice| self.host.available(Some(choice)));
         let can_choose = self.host.connection.connected && !self.host.connection.saving;
         let control = toned_button("choose-default-model", "", Tone::Filled)
-            .aria_label(format!("Default model: {name}. Choose another…"))
+            .aria_label(format!(
+                "Default model for new threads: {name}. Choose another…"
+            ))
             .when_some(saved.map(model_label), |el, id| {
                 el.aria_description(id.clone())
                     .tooltip(move |_, cx| cx.new(|_| TextTooltip(id.clone())).into())
@@ -538,8 +590,8 @@ impl Plait {
             });
         column()
             .gap_3()
-            .child(setting(
-                "Default model for new threads",
+            .child(card_setting(
+                "Model",
                 "Existing threads keep their own.",
                 control,
             ))
@@ -557,7 +609,7 @@ impl Plait {
 
     /// Saved on this desktop and sent with each new thread. The host picks the
     /// nearest level the thread's model offers, so one setting fits all models.
-    fn default_thinking_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn default_thinking_setting(&self, cx: &mut Context<Self>) -> Div {
         let level = self.preferences.value.default_thinking();
         let detail = if self.host.connection.connected && self.host.protocol() < 3 {
             "This host starts every thread with thinking off. Update the host to use this setting."
@@ -566,7 +618,7 @@ impl Plait {
         };
         let control = toned_button("choose-default-thinking", "", Tone::Filled)
             .aria_label(format!(
-                "Default thinking: {}. Choose another…",
+                "Default thinking for new threads: {}. Choose another…",
                 level.label()
             ))
             .gap_2()
@@ -575,7 +627,7 @@ impl Plait {
             .on_activate(cx, |this, window, cx| {
                 this.open_default_thinking(window, cx)
             });
-        setting("Default thinking for new threads", detail, control)
+        card_setting("Thinking", detail, control)
     }
 
     fn open_default_thinking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -668,7 +720,9 @@ impl Plait {
     }
 
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut page = page("settings-page").track_scroll(&self.settings_scroll);
+        let mut page = page("settings-page")
+            .gap(px(20.))
+            .track_scroll(&self.settings_scroll);
         page = match self.settings_tab {
             // Items of the page, so a route to the agents can scroll to the second.
             SettingsTab::NewThreads => page.children(self.new_thread_settings(cx)),
@@ -803,8 +857,7 @@ impl Plait {
         column()
             .gap_4()
             .child(
-                section("Appearance")
-                    .child(self.thread_tabs_setting(cx))
+                card_section("Appearance")
                     .child(self.theme_settings(cx))
                     .when_some(
                         self.preference_note(Some(PreferenceGroup::View)),
@@ -833,7 +886,7 @@ impl Plait {
 
     /// Pi's default approvals. The detail names what commands reach in the
     /// open project, since that is where the next thread will run.
-    fn approval_setting(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn approval_setting(&self, cx: &mut Context<Self>) -> Div {
         let ask = self.preferences.value.ask_before_actions;
         let mut choices = segmented();
         for (index, (label, value)) in [("Automatic", false), ("Ask each time", true)]
@@ -864,20 +917,9 @@ impl Plait {
             // Settings describes no one project, the open one included.
             "Runs without asking, under each project's command policy. Applies from your next message."
         };
-        let harness_modes = self.harness_rows().iter().any(|row| !row.modes.is_empty());
         column()
             .gap_3()
-            .child(setting("Approvals", detail, choices))
-            .when(harness_modes, |el| {
-                el.child(
-                    tag(
-                        "approval-harness-scope-note",
-                        "These apply to Pi threads. Codex and Claude Code use their own permissions, set below.",
-                        colors().subtle,
-                    )
-                    .line_height(px(16.)),
-                )
-            })
+            .child(card_setting("Approvals", detail, choices))
             .when_some(
                 self.preference_note(Some(PreferenceGroup::Approvals)),
                 |el, note| el.child(tag("approval-preference-note", note, colors().subtle)),

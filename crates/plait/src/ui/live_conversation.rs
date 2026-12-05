@@ -296,8 +296,8 @@ impl Plait {
     }
 
     /// An older host cannot change a thread's settings, so the box says what
-    /// the thread runs with instead of offering controls: its project,
-    /// machine and branch, its saved model, and how actions are approved.
+    /// the thread runs with instead of offering controls: its machine, its
+    /// project and branch, its saved model, and how actions are approved.
     fn older_host_message_box_parts(&self) -> super::thread_controls::MessageBoxParts {
         let snapshot = self.host.thread.snapshot.as_ref();
         let model = snapshot.map(|snapshot| &snapshot.model).or_else(|| {
@@ -314,6 +314,8 @@ impl Plait {
         );
         super::thread_controls::MessageBoxParts {
             left: vec![
+                self.message_machine_label(self.compact_thread_controls())
+                    .into_any_element(),
                 self.connection_details(
                     Some(model_label),
                     Some((self.approval_note(snapshot.map(|s| &**s)), colors().muted)),

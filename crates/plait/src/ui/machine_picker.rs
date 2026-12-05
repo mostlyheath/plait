@@ -41,6 +41,8 @@ pub(super) enum Choice {
     Update,
     Retry,
     Settings,
+    AllMachines,
+    WindowMachine,
     Add,
     Manage,
 }
@@ -174,7 +176,7 @@ impl Plait {
         let first = choices
             .iter()
             .find(|choice| matches!(choice, Choice::Machine(_)))
-            .or(choices.first());
+            .or_else(|| choices.iter().find(|choice| **choice == Choice::Add));
         self.machines.cursor = first.cloned();
         self.machines.picker_scroll.scroll_to_item(0);
         cx.notify();
@@ -271,6 +273,9 @@ impl Plait {
                 }
             }
         }
+        if saved.len() > 1 {
+            choices.extend([Choice::AllMachines, Choice::WindowMachine]);
+        }
         choices.extend([Choice::Add, Choice::Manage]);
         choices
     }
@@ -300,6 +305,16 @@ impl Plait {
                 if let Some(id) = self.machines.failed_switch.clone() {
                     self.open_edit_connection(id, window, cx);
                 }
+            }
+            Choice::AllMachines | Choice::WindowMachine => {
+                use plait_client::preferences::SidebarMachines;
+                let mut prefs = self.preferences.value.clone();
+                prefs.sidebar_machines = if choice == Choice::AllMachines {
+                    SidebarMachines::All
+                } else {
+                    SidebarMachines::Window(self.machines.active.clone())
+                };
+                self.set_preferences(prefs, super::jump::PreferenceGroup::View, cx);
             }
             Choice::Add => self.open_add_machine(window, cx),
             Choice::Manage | Choice::Update => self.machine_settings_page(window, cx),
@@ -343,15 +358,20 @@ impl Plait {
                 };
                 self.machines.cursor = Some(choices[next].clone());
                 let field = usize::from(self.machines.search.is_some());
+                let empty = usize::from(!choices.iter().any(|c| matches!(c, Choice::Machine(_))));
+                // Both radios scroll together as one panel child.
                 let before = choices[..=next]
                     .iter()
                     .filter(|choice| {
-                        matches!(choice, Choice::Machine(_) | Choice::Add | Choice::Manage)
+                        matches!(
+                            choice,
+                            Choice::Machine(_) | Choice::AllMachines | Choice::Add | Choice::Manage
+                        )
                     })
                     .count();
                 self.machines
                     .picker_scroll
-                    .scroll_to_item((before + field).saturating_sub(1));
+                    .scroll_to_item((before + field + empty).saturating_sub(1));
             }
         }
         cx.notify();
@@ -441,10 +461,64 @@ impl Plait {
                     }
                     panel = panel.child(block);
                 }
+                Choice::AllMachines => panel = panel.child(self.sidebar_choices(cx)),
+                Choice::WindowMachine => {} // Drawn with its radio group.
                 action => panel = panel.child(self.picker_button(action, cx)),
             }
         }
         panel
+    }
+
+    fn sidebar_choices(&self, cx: &Context<Self>) -> impl IntoElement {
+        let mut group = column()
+            .id("machine-sidebar-scope")
+            .role(Role::RadioGroup)
+            .aria_label("Sidebar shows")
+            .audited()
+            .flex_shrink_0()
+            .py_1()
+            .border_y_1()
+            .border_color(rgb(colors().edge))
+            .child(tag("sidebar-scope-heading", "Sidebar shows", colors().subtle).px_2());
+        for (choice, id, label) in [
+            (Choice::AllMachines, "sidebar-all-machines", "All machines"),
+            (
+                Choice::WindowMachine,
+                "sidebar-window-machine",
+                "Only this window's machine",
+            ),
+        ] {
+            let chosen = (choice == Choice::AllMachines) == self.shows_all_machines();
+            group = group.child(
+                nav_row(id, label, false)
+                    .role(Role::RadioButton)
+                    .aria_toggled(if chosen {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .when(self.machines.cursor.as_ref() == Some(&choice), |el| {
+                        el.border_color(rgb(colors().focus_edge))
+                    })
+                    .child(
+                        div()
+                            .size(px(12.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(colors().subtle))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(chosen, |el| el.child(dot(colors().text))),
+                    )
+                    .child(label)
+                    .on_activate(cx, move |this, window, cx| {
+                        this.activate_choice(choice.clone(), window, cx)
+                    }),
+            );
+        }
+        group
     }
 
     /// One saved machine: its state mark, its name, what its host reports,
@@ -697,7 +771,9 @@ impl Plait {
             Choice::Settings => ("machine-error-settings", "Edit connection…"),
             Choice::Add => ("machine-add", "Add machine…"),
             Choice::Manage => ("machine-manage", "Manage machines…"),
-            Choice::Machine(_) => unreachable!("machine rows have a dedicated control"),
+            Choice::Machine(_) | Choice::AllMachines | Choice::WindowMachine => {
+                unreachable!("dedicated picker rows")
+            }
         };
         button(id, label)
             .flex_shrink_0()

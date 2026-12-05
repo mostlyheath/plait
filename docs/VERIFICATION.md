@@ -162,14 +162,14 @@ that the application's frame or latency goals are met.
   both defaults. One test checks the order of the cards across machines, the
   names after a project, a machine that stops answering, folding, the card
   menu, and that one press on a card starts the switch and opens the thread
-  once the machine lists it. A second test presses the filter's choices, as
-  segments and as a menu, and checks what each lists, that the window stays
-  on its machine, and that removing the chosen machine lists all again
+  once the machine lists it. A second test chooses both sidebar scopes in the
+  machine menu and checks which threads appear, the machine glyphs, and
+  that a window with one saved machine has no scope controls
   (scenes `sidebar-filter-all`, `sidebar-filter-machine`,
   `sidebar-filter-menu`). A third checks that `Needs you` counts the listed
   machines, follows the filter, and that the overview's `On other machines`
   card starts the switch (scene `overview-other-machines`). A fourth checks
-  that a draft's `Runs on` control lists the machines with the project's
+  that a draft's machine control lists the machines with the project's
   folder on each, that choosing one starts the switch and opens the draft
   there with its words only once the machine answers, that a cancelled
   switch drops it, and that one saved machine leaves a label (scenes
@@ -199,12 +199,14 @@ that the application's frame or latency goals are met.
   pointer. Scenes `machines-tints` and `machine-tint-teal`/`-orange` were read
   at both sizes in both defaults. Not checked: the swatches under simulated
   colour-vision deficiency, a Base16 theme from the themes folder, and the
-  line along the top edge in the native window, where the title bar is.
-- The machine chip and `Runs on` label have headless `machine-chip-*` scenes
-  for this Mac and a remote machine, with the sidebar shown and hidden, at
-  both window sizes, under 760 wide, and one in the light default, and a
-  `machine-runs-on-long-model-narrow` scene. Tests check their accessible
-  names. The native window title, the chip's hover text, VoiceOver, and frame
+  absence of the former line along the top edge in the native window, where
+  the title bar is.
+- The machine chips in the header and the message box have headless
+  `machine-chip-*` scenes for this Mac and a remote machine, with the sidebar
+  shown and hidden, at both window sizes, under 760 wide, and one in the
+  light default, and a `machine-chip-long-model-narrow` scene. Tests check
+  their accessible names and that the message box leads with its machine.
+  The native window title, the chip's hover text, VoiceOver, and frame
   measurements have not been inspected on a Mac.
 - The Add a machine sheet has headless `machine-add-*` scenes at both window
   sizes: empty, with its options open, reaching, a refused key, a machine

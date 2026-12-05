@@ -1,13 +1,15 @@
 # Machines
 
-- With the sidebar hidden, the header names the machine this window works on, in a chip before the project, and it stays there when the window is too narrow for the project and branch.
+- The header names the machine this window works on in its first chip, before the project, with the sidebar open or hidden, and it stays there when the window is too narrow for the project and branch.
   - Hover over it for how the machine is reached and whether it is connected.
-- With the sidebar open, the sidebar's machine control and the thread's own row say the machine and project, so the header leaves both chips out until **View → Show → Header Chips** is on.
-- The header also keeps them for a view the sidebar has no row for (Worktrees, Linear issues, the Graph), or a thread whose row it is not listing, such as one in a folded project.
-- With thread tabs the header has no chips, so the branch sits under the message box, with the machine and project when Header Chips is on or the sidebar is hidden; when the window is under 760 wide, the project and branch sit there the same way.
+- With the sidebar open, the thread's own row names the project, so the header leaves the project chip out until **View → Show → Header Chips** is on. The machine chip stays.
+- The header also keeps the project chip for a view the sidebar has no row for (Worktrees, Linear issues, the Graph), or a thread whose row it is not listing, such as one in a folded project.
+- With thread tabs the header has no chips, so the machine is the first item in the message box's settings row and the branch sits under the box, with the project when Header Chips is on or the sidebar is hidden; when the window is under 760 wide, the project and branch sit there the same way.
+- The message box's settings row starts with the machine chip in every thread and draft, in main text on the machine's tint fill, or the hover fill when it has none. A tight row shortens it to the glyph first.
 - The window title is **Plait — _machine_** on every machine, this Mac included.
 
 - The machine control is at the top of the sidebar, above **New thread**: a dot for the link (the running mark while connecting), the machine's name, and **This Mac**, **SSH** or **Tailscale** for how it is reached; when the machine is not connected it says **Connecting…** or **Offline** instead.
+  - When the sidebar lists all machines, the connected switcher says **All machines**. Hover over it for the connection details.
   - Click it, or the machine chip in the header, or press **Ctrl-M**; the menu opens under it.
   - Each row shows a machine's state: a mint dot when its host answers, a hollow one when it does not, and under its name what the host reports, such as **2 working · 1 needs you · 3 automations**, or **Not reachable**.
   - The current machine says **This window**.
@@ -28,17 +30,14 @@
 
 **Settings → Machines** selects which machine's host this window works with: **This Mac**, or another Mac or Linux machine over **SSH** or **Tailscale**. Each window works with one machine at a time.
 
-- With more than one machine saved, the sidebar also lists the other machines' projects and threads, as each machine last reported them (Plait asks every 20 seconds).
+- The sidebar starts with this window's projects and threads. With several machines saved, open the machine menu and choose **Sidebar shows → All machines** to include the other machines' projects and threads as they last reported them. Choose **Only this window's machine** to follow the window again. Plait remembers this choice on the device.
 - A project that is also on another machine says so in its **…** menu and when you hover over its row, and the copies are matched by the repository's first commit, so the folders may have different paths.
-- A thread on another machine carries that machine's name and glyph on its second line; click it and the window moves to that machine and opens the thread.
+- When the sidebar lists several machines, each thread starts with its machine's glyph in its chosen tint, or in the hint text colour if it has no tint. Hover over another machine's thread to see its machine name, or select the thread to open it on that machine.
 - A machine that has stopped answering keeps its threads in the list, greyed, with **Not reachable**.
 - A project hidden on its own machine is not listed.
-- Above the projects, **All** or a machine's name chooses whose work is listed; with more than three machines saved the choice is a menu.
-  - Listing another machine does not move the window to it, and hides this machine's threads and automations until you choose **All** or this machine again.
-  - The choice is kept on this device.
 - **Needs you** counts what waits for you on every listed machine, and its overview shows what waits on the others under **On other machines**; click one to go to it.
   - A machine that is not answering is not counted.
-- In a new thread's draft, **Runs on _machine_** in the message box is a control: click it to list the saved machines, each with the folder this project has there, and choose one.
+- In a new thread's draft, the machine chip at the start of the message box's settings row is a control when more than one machine is saved: click it to list the saved machines, each with the folder this project has there, and choose one. With one saved machine it is a label.
   - The window moves to that machine and opens the draft there, in the same project when that machine has it, with what you typed.
   - Nothing moves until the machine answers, and the draft you left keeps its words.
 - A project that exists only on another machine has **New thread on _machine_** on its row, which does the same.
@@ -86,7 +85,7 @@ When all three pass, the sheet shows the name the machine gives itself, which yo
 - Each machine row in **Settings → Machines** has a **⋯** button, shown when you point at the row or tab to it. Its menu has:
   - **Tint**, which gives the machine a colour of your own: **None** or one of eight swatches.
     - A tinted machine shows its colour beside its name on the row.
-    - A tinted machine's chip in the header, its glyph at the top of the sidebar and in the message box, and a thin line along the top of the window take that colour, so two windows on two machines are told apart at a glance.
+    - A tinted machine's chip in the header and the message box, and its glyph at the top of the sidebar, take that colour, so two windows on two machines are told apart at a glance. The tint is a small fill or glyph colour, never a line along the window's edge.
     - The tint is kept on this device.
   - **Rename…** changes the name Plait shows for a saved machine.
   - **Edit connection…** opens the same sheet with the machine's address, port and store filled in; it runs the same checks and saves only when the machine answers, so a mistyped address never replaces one that works. **Rename…** and **Edit connection…** both keep the machine's drafts and tabs.

@@ -96,8 +96,6 @@ struct RowCache {
     elsewhere_key: Option<ElsewhereKey>,
     /// The listed other machines' threads that need the person.
     needs_elsewhere: Rc<Vec<usize>>,
-    /// Whether the window's own threads are listed, and so counted.
-    own_listed: bool,
     #[cfg(test)]
     recomputations: usize,
 }
@@ -119,8 +117,7 @@ struct RowCacheKey {
     automations_loading: bool,
     /// What the other machines list changed.
     links: u64,
-    /// The one machine the sidebar is asked to list.
-    listed: Option<plait_client::machines::MachineId>,
+    all_machines: bool,
     /// Thread Models changes every card's height, so the list measures again.
     thread_models: bool,
 }
@@ -386,8 +383,7 @@ impl Plait {
     pub(super) fn needs_you(&self) -> usize {
         self.ensure_navigation_rows();
         let cache = self.navigation.row_cache.borrow();
-        let own = if cache.own_listed { cache.needs_me } else { 0 };
-        own + cache.needs_elsewhere.len()
+        cache.needs_me + cache.needs_elsewhere.len()
     }
 
     fn ensure_navigation_rows(&self) {
@@ -401,7 +397,7 @@ impl Plait {
             automations_collapsed: self.automations.collapsed,
             automations_loading: self.automations.loading,
             links: self.machines.links.revision(),
-            listed: self.listed_machine().map(|machine| machine.id.clone()),
+            all_machines: self.shows_all_machines(),
             thread_models: self.preferences.value.shown().thread_models,
         };
         let mut cache = self.navigation.row_cache.borrow_mut();
@@ -410,10 +406,12 @@ impl Plait {
         }
         self.ensure_elsewhere(&mut cache);
         let elsewhere = cache.elsewhere.clone();
-        let listing =
-            plait_client::elsewhere::Listing::of(key.listed.as_ref(), &self.machines.active);
+        let listing = if key.all_machines {
+            plait_client::elsewhere::Listing::All
+        } else {
+            plait_client::elsewhere::Listing::Window
+        };
         cache.needs_elsewhere = Rc::new(elsewhere.needing_you(listing));
-        cache.own_listed = listing.own();
         cache.activity =
             nav::machine_activity(self.host.connection.threads(), &self.lists().unread);
         cache.needs_me = nav::needs_me_count(self.host.connection.threads(), &self.lists().unread);
@@ -437,22 +435,15 @@ impl Plait {
             let copies = elsewhere.shared.get(&project.checkout);
             let there =
                 copies.map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
-            let listed = elsewhere.lists_project(copies, true, listing);
-            let own_count = if listing.own() {
-                matching.map_or(0, Vec::len)
-            } else {
-                0
-            };
-            if listed {
-                rows.push(Row::Project {
-                    index: pi,
-                    after: !rows.is_empty(),
-                    folded: (!open)
-                        .then(|| own_count + there.len())
-                        .filter(|count| *count > 0),
-                });
-            }
-            if draft && listing.own() {
+            let own_count = matching.map_or(0, Vec::len);
+            rows.push(Row::Project {
+                index: pi,
+                after: !rows.is_empty(),
+                folded: (!open)
+                    .then(|| own_count + there.len())
+                    .filter(|count| *count > 0),
+            });
+            if draft {
                 rows.push(Row::Draft);
             }
             let own = match grouped.get_mut(project.checkout.as_path()) {
@@ -467,9 +458,7 @@ impl Plait {
                 }
                 None => &[],
             };
-            // The shortcuts still step through the window's own threads.
-            let own = if listing.own() { own } else { &[] };
-            if open && listed {
+            if open {
                 self.push_cards(own, &there, &elsewhere, &mut rows);
             }
         }
@@ -489,7 +478,7 @@ impl Plait {
             }
         }
         // Automations are the window's machine's own.
-        if self.automations.section_visible() && listing.own() {
+        if self.automations.section_visible() {
             let open = !self.automations.collapsed;
             let count = self.automations.items.len();
             rows.push(Row::AutomationsHeader {
@@ -785,6 +774,7 @@ impl Plait {
                 .h(px(ROW_HEIGHT + 2.))
                 .gap_1()
                 .pl_2()
+                .children(self.thread_machine_glyph(&self.machines.active))
                 .child(div().flex_1().min_w_0().child(field.clone()))
                 .child(
                     icon_button("rename-save", "right", "Save thread name")
@@ -905,6 +895,7 @@ impl Plait {
                             .line_height(px(16.))
                             .gap(px(2.))
                             .when(actions, |el| el.pr(px(19.)))
+                            .children(self.thread_machine_glyph(&self.machines.active))
                             .child(row().w(px(13.)).justify_center().flex_shrink_0().child(
                                 card_mark(
                                     card.state,
@@ -1165,13 +1156,7 @@ impl Plait {
                 }
             }))
             .when(empty, |el| {
-                let text = match self.listed_machine() {
-                    Some(machine) if machine.id != self.machines.active => {
-                        format!("Nothing is listed on {} yet.", machine.name)
-                    }
-                    _ => "No matching threads.".to_owned(),
-                };
-                el.child(tag("navigation-empty", text, colors().muted).p_2())
+                el.child(tag("navigation-empty", "No matching threads.", colors().muted).p_2())
             })
             .when(!empty, |el| {
                 el.child(
@@ -1911,6 +1896,7 @@ impl Plait {
                 .aria_selected(selected)
                 .track_focus(focus)
                 .pl(px(9.))
+                .children(self.thread_machine_glyph(&self.machines.active))
                 .child(icon("plus").size(px(12.)).text_color(rgb(colors().mint)))
                 .child(
                     title(self.current_draft_title().to_owned()).text_color(rgb(colors().strong)),
@@ -2059,17 +2045,24 @@ impl Plait {
             .filter(|m| m.id != self.machines.active);
         let machine = self.machine_name();
         let link = self.machine_link();
-        let state = link.word();
+        let summary = self.machine_summary();
         let hover = match target {
-            Some(m) => format!("{machine} → {}…, {state}. Switch machine…", m.name),
-            None => format!("{machine}, {state}. Switch machine…"),
+            Some(m) => format!("{summary} → {}… Switch machine…", m.name),
+            None => format!("{summary}. Switch machine…"),
         };
-        let hint = plait_client::machine::switcher_hint(
-            &machine,
-            self.machine_reach(),
-            link,
-            target.map(|m| m.name.as_str()),
-        );
+        let hint = if self.shows_all_machines()
+            && target.is_none()
+            && link == plait_client::machine::Link::Connected
+        {
+            "All machines".to_owned()
+        } else {
+            plait_client::machine::switcher_hint(
+                &machine,
+                self.machine_reach(),
+                link,
+                target.map(|m| m.name.as_str()),
+            )
+        };
         let open = self.navigation.menu.as_deref() == Some("machines");
         toned_button("machine-switcher", "", Tone::Filled)
             .track_focus(&self.machine_trigger)
@@ -2107,7 +2100,7 @@ impl Plait {
                     .text_size(px(11.5))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(rgb(colors().subtle))
-                    .child(hint),
+                    .child(a11y_text("machine-switcher-hint", hint)),
             )
             .child(icon("down").size(px(12.)))
             .on_activate(cx, |this, window, cx| {
@@ -2187,7 +2180,6 @@ impl Plait {
             .child(self.machine_switcher(cx))
             .child(self.actions(cx))
             .child(self.navigation_controls())
-            .children(self.machine_filter(cx))
             .child(self.tree(cx))
             .child(div().px_2().child(self.open_project_row(cx)))
             .child(self.sidebar_foot(cx))

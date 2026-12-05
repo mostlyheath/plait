@@ -22,7 +22,8 @@ pub(super) enum BoxChips {
     None,
     /// The header keeps only the machine.
     ProjectAndBranch,
-    /// Thread tabs replace the header's chips.
+    /// Thread tabs replace the header's chips. The machine is in the
+    /// settings row; the project and branch go beneath the box.
     All,
 }
 
@@ -105,19 +106,18 @@ impl Plait {
         .h(px(CHIP_HEIGHT))
     }
 
-    /// Whether the header or the box draws the machine and project chips. The
-    /// sidebar's switcher names the machine and its rows the project, so with
-    /// the sidebar open they wait for Header Chips, except where the sidebar
-    /// does not name the thing on screen.
-    pub(super) fn names_checkout_in_chips(&self, cx: &App) -> bool {
-        self.preferences.value.shown().header_chips || !self.sidebar_names_checkout(cx)
+    /// Whether the header draws the project chip. The machine chip is always
+    /// first (step 55); the project waits for Header Chips while the open
+    /// sidebar names it in the selected row.
+    pub(super) fn header_shows_project(&self, cx: &App) -> bool {
+        self.preferences.value.shown().header_chips || !self.sidebar_names_project(cx)
     }
 
     /// Whether the open sidebar lists the thread or draft on screen, under its
     /// project. A collapsed or filtered group, an archived thread, a hidden
     /// project, and Worktrees, Linear issues, and the Graph (which no row
     /// stands for) are not named there.
-    fn sidebar_names_checkout(&self, cx: &App) -> bool {
+    fn sidebar_names_project(&self, cx: &App) -> bool {
         use super::navigation::Row;
         if !self.sidebar
             || self.worktrees_visible()
@@ -141,6 +141,48 @@ impl Plait {
         }
     }
 
+    /// The machine at the start of the message box's settings row. In a
+    /// thread it is a label; a draft with several machines uses its picker
+    /// instead. The glyph stays when the row is tight.
+    pub(super) fn message_machine_label(&self, glyph_only: bool) -> impl IntoElement {
+        let name = self.machine_name();
+        let summary = self.machine_summary();
+        let tint = self.machine_tint();
+        let tip = format!("{summary}. The machine for this thread.");
+        div()
+            .id("message-box-machine")
+            .role(Role::Label)
+            .aria_label(format!("Machine: {summary}"))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(24.))
+            .px(px(6.))
+            // Give up the name before the model and thinking controls shrink.
+            .flex_shrink(8.)
+            .min_w_0()
+            .rounded(px(ITEM_CORNER))
+            .bg(rgba(machine_fill(tint)))
+            .text_size(px(12.))
+            .text_color(rgb(colors().text))
+            .child(
+                icon("machine")
+                    .size(px(12.))
+                    .when_some(tint, |glyph, tint| glyph.text_color(rgb(tint))),
+            )
+            .when(!glyph_only, |el| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .child(name),
+                )
+            })
+            .tooltip(move |_, cx| cx.new(|_| thread_controls::TextTooltip(tip.clone())).into())
+            .audited()
+    }
+
     /// The window's machine, drawn before the project so it is read first.
     /// It opens the machine menu.
     pub(super) fn machine_chip(&self, cx: &mut Context<Self>) -> Control {
@@ -150,9 +192,6 @@ impl Plait {
         // A tinted machine's chip sits on a faint fill of its tint. The name
         // stays in text colour, so it reads as well as any other chip.
         let tint = self.machine_tint();
-        let fill = tint.map_or(colors().hover, |tint| {
-            (tint << 8) | plait_client::machine_tint::TINT_FILL_ALPHA
-        });
         button("checkout-machine", "")
             .map(|el| self.covered_tab_control(el))
             .gap(px(4.))
@@ -160,7 +199,7 @@ impl Plait {
             .px(px(6.))
             .min_w_0()
             .rounded(px(6.))
-            .bg(rgba(fill))
+            .bg(rgba(machine_fill(tint)))
             .text_size(px(LABEL_SIZE))
             .text_color(rgb(colors().text))
             .aria_label(format!("Machine: {summary}"))
@@ -211,6 +250,14 @@ impl Plait {
             .tooltip(move |_, cx| cx.new(|_| thread_controls::TextTooltip(tip.clone())).into())
             .on_activate(cx, |this, window, cx| this.open_branches(false, window, cx))
     }
+}
+
+/// The fill behind a machine chip: the tint at the shared alpha, or the
+/// ordinary hover fill when the machine has no tint.
+pub(super) fn machine_fill(tint: Option<u32>) -> u32 {
+    tint.map_or(colors().hover, |tint| {
+        (tint << 8) | plait_client::machine_tint::TINT_FILL_ALPHA
+    })
 }
 
 fn project_chip(project: &str, path: String) -> Stateful<Div> {
@@ -322,5 +369,15 @@ mod tests {
         assert_eq!(box_chips(false, 760.), BoxChips::None);
         // A narrow header keeps only the machine.
         assert_eq!(box_chips(false, 759.), BoxChips::ProjectAndBranch);
+    }
+
+    #[core::prelude::v1::test]
+    fn a_machine_chip_fills_with_its_tint_or_the_hover_fill() {
+        let tint = 0x123456;
+        assert_eq!(
+            machine_fill(Some(tint)),
+            (tint << 8) | plait_client::machine_tint::TINT_FILL_ALPHA
+        );
+        assert_eq!(machine_fill(None), colors().hover);
     }
 }

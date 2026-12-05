@@ -173,12 +173,12 @@ impl Plait {
                     this.save_naming_settings(value, cx);
                 }
             });
-        settings::section("Thread naming")
-            .child(settings::setting(
+        settings::card_section("Thread naming")
+            .child(settings::card([settings::card_setting(
                 "Automatic names",
                 "Names a new thread from its first message.",
                 toggle,
-            ))
+            )]))
             .when(self.naming.busy, |el| {
                 el.child(tag(
                     "naming-busy",
@@ -240,7 +240,7 @@ impl Plait {
         );
         column()
             .gap_3()
-            .child(settings::setting("Naming model", "Used for Pi, Codex, and Claude Code threads on this host. Add a local endpoint in Providers.",
+            .child(settings::card_setting("Naming model", "Used for Pi, Codex, and Claude Code threads on this host. Add a local endpoint in Providers.",
                 toned_button("choose-naming-model", "", Tone::Filled)
                     .aria_label(format!("Thread naming model: {label}"))
                     .max_w(px(280.)).gap_2()

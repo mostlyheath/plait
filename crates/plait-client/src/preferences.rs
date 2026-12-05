@@ -155,6 +155,30 @@ pub enum ThreadTabs {
     Show,
 }
 
+/// A machine ID keeps the single-machine choice readable by older desktops.
+/// This desktop always resolves it against the window that is drawing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SidebarMachines {
+    Window(crate::machines::MachineId),
+    All,
+}
+
+impl Default for SidebarMachines {
+    fn default() -> Self {
+        Self::Window(Default::default())
+    }
+}
+
+fn read_sidebar_machines<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SidebarMachines, D::Error> {
+    Ok(
+        lenient::<_, Option<crate::machines::MachineId>>(deserializer)?
+            .map_or(SidebarMachines::All, SidebarMachines::Window),
+    )
+}
+
 /// Unknown fields are ignored so a newer client's file still loads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -168,10 +192,12 @@ pub struct Preferences {
     /// The machine selected on this desktop; older preferences default to local.
     #[serde(deserialize_with = "lenient")]
     pub selected_machine: crate::machines::MachineId,
-    /// The one machine the sidebar lists, by this device's choice. `None`
-    /// lists every saved machine.
-    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub listed_machine: Option<crate::machines::MachineId>,
+    /// Which machines the sidebar lists. Older desktops left the field out
+    /// when every machine was listed, but that was their default, not a
+    /// choice, so a missing field takes today's default: the window's own
+    /// machine. An explicit `null` (saved by this desktop) is every machine.
+    #[serde(rename = "listed_machine", deserialize_with = "read_sidebar_machines")]
+    pub sidebar_machines: SidebarMachines,
     pub jump_target: JumpTarget,
     /// Ask before each edit and command. Off by default: runs approve their own
     /// edits and sandboxed commands, and file protections still apply.
@@ -1288,6 +1314,45 @@ mod tests {
         assert_eq!(load(&path), Ok(chosen));
         // No temporary file is left beside the saved one.
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sidebar_machines_round_trip_fresh_and_legacy_choices() {
+        let root = scratch("sidebar-machines");
+        let path = root.join("desktop.json");
+        let fresh = load(&path).unwrap();
+        assert_eq!(
+            fresh.sidebar_machines,
+            SidebarMachines::Window(Default::default())
+        );
+        save(&path, &fresh).unwrap();
+        assert_eq!(
+            load(&path).unwrap().sidebar_machines,
+            fresh.sidebar_machines
+        );
+
+        fs::write(&path, "{}").unwrap();
+        assert_eq!(
+            load(&path).unwrap().sidebar_machines,
+            SidebarMachines::Window(Default::default())
+        );
+        for (old_file, id) in [
+            (r#"{"listed_machine":null}"#, None),
+            (r#"{"listed_machine":"studio"}"#, Some("studio")),
+        ] {
+            fs::write(&path, old_file).unwrap();
+            let saved = load(&path).unwrap();
+            let expected = id.map_or(SidebarMachines::All, |id| {
+                SidebarMachines::Window(crate::machines::MachineId::new(id).unwrap())
+            });
+            assert_eq!(saved.sidebar_machines, expected);
+            save(&path, &saved).unwrap();
+            let json: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(json["listed_machine"], serde_json::json!(id));
+            assert_eq!(load(&path).unwrap().sidebar_machines, expected);
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,5 +1,5 @@
 //! Project settings has a fixed target independent of the selected thread.
-use super::theme::column;
+use super::theme::{colors, column};
 use super::{Plait, settings, settings_agent::AgentState, settings_policy::PolicyState};
 use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
@@ -141,6 +141,9 @@ impl Plait {
             body,
             cx,
         )
+        .pt_4()
+        .border_t_1()
+        .border_color(rgb(colors().border))
     }
 
     pub(super) fn settings_checkout(&self) -> &Path {
