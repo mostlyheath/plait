@@ -3115,7 +3115,8 @@ marking where one setting ends and the next begins.
 ### Steps 59 and 60: agents
 
 Agreed on 2026-12-05 after a review of mockups, for
-[#353](https://github.com/mostlyheath/plait/issues/353). These two steps
+[#353](https://github.com/mostlyheath/plait/issues/353); the owner confirmed
+D19 to D25 below the same day. These two steps
 draw [Agents](#agents--planned-steps-59-and-60). They follow
 [How the steps are worked](#how-the-steps-are-worked) and its done list,
 except its last line: the host contract changes, as the
@@ -3127,12 +3128,12 @@ report.
 | # | Decision | Agreed |
 | --- | --- | --- |
 | D19 | Where agents are drawn | Agreed: at the call in the conversation, in a list the state line opens, and as a count on the thread's card that opens into a line per agent; then an `Agents` tab in the panel. No strip above the message box: it would move the box's top edge and count the agents in a second place |
-| D20 | The mark of a running agent | Assumed: a still blue dot, with the running mark on the one line that sums them. Changes the marks in every part of the section |
-| D21 | An agent started by another agent | Assumed: a row under the one that started it, in the conversation and in the lists. The other choice is to show nesting only in the panel |
-| D22 | The word | Assumed: `Agents`. `Runs` is taken by automations |
-| D23 | How much of an agent's work | Assumed: what it was asked, its latest steps, and its result. No transcript |
-| D24 | Kept, or live only | Assumed: the host keeps each agent with the thread's conversation, so a reopened thread still shows which ran and how each ended. An agent with no reported end is drawn without a state word |
-| D25 | Background commands | Assumed: in the first build, with a harness's mark when the command is that harness's own program. An agent of another harness that Claude Code starts reaches Plait only as a command, so a build without commands would not show it. This widens [#353](https://github.com/mostlyheath/plait/issues/353), which left commands out |
+| D20 | The mark of a running agent | Agreed: a still blue dot, with the running mark on the one line that sums them. Changes the marks in every part of the section |
+| D21 | An agent started by another agent | Agreed: a row under the one that started it, in the conversation and in the lists. The other choice is to show nesting only in the panel |
+| D22 | The word | Agreed: `Agents`. `Runs` is taken by automations |
+| D23 | How much of an agent's work | Agreed: what it was asked, its latest steps, and its result. No transcript |
+| D24 | Kept, or live only | Agreed: the host keeps each agent with the thread's conversation, so a reopened thread still shows which ran and how each ended. An agent with no reported end is drawn without a state word |
+| D25 | Background commands | Agreed: in the first build, with a harness's mark when the command is that harness's own program. An agent of another harness that Claude Code starts reaches Plait only as a command, so a build without commands would not show it. This widens [#353](https://github.com/mostlyheath/plait/issues/353), which left commands out |
 
 ### 59. Agents at the call, in the state line, and on the card
 
