@@ -2592,10 +2592,15 @@ About.
     pending `Clear idle caches`; an open path editor keeps it open.
   - **Agents.** The list asks the host when Settings opens (not on a
     palette-opened setup, which already returns the list); the palette entry
-    `Refresh agent harnesses` replaces the button. A row's version, install
-    path, and protection are the hover text of its state and its accessible
+    `Refresh agent harnesses` replaces the button. A row is the harness mark,
+    its name, and one state word, with a mint dot when it needs nothing and a
+    sand dot when it does; a harness that works reads `Ready` even when it is
+    newer than Plait has tested. What the host said about it, its version, install
+    path, and protection are the hover text of the row and its accessible
     description. The install line is one sentence and `Terms` stays beside
-    `Install`. The row has no description of its own.
+    `Install`. A harness that needs setup keeps the host's note in view, since
+    it says what will be downloaded or why the last try failed. No other row
+    has a description of its own.
   - **Help.** `Each thread can change these under its message box` is once,
     at the top of Defaults; the default model says `Existing threads keep
     their own`; the model's `provider/id` is the button's hover text and

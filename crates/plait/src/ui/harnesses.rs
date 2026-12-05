@@ -157,10 +157,14 @@ fn version_line(harness: &Harness) -> String {
 /// What a harness with nothing to report says about its version.
 const BUILT_IN: &str = "Built into the host";
 
-/// What a row's state says on hover, and to assistive technology as its
-/// description: the version, where it runs from, and what protects the checkout.
+/// What a harness row says on hover, and to assistive technology as its
+/// description: what the host reported, the version, where it runs from, and
+/// what protects the checkout.
 fn harness_detail(harness: &HarnessRow) -> Option<SharedString> {
     let mut lines: Vec<String> = Vec::new();
+    if let Some(note) = harness.note.as_ref().filter(|_| !shows_note(harness)) {
+        lines.push(note.to_string());
+    }
     if harness.version != BUILT_IN {
         lines.push(harness.version.to_string());
     }
@@ -175,6 +179,19 @@ fn harness_detail(harness: &HarnessRow) -> Option<SharedString> {
         lines.push(harness.protection.to_string());
     }
     (!lines.is_empty()).then(|| lines.join("\n").into())
+}
+
+/// A row that needs a download the person starts keeps its note in view: it
+/// says what will be downloaded, or why the last try failed.
+fn shows_note(harness: &HarnessRow) -> bool {
+    harness.setup
+}
+
+/// The row's state in a word or two, and whether it needs attention. A
+/// harness that works reads as ready even when the host has a note about it,
+/// such as a version newer than Plait has tested; the note is in the detail.
+fn row_state(harness: &HarnessRow) -> (SharedString, bool) {
+    (harness.state.clone(), !harness.ready)
 }
 
 impl HarnessRow {
@@ -919,8 +936,8 @@ impl Plait {
         (snapshot.harness.as_ref() == Some(key)).then_some(line)
     }
 
-    /// Settings → New threads, Agents: each harness and its state. Version,
-    /// install path, and protection are on hover.
+    /// Settings → New threads, Agents: each harness and its state. The
+    /// host's note, version, install path, and protection are on hover.
     pub(super) fn harness_settings(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.harnesses.busy;
         let mut page = settings::section("Agent harnesses").child(tag(
@@ -973,40 +990,44 @@ impl Plait {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tint = if harness.ready {
-            colors().mint
-        } else {
+        let (word, attention) = row_state(harness);
+        let tint = if attention {
             colors().amber
+        } else {
+            colors().mint
         };
-        // Version, install path, and protection are said on hover, and to
-        // assistive technology as the state's description.
-        let detail = harness_detail(harness);
-        let state = row()
-            .id(("harness-state-row", index))
-            .child(dot(tint))
-            .child(tag(("harness-state", index), harness.state.clone(), tint));
-        let state = match detail {
-            Some(detail) => state
+        // The host's note, version, install path, and protection are said on
+        // hover, and to assistive technology as the row's description.
+        let header = row()
+            .id(("harness-header", index))
+            .gap_2()
+            .children(harness_logo(harness.id).map(|logo| logo.text_color(rgb(colors().text))))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(colors().text))
+                    .child(a11y_text(("harness-name", index), harness.name.clone())),
+            )
+            .child(
+                row()
+                    .child(dot(tint))
+                    .child(tag(("harness-state", index), word.clone(), tint)),
+            );
+        let header = match harness_detail(harness) {
+            Some(detail) => header
                 .role(Role::Group)
-                .aria_label(format!("{}: {}", harness.name, harness.state))
+                .aria_label(format!("{}: {word}", harness.name))
                 .aria_description(detail.clone())
                 .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.to_string())).into())
                 .audited()
                 .into_any_element(),
-            None => state.into_any_element(),
+            None => header.into_any_element(),
         };
-        let mut text = column().flex_1().min_w_0().gap(px(2.)).child(
-            row()
-                .gap_2()
-                .children(harness_logo(harness.id).map(|logo| logo.text_color(rgb(colors().text))))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(colors().text))
-                        .child(a11y_text(("harness-name", index), harness.name.clone())),
-                )
-                .child(state),
-        );
+        let mut text = column()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(div().flex_none().child(header));
         if let Some(version) = &harness.installable {
             text = text.child(
                 tag(
@@ -1017,18 +1038,9 @@ impl Plait {
                 .line_height(px(16.)),
             );
         }
-        if let Some(note) = &harness.note {
+        if let Some(note) = harness.note.as_ref().filter(|_| shows_note(harness)) {
             text = text.child(
-                tag(
-                    ("harness-note", index),
-                    note.clone(),
-                    if harness.ready {
-                        colors().muted
-                    } else {
-                        colors().amber
-                    },
-                )
-                .line_height(px(16.)),
+                tag(("harness-note", index), note.clone(), colors().amber).line_height(px(16.)),
             );
         }
         let mut entry = row().items_start().gap_3().child(text);

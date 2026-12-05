@@ -183,7 +183,9 @@ impl Plait {
             }))
             .child(
                 row()
-                    .h(px(44.))
+                    // Project settings adds a second line, the checkout.
+                    .min_h(px(44.))
+                    .py(px(6.))
                     .flex_shrink_0()
                     .px(px(30.))
                     .gap_3()
