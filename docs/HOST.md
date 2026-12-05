@@ -12,7 +12,7 @@ does not own its process.
 
 Build `cargo build -p plait-host`; install runtime packages with
 `cd runtime && npm ci --ignore-scripts`. Node 22.19 or newer is required for
-source development. The [Mac host package](GUIDE.md#install-and-updates) includes pinned Node and
+source development. The [Mac host package](guide/install.md#install-and-updates) includes pinned Node and
 runtime dependencies; it does not need a development checkout or shell Node.
 
 - `plait-host run [--store ABSOLUTE_PATH] [--runtime ABSOLUTE_PATH]`: foreground

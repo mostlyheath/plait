@@ -92,7 +92,7 @@ for evidence and limits.
   runners are built behind `PLAIT_DETACHED_RUNNERS=1`, off by default and
   unverified. v0.1.0 ships the durable baseline instead: a restart keeps
   every saved thread, draft, queue and turn record, marks the running turn
-  interrupted, and never replays it ([Guide](GUIDE.md#recovery-and-troubleshooting),
+  interrupted, and never replays it ([Guide](guide/troubleshooting.md#recovery-and-troubleshooting),
   [#201](https://github.com/mostlyheath/plait/issues/201)).
 - Add the next ACP harness under the [agreed contract](ACP.md).
 - Complete turn review: safe staging by turn and changes since last reviewed;
