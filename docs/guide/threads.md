@@ -1,26 +1,69 @@
 # Projects, threads, tabs, and drafts
 
-Opening a repository adds it to the sidebar. Selecting a thread switches its conversation, draft, and Git workspace together. Hover or focus a project row to show **+** for a new thread. Click its **…** or right-click the row to open the project menu there. Escape closes the menu and returns focus. The menu opens **Project settings…**, **Worktrees**, **Linear issues**, or hides the project (its host threads stay intact; use **Show Hidden Projects** in the **Thread** menu or the palette to list them again). Missing folders stay visible as **Missing** with readable history.
+Opening a repository adds it to the sidebar. Selecting a thread switches its conversation, draft, and Git workspace together.
 
-Choose **New thread** to open a draft. **Needs you** opens Every thread. Its sidebar count, which is blank when nothing waits, includes unread activity, pending approvals, failures, and interrupted runs, excluding archived threads. **Find anything** opens the palette to search threads and commands. Expand a project to see its threads and their states, or fold it to see its count. **Open project…** is below the list.
+- Hover or focus a project row to show **+** for a new thread.
+- Click its **…** or right-click the row to open the project menu there. Escape closes the menu and returns focus.
+- The menu opens **Project settings…**, **Worktrees**, **Linear issues**, or hides the project (its host threads stay intact; use **Show Hidden Projects** in the **Thread** menu or the palette to list them again).
+- Missing folders stay visible as **Missing** with readable history.
 
-**Every thread** shows the current machine’s unarchived threads by project, including threads in folded projects. Its bar counts threads that need a decision or recovery, threads that are working, and finished threads with unread activity. Open it with **Needs you**, `Cmd-Shift-E`, or **Every Thread** in the command palette. Use the arrow keys to move between cards, Home or End to jump to the first or last card, and Enter or a click to open a thread. **Back**, Escape, or the same shortcut returns to the open workspace. Find and New thread are not repeated there: **Find anything** and **New thread** in the sidebar, or `Cmd-K` and `Cmd-N` and their menu items with the sidebar hidden, do the same.
+Choose **New thread** to open a draft.
 
-Each thread card shows its title and a state mark. Within a project, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update. In the sidebar each thread is one line, with its state word at the right. Hover over it to see its model, harness, and age; **View → Show → Thread Models** puts the model line back under every thread. Every thread's cards show the harness, model, and update age when available. A branch appears when Plait knows the branch of that thread's own Plait-created worktree.
+- **Needs you** opens Every thread. Its sidebar count, which is blank when nothing waits, includes unread activity, pending approvals, failures, and interrupted runs, excluding archived threads.
+- **Find anything** opens the palette to search threads and commands.
+- Expand a project to see its threads and their states, or fold it to see its count.
+- **Open project…** is below the list.
 
-Use **Show or Hide Archived Threads** in the menu or palette. Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving only hides a thread from the default list and never stops an active run. **Cmd-Option-R** renames the open thread and **Cmd-Option-A** archives or unarchives it. The host streams live updates for the newest 200 threads; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state. **Mute or Unmute Thread Alerts** and **Show Hidden Projects** are there too.
+**Every thread** shows the current machine’s unarchived threads by project, including threads in folded projects. Its bar counts threads that need a decision or recovery, threads that are working, and finished threads with unread activity.
 
-Archiving the open thread with **Cmd-Option-A**, **Archive or Unarchive Thread** in the **Thread** menu, or the palette asks "Archive this thread?" first. Return archives; Escape, **Cancel**, or a click outside keeps the thread. Tick **Remember this setting** to stop asking. Archiving from a thread's actions never asks, and neither does unarchiving. To be asked again, set **Settings → Keyboard → Archive shortcut** to **Ask**.
+- Open it with **Needs you**, `Cmd-Shift-E`, or **Every Thread** in the command palette.
+- Use the arrow keys to move between cards, Home or End to jump to the first or last card, and Enter or a click to open a thread.
+- **Back**, Escape, or the same shortcut returns to the open workspace.
+- Find and New thread are not repeated there: **Find anything** and **New thread** in the sidebar, or `Cmd-K` and `Cmd-N` and their menu items with the sidebar hidden, do the same.
+
+- Each thread card shows its title and a state mark.
+- Within a project, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update.
+- In the sidebar each thread is one line, with its state word at the right. Hover over it to see its model, harness, and age; **View → Show → Thread Models** puts the model line back under every thread.
+- Every thread's cards show the harness, model, and update age when available.
+- A branch appears when Plait knows the branch of that thread's own Plait-created worktree.
+
+- Use **Show or Hide Archived Threads** in the menu or palette.
+- Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving only hides a thread from the default list and never stops an active run.
+- **Cmd-Option-R** renames the open thread and **Cmd-Option-A** archives or unarchives it.
+- The host streams live updates for the newest 200 threads; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state.
+- **Mute or Unmute Thread Alerts** and **Show Hidden Projects** are there too.
+
+Archiving the open thread with **Cmd-Option-A**, **Archive or Unarchive Thread** in the **Thread** menu, or the palette asks "Archive this thread?" first.
+
+- Return archives; Escape, **Cancel**, or a click outside keeps the thread.
+- Tick **Remember this setting** to stop asking.
+- Archiving from a thread's actions never asks, and neither does unarchiving.
+- To be asked again, set **Settings → Keyboard → Archive shortcut** to **Ask**.
 
 **Mute or Unmute Thread Alerts** toggles alerts (unread markers stay when muted). While Plait is active, alerts for other threads appear as toasts in the upper right (up to three, 8 seconds each). While inactive, a bundled app posts macOS notifications (subject to system permission and Focus).
 
 ## Tabs
 
-The sheet opens with the thread title. Hover over a shortened title to read it in full or over the project chip for the checkout path. The branch chip opens **Switch Branch**. As space tightens, the header reserves up to 160 points for the title. The project and branch names shorten in the middle, then the branch disappears, followed by the project. Below a window width of 760 points, both chips are hidden. The sidebar toggle sits beside the window buttons when the sidebar is hidden. Drag empty space in the header or the sidebar’s top strip to move the window.
+The sheet opens with the thread title.
 
-Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs and the **+** control while viewing a thread. The project and branch then sit below that thread’s message box. Drafts, Worktrees and Linear issues show their own title; Worktrees and Linear issues also have a close button (×) at the right of the header that returns to the tab you were on, as **Cmd-W** does. With either setting, the header names a pending approval, a failure or an interruption. A working thread appears in the header as **Working** only when the end of the conversation is out of view, because you have scrolled up, the panel covers it, or the thread is still loading; otherwise the running mark at the end of the conversation says it. **Toggle Panel** opens or closes the thread’s review panel.
+- Hover over a shortened title to read it in full or over the project chip for the checkout path.
+- The branch chip opens **Switch Branch**.
+- As space tightens, the header reserves up to 160 points for the title. The project and branch names shorten in the middle, then the branch disappears, followed by the project. Below a window width of 760 points, both chips are hidden.
+- The sidebar toggle sits beside the window buttons when the sidebar is hidden.
+- Drag empty space in the header or the sidebar’s top strip to move the window.
 
-**View → Show** holds **Thread Models**, **Header Chips**, **Diagnostics** (`Cmd-Shift-D`) and **Counts and Hints**, each off by default and remembered on this Mac. A check mark means on, and the command palette (`Cmd-K`) lists each with its state. **Thread Models** shows the model under each thread in the sidebar. **Header Chips** shows the machine and project in the header while the sidebar is open. **Diagnostics** adds a line of render timings at the foot of the sheet and, in Changes, the number of patch lines and how long they took. **Counts and Hints** adds the step count and `no files changed` to a turn's closing line, the node count in the Graph, and the line-number hint under the Changes diff; without it the step count is in the line's hover text, and the hint shows only the first time you open Changes after starting Plait.
+Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs and the **+** control while viewing a thread. The project and branch then sit below that thread’s message box.
+
+- Drafts, Worktrees and Linear issues show their own title; Worktrees and Linear issues also have a close button (×) at the right of the header that returns to the tab you were on, as **Cmd-W** does.
+- With either setting, the header names a pending approval, a failure or an interruption.
+- A working thread appears in the header as **Working** only when the end of the conversation is out of view, because you have scrolled up, the panel covers it, or the thread is still loading; otherwise the running mark at the end of the conversation says it.
+- **Toggle Panel** opens or closes the thread’s review panel.
+
+- **View → Show** holds **Thread Models**, **Header Chips**, **Diagnostics** (`Cmd-Shift-D`) and **Counts and Hints**, each off by default and remembered on this Mac. A check mark means on, and the command palette (`Cmd-K`) lists each with its state.
+  - **Thread Models** shows the model under each thread in the sidebar.
+  - **Header Chips** shows the machine and project in the header while the sidebar is open.
+  - **Diagnostics** adds a line of render timings at the foot of the sheet and, in Changes, the number of patch lines and how long they took.
+  - **Counts and Hints** adds the step count and `no files changed` to a turn's closing line, the node count in the Graph, and the line-number hint under the Changes diff; without it the step count is in the line's hover text, and the hint shows only the first time you open Changes after starting Plait.
 
 - Switch tabs with `Cmd-1`–`Cmd-8` (`Cmd-9` selects the last), `Cmd-Shift-[` / `Cmd-Shift-]`, or **Show All Tabs** (`Cmd-Shift-Backslash`). These shortcuts also work with tabs hidden. Reorder tabs by dragging or with `Control-Shift-Left` / `Control-Shift-Right`.
 - Close a tab with `Cmd-W` or middle-click; closing never stops a running thread. Reopen closed tabs (and older nonempty drafts) with `Cmd-Shift-T`. Closing the last tab leaves an empty workspace; pressing `Cmd-W` again (or `Cmd-Shift-W`) closes the window.
@@ -30,13 +73,21 @@ Choose **Settings → Appearance → Thread tabs → Show** to see the open tabs
 
 Open **Toggle Panel** (`Cmd-L`) on a thread. Choose **Changes**, **Files**, or **History** inside the panel. The header's **Toggle Panel** button, `Cmd-L`, or **Conversation** (`Cmd-Shift-1`) closes it and returns focus to the thread. The panel has its own close button only where the header has no panel button, as on Home and in a new thread. New and restored tabs start with the panel closed.
 
-**This turn** shows the selected turn’s recorded diff. **Uncommitted** shows the checkout’s current changes and commit controls. A thread without a recorded turn opens on **Uncommitted**. Use **Cmd-Option-Right** or **Cmd-Option-Left** to move focus between the conversation and panel. Find searches the focused conversation, diff, or file. Both focus shortcuts stay within the panel when it fills the sheet.
+- **This turn** shows the selected turn’s recorded diff.
+- **Uncommitted** shows the checkout’s current changes and commit controls.
+- A thread without a recorded turn opens on **Uncommitted**.
+- Use **Cmd-Option-Right** or **Cmd-Option-Left** to move focus between the conversation and panel.
+- Find searches the focused conversation, diff, or file.
+- Both focus shortcuts stay within the panel when it fills the sheet.
 
 Drag the divider to resize the panel. Its width is saved on this device. Double-click the divider to return to half the sheet. **Cmd-Backslash** toggles fill. On sheets narrower than 1020 points the panel fills the sheet automatically.
 
 ## Drafts, messaging, and search
 
-`Cmd-N`, `Cmd-T`, and **+** each open a new independent draft tab without creating anything on the host until you send. A draft takes its title from its first nonblank line (up to 120 characters; empty or image-only drafts read **New thread**). Choose its project and harness in the row above the message box, and its model, effort, and approvals or permissions inside the message box. **Discard** deletes the draft and closes its tab; `Escape` only closes an empty draft tab.
+- `Cmd-N`, `Cmd-T`, and **+** each open a new independent draft tab without creating anything on the host until you send.
+- A draft takes its title from its first nonblank line (up to 120 characters; empty or image-only drafts read **New thread**).
+- Choose its project and harness in the row above the message box, and its model, effort, and approvals or permissions inside the message box.
+- **Discard** deletes the draft and closes its tab; `Escape` only closes an empty draft tab.
 
 Requests appear in bubbles on the right. Replies use the full conversation width. Choose **Settings → Appearance → Turns → Line** for author labels and a line connecting each turn.
 
@@ -64,7 +115,10 @@ Only one thread writes a checkout at a time. Sending a new draft in a busy proje
 
 An existing thread in a busy checkout offers **Wait** or **Own worktree** (which creates a linked worktree thread from `HEAD` without copying conversation history). You can set **Project settings → New threads → When this project is busy** to **Own worktree** to skip the prompt for new threads, or press `Cmd-Option-N` anytime to create a worktree thread directly.
 
-A host restart marks not-started queued messages as **Held**; choose **Resume** to release held checkout waiters in order (interrupted runs are never replayed). Changing a queued thread's model, thinking level, approvals or permissions, or command policy causes that waiter to fail when its turn arrives and returns its text and images to an empty draft; if the draft is not empty, Plait keeps your draft in place, copies any message text to the clipboard, and attaches any images that fit within the message limits to the draft.
+A host restart marks not-started queued messages as **Held**; choose **Resume** to release held checkout waiters in order (interrupted runs are never replayed).
+
+- Changing a queued thread's model, thinking level, approvals or permissions, or command policy causes that waiter to fail when its turn arrives and returns its text and images to an empty draft.
+  - If the draft is not empty, Plait keeps your draft in place, copies any message text to the clipboard, and attaches any images that fit within the message limits to the draft.
 
 ## Images in messages
 

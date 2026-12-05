@@ -1,11 +1,36 @@
 # Linear
 
-- **Sign in:** Open **Settings → Providers**, find **Linear** below the providers, and paste a Linear personal API key (read access is enough to browse). The host verifies the key with Linear, stores it privately (`0600`) on that host, and never returns it to the desktop. Use **Replace key** or **Sign out…** anytime (sign-out removes the key, cached issues, and project links while preserving local thread-to-issue labels).
+- **Sign in:** Open **Settings → Providers**, find **Linear** below the providers, and paste a Linear personal API key (read access is enough to browse).
+  - The host verifies the key with Linear, stores it privately (`0600`) on that host, and never returns it to the desktop.
+  - Use **Replace key** or **Sign out…** anytime (sign-out removes the key, cached issues, and project links while preserving local thread-to-issue labels).
 - **Link a project:** Open **Project settings → Linear** and select a team (Linear caps team listings at 50).
 - Offline browsing uses data cached for the current Linear sign-in. After switching accounts, connect to Linear to load the new account’s teams.
-- **Browse and start threads:** Open **Linear issues** from the project's sidebar menu, **File → Linear Issues**, or the command palette. Browse 50 issues at a time (up to 500) with **Active**, **Assigned to me**, **Backlog**, **Completed**, and **All** filters, search by title/number, or paste an exact identifier (such as `PLA-142`) or issue URL. Details show the description and comments as formatted text (headings, lists, code and quotes) and fall back to the host's cached copy when offline. The **⋯** button at the top of an issue opens a menu with **Edit** (when the host can write) and **Open in Linear**; the issue's labels show when you point at it or tab into it. **Refresh issues** is in the command palette; the view shows its own **Refresh** only when the list could not be loaded. Links show where they point and are not opened from the issue. PNG and JPEG images uploaded to Linear are read through the host and shown in the description; other images are shown in Linear.
+- **Browse and start threads:** Open **Linear issues** from the project's sidebar menu, **File → Linear Issues**, or the command palette.
+  - Browse 50 issues at a time (up to 500) with **Active**, **Assigned to me**, **Backlog**, **Completed**, and **All** filters, search by title/number, or paste an exact identifier (such as `PLA-142`) or issue URL.
+  - Details show the description and comments as formatted text (headings, lists, code and quotes) and fall back to the host's cached copy when offline.
+  - The **⋯** button at the top of an issue opens a menu with **Edit** (when the host can write) and **Open in Linear**; the issue's labels show when you point at it or tab into it.
+  - **Refresh issues** is in the command palette; the view shows its own **Refresh** only when the list could not be loaded.
+  - Links show where they point and are not opened from the issue.
+  - PNG and JPEG images uploaded to Linear are read through the host and shown in the description; other images are shown in Linear.
 - **Start thread** opens a new draft filled with the issue's identifier, title, URL, and description (up to 4,000 characters) and records a local host link once sent; **Add to thread…** appends the reference to an existing thread's draft. Nothing is sent or written to Linear automatically.
-- **Change status:** Choose **Status** in an issue's details to move it to another state of its team. The move happens only when you choose a state, and the host records it before sending it. If the reply is lost, **Try again** returns the saved outcome instead of moving the issue twice. If Linear may have applied it but did not say, Plait says so and does not send it again; check the issue in Linear. A host without durable Linear writes shows the status without the menu.
-- **New issue and Edit:** **New issue** in the Issues tab and **Edit** in an issue's **⋯** menu open a title and a Markdown description. Enter in the title moves to the description, Enter there starts a new line, and Cmd-Enter or **Save** saves; nothing is sent before that. Edit starts from the issue's exact text as Linear stores it; an issue too long to edit without losing text says to edit it in Linear. Unsaved text is kept, also across quitting Plait and switching projects, until you save it or press **Discard**. Each form keeps one request ID, written to disk with its text before Save sends anything, so saving again after a lost reply or a crash returns what happened instead of creating a second issue. While a save is in flight the form is read-only; if it fails, your text is still there. A new issue's draft keeps the team it was written for, and says so if the project's linked team changed. Writing needs a Linear key with write access.
-- **Concurrent edits:** Before saving an edit, Plait checks when Linear last changed the issue. If it changed since you opened the editor, Plait stops and shows Linear's version above your draft. Linear can still accept another edit between that check and the save, and Plait can overwrite it without seeing it. After Linear accepts the save, the host refreshes the issue once and compares the fields you sent. If they differ, Plait says someone else may have changed the issue and shows the refreshed version above your draft. Choose **Keep editing mine** to continue from that version or **Discard mine** to drop your draft. If Plait cannot verify the text, it tells you the save went through and keeps your draft. The refresh only shows what Linear returned at that moment.
+- **Change status:** Choose **Status** in an issue's details to move it to another state of its team.
+  - The move happens only when you choose a state, and the host records it before sending it.
+  - If the reply is lost, **Try again** returns the saved outcome instead of moving the issue twice.
+  - If Linear may have applied it but did not say, Plait says so and does not send it again; check the issue in Linear.
+  - A host without durable Linear writes shows the status without the menu.
+- **New issue and Edit:** **New issue** in the Issues tab and **Edit** in an issue's **⋯** menu open a title and a Markdown description.
+  - Enter in the title moves to the description, Enter there starts a new line, and Cmd-Enter or **Save** saves; nothing is sent before that.
+  - Edit starts from the issue's exact text as Linear stores it; an issue too long to edit without losing text says to edit it in Linear.
+  - Unsaved text is kept, also across quitting Plait and switching projects, until you save it or press **Discard**.
+  - Each form keeps one request ID, written to disk with its text before Save sends anything, so saving again after a lost reply or a crash returns what happened instead of creating a second issue.
+  - While a save is in flight the form is read-only; if it fails, your text is still there.
+  - A new issue's draft keeps the team it was written for, and says so if the project's linked team changed.
+  - Writing needs a Linear key with write access.
+- **Concurrent edits:** Before saving an edit, Plait checks when Linear last changed the issue.
+  - If it changed since you opened the editor, Plait stops and shows Linear's version above your draft.
+  - Linear can still accept another edit between that check and the save, and Plait can overwrite it without seeing it.
+  - After Linear accepts the save, the host refreshes the issue once and compares the fields you sent.
+  - If they differ, Plait says someone else may have changed the issue and shows the refreshed version above your draft. Choose **Keep editing mine** to continue from that version or **Discard mine** to drop your draft.
+  - If Plait cannot verify the text, it tells you the save went through and keeps your draft.
+  - The refresh only shows what Linear returned at that moment.
 - Live verification against Linear's API remains open.
