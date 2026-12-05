@@ -416,6 +416,55 @@ pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, he
     }
 }
 
+/// The tallest row menu opens from the last machine row of a short window
+/// and still lies wholly inside it.
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn a_row_menu_stays_inside_a_short_window() {
+    if !isolated("machines::a_row_menu_stays_inside_a_short_window") {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("plait-machine-menu-{}", std::process::id()));
+    let repo = fixture_repository(&scratch);
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    let (width, height) = (900., 600.);
+    let mut h = Harness::new(&repo, output.as_deref(), width, height);
+    h.connect(&repo, false);
+    h.update(|p, _, _| p.preferences.value.machines = Default::default());
+    open(&mut h);
+    tinted_machines(&mut h);
+    h.update(|p, window, cx| {
+        let last = p
+            .preferences
+            .value
+            .machines
+            .list()
+            .last()
+            .unwrap()
+            .id
+            .clone();
+        p.open_settings_menu(format!("settings:machine:{}", last.as_str()), window, cx);
+    });
+    h.update(|p, _, _| p.settings_scroll.scroll_to_bottom());
+    h.capture("machines-row-menu-short");
+    let frame = h.draw_a11y();
+    let items: Vec<_> = frame
+        .nodes
+        .iter()
+        .filter(|n| n.path.contains("settings-menu-item"))
+        .collect();
+    assert!(items.len() > 4, "the menu is drawn");
+    for item in items {
+        assert!(
+            item.bounds.top() >= px(0.) && item.bounds.bottom() <= px(height),
+            "{:?} lies outside the window: {:?}",
+            item.label,
+            item.bounds
+        );
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
 /// A tint is chosen in Settings, saved with its machine, and drawn where
 /// the window names that machine. Scenes: Settings and the window, tinted,
 /// in both defaults.

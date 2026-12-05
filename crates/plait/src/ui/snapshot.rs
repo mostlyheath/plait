@@ -77,6 +77,7 @@ mod pickers;
 mod quote_selection;
 mod running_mark;
 mod saved_work;
+mod settings_harnesses;
 mod settings_lists;
 mod settings_modal;
 mod settings_pages;
@@ -2621,6 +2622,7 @@ fn walk(output: Option<&Path>) {
         machines::walk(&repository, output, suffix, width, height);
         settings_lists::walk(&repository, output, suffix, width, height);
         settings_project::walk(&repository, output, suffix, width, height);
+        settings_harnesses::walk(&repository, output, suffix, width, height);
         linear_settings::walk_project(&repository, output, suffix, width, height);
         issues::walk(&repository, output, suffix, width, height);
         graph::walk(&repository, output, suffix, width, height);
