@@ -2,7 +2,7 @@
 mod cards;
 mod menu;
 mod presentation;
-pub(super) use cards::Cards;
+pub(super) use cards::{CardSelection, Cards};
 use presentation::{AgentView, DisplayAgent};
 
 use super::{Plait, theme::*, thread_controls::TextTooltip};

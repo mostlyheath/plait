@@ -315,7 +315,9 @@ impl Client {
         if let Transport::TestReads(handler) = &self.transport
             && matches!(
                 request,
-                Request::ThreadAgents { .. } | Request::ThreadAgent { .. }
+                Request::ThreadAgents { .. }
+                    | Request::ThreadAgent { .. }
+                    | Request::History { .. }
             )
         {
             let bytes = self.encode_request(request)?;

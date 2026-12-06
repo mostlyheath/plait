@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::{Workspace, history::Load};
 use plait_client::{
     agents::{CardLines, CardRead, CardReads},
     host::{ThreadSummary, agents::AgentList, harness::HarnessId},
@@ -7,8 +8,17 @@ use plait_client::{
 #[derive(Default)]
 pub(in crate::ui) struct Cards {
     epoch: u64,
-    reveal: Option<(plait_client::machines::MachineId, u64, String, String)>,
+    selection_generation: u64,
     entries: HashMap<String, CardEntry>,
+}
+
+/// The tab-opening intent owns this request, including while it is parked or queued.
+#[derive(Clone)]
+pub(in crate::ui) struct CardSelection {
+    generation: u64,
+    epoch: u64,
+    machine: plait_client::machines::MachineId,
+    agent: String,
 }
 
 #[derive(Default)]
@@ -29,26 +39,52 @@ impl CardEntry {
 
 impl Plait {
     pub(in crate::ui) fn cancel_agent_reveal(&mut self) {
-        self.agent_cards.reveal = None;
+        self.agent_cards.selection_generation += 1;
         self.workspace.agents.reveal = None;
     }
 
     pub(in crate::ui) fn finish_card_selection(
         &mut self,
+        selection: CardSelection,
+        thread: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((machine, epoch, thread, _)) = &self.agent_cards.reveal else {
+        if selection.generation == self.agent_cards.selection_generation
+            && selection.machine == self.machines.active
+            && selection.epoch == self.host.connection.epoch
+            && self.host.thread.selected.as_deref() == Some(thread)
+        {
+            self.workspace.agents.reveal = Some(selection.agent);
+            self.resume_card_reveal(window, cx);
+        }
+    }
+
+    pub(in crate::ui) fn resume_card_reveal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(agent) = self.workspace.agents.reveal.clone() else {
             return;
         };
-        if machine != &self.machines.active || *epoch != self.host.connection.epoch {
-            self.cancel_agent_reveal();
+        self.workspace.restore_pending[0] = false;
+        if let Some(bookmark) = &mut self.workspace.restore {
+            bookmark.conversation.before = None;
+        }
+        if self.tabs.lifecycle.hydrating {
             return;
         }
-        if self.host.thread.selected.as_ref() == Some(thread) {
-            let (_, _, _, key) = self.agent_cards.reveal.take().unwrap();
-            self.workspace.agents.reveal = Some(key.clone());
-            self.show_agent(&key, window, cx);
+        if self.panel_fills() || self.workspace.tab != Workspace::Conversation {
+            self.show_tab(Workspace::Conversation, window, cx);
+        }
+        if self.workspace.history.cache.detached {
+            self.load_history(Load::Latest, window, cx);
+        } else if !matches!(
+            self.workspace.history.loading,
+            Some(Load::Restore(Some(_)) | Load::Older)
+        ) {
+            self.reveal_agent(&agent, cx);
         }
     }
 
@@ -306,13 +342,13 @@ impl Plait {
                 .on_activate(cx, move |this, window, cx| {
                     cx.stop_propagation();
                     this.cancel_agent_reveal();
-                    this.agent_cards.reveal = Some((
-                        this.machines.active.clone(),
-                        this.host.connection.epoch,
-                        thread.clone(),
-                        key.clone(),
-                    ));
-                    this.open_host_thread(thread.clone(), window, cx);
+                    let selection = CardSelection {
+                        generation: this.agent_cards.selection_generation,
+                        epoch: this.host.connection.epoch,
+                        machine: this.machines.active.clone(),
+                        agent: key.clone(),
+                    };
+                    this.open_host_thread(thread.clone(), Some(selection), window, cx);
                 }),
             );
         }

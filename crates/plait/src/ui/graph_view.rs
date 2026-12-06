@@ -210,7 +210,7 @@ impl Plait {
             checkout: self.tab_checkout(project),
         };
         if self.tabs.identity.verified && target.checkout().directory.is_some() {
-            self.request_tab(Intent::Open(target), window, cx);
+            self.request_tab(Intent::Open(target, None), window, cx);
         } else {
             self.open_tab_target(target, window, cx);
         }

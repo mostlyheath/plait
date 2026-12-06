@@ -64,7 +64,10 @@ impl ThreadAgentState {
                 continue;
             }
             observation.last = self.applied;
-            if !matches!(source, AgentSource::Watch { .. }) && !row.state.has_reported_end() {
+            if !matches!(source, AgentSource::Watch { .. })
+                && old != Some(&*row)
+                && !row.state.is_ended()
+            {
                 observation.independent_read = self.applied;
                 self.refresh_watch_after = self.applied;
             }
@@ -1175,6 +1178,46 @@ mod tests {
             state.connection.agents("a").unwrap().get("shared"),
             Some(&end)
         );
+    }
+
+    #[test]
+    fn latest_history_reads_leave_the_active_agent_watch_current() {
+        use crate::{agents::tests::agent, history::PageAgents, host::agents::AgentState::*};
+        let mut state = HostState::new("/repo".into());
+        state.connection.set_thread_agents_capability(true);
+        let watch = state.select(Some("a".into()));
+        let issued = state.connection.agent_read_stamp("a");
+        let mut active = agent("active", "run", Running);
+        let mut frame = snapshot("a");
+        frame.status = crate::host::ThreadStatus::Running;
+        frame.agents = vec![active.clone()];
+        assert!(state.apply_snapshot(0, watch, issued, frame.clone()));
+        for step in 1..=4 {
+            let read = state.connection.agent_read_stamp("a");
+            state.apply_history_agents(
+                0,
+                watch,
+                "a",
+                read,
+                PageAgents {
+                    agents: vec![
+                        active.clone(),
+                        agent("ended", "run", Completed),
+                        agent("unknown", "run", Unknown),
+                    ],
+                    older: false,
+                    truncated: false,
+                },
+            );
+            assert!(!state.connection.agent_watch_stale("a", issued));
+            active.steps = Some(step);
+            frame.agents = vec![active.clone()];
+            assert!(state.apply_snapshot(0, watch, issued, frame.clone()));
+            assert_eq!(
+                state.connection.agents("a").unwrap().get("active"),
+                Some(&active)
+            );
+        }
     }
 
     fn counted_summary(revision: u64) -> ThreadSummary {

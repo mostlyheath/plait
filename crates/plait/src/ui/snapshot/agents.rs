@@ -43,6 +43,7 @@ impl Scene {
             }
             let rows = reported.lock().unwrap();
             let result = match request["op"].as_str()? {
+                "history" if request["before"].is_null() => json!({"items":[],"before":null}),
                 "thread_agents" => {
                     json!({"schema":1,"agents":*rows,"before":null,"revision":100,"dropped":0})
                 }
@@ -391,43 +392,153 @@ fn another_cards_agent_opens_after_the_journal_switch_and_snapshot() {
     if !isolated("agents::another_cards_agent_opens_after_the_journal_switch_and_snapshot") {
         return;
     }
+    use crate::ui::tab_lifecycle::Intent;
+    use plait_client::tabs::{
+        TabTarget,
+        bookmark::{self, BookmarkRecord, ConversationScroll, ThreadBookmark},
+    };
+
     let dir = plait_test_support::directory();
     let repo = fixture_repository(dir.path());
     let mut scene = Scene::new(&repo, None, 1380., 860.);
-    scene.many(1);
+    scene.many(40);
     let h = &mut scene.h;
     let other = "thr_0c44a9d1";
     let (journal, data) =
         plait_client::session::Journal::open(&dir.path().join("session"), "/fixture-host".into())
             .unwrap();
-    let mut snapshot = None;
-    h.update(|p, _, cx| {
-        snapshot = p.host.thread.snapshot.as_deref().cloned();
-        p.session.journal = Some(journal);
-        p.session.data = Some(data);
-        let mut threads = p.host.connection.threads().to_vec();
-        threads[1].agents = threads[0].agents;
-        p.host.connection.set_threads(threads);
-        p.set_agent_card(other, true, cx);
-        p.host.connection.connected = false; // Deliver the watch frame below.
+    let mut bookmark = ThreadBookmark::default();
+    bookmark.conversation.before = Some("earlier".into());
+    bookmark.conversation.scroll = ConversationScroll::Anchored {
+        row: "agent:agent-30".into(),
+        offset_millipoints: 0,
+    };
+    let name = "view-test".to_owned();
+    journal
+        .write_record_bytes(
+            &name,
+            &bookmark::encode_extended(&bookmark).unwrap(),
+            bookmark::EXTENDED_BOOKMARK_LIMIT,
+        )
+        .unwrap();
+    let stored = BookmarkRecord::stored(bookmark.view, name).unwrap();
+    let (first, second, mut snapshot) = h
+        .window
+        .update(&mut h.cx, |p, _, cx| {
+            let first = p.tabs.model.active().unwrap();
+            let second = p
+                .tabs
+                .model
+                .open(
+                    TabTarget::Existing {
+                        id: other.into(),
+                        checkout: p.tab_checkout(repo.clone()),
+                    },
+                    Some(p.host.connection.epoch),
+                )
+                .unwrap();
+            p.tabs.model.activate(first).unwrap();
+            p.session.journal = Some(journal);
+            p.session.data = Some(data);
+            let mut threads = p.host.connection.threads().to_vec();
+            threads[1].agents = threads[0].agents;
+            p.host.connection.set_threads(threads);
+            p.set_agent_card(other, true, cx);
+            p.host.connection.connected = false; // Deliver the watch frame below.
+            (
+                first,
+                second,
+                p.host.thread.snapshot.as_deref().unwrap().clone(),
+            )
+        })
+        .unwrap();
+    snapshot.id = other.into();
+    h.settle();
+
+    // A refused switch must not reveal the agent on a later activation.
+    h.update(|p, _, _| {
+        p.host.creation.creating = true;
+        p.host.creation.checkout = repo.join("pending");
     });
     click_control(h, "card-agent");
     h.update(|p, w, cx| {
-        assert_eq!(p.host.thread.selected.as_deref(), Some(other));
-        assert_eq!(p.workspace.agents.reveal.as_deref(), Some("agent-0"));
-        let mut s = snapshot.unwrap();
-        s.id = other.into();
+        assert_eq!(p.tabs.model.active(), Some(first));
         assert!(
-            p.host
-                .apply_snapshot(p.host.connection.epoch, p.host.thread.watch_epoch, 0, s)
+            p.notice
+                .as_deref()
+                .unwrap()
+                .contains("pending thread creation")
         );
-        p.conversation_changed(w, cx);
+        p.host.creation.creating = false;
+        p.host.creation.checkout = repo.clone();
+        p.continue_tab(Intent::Activate(second), w, cx);
     });
-    h.draw_a11y().assert_no_duplicates("revealed agent");
-    h.update(|p, _, _| {
-        assert!(p.workspace.agents.detail_loaded("agent-0"));
+    h.update(|p, w, cx| {
+        assert_eq!(p.tabs.model.active(), Some(second));
         assert!(p.workspace.agents.reveal.is_none());
+        p.request_tab(Intent::Activate(first), w, cx);
     });
+
+    for record in [BookmarkRecord::capture(&bookmark).unwrap(), stored] {
+        let stored = matches!(record, BookmarkRecord::Stored { .. });
+        h.update(|p, _, _| {
+            p.tabs.model.save_bookmark(second, record).unwrap();
+        });
+        click_control(h, "card-agent");
+        h.update(|p, w, cx| {
+            assert_eq!(p.host.thread.selected.as_deref(), Some(other));
+            assert_eq!(p.workspace.agents.reveal.as_deref(), Some("agent-0"));
+            assert!(
+                p.workspace
+                    .restore
+                    .as_ref()
+                    .unwrap()
+                    .conversation
+                    .before
+                    .is_none()
+            );
+            assert!(!p.workspace.restore_pending[0]);
+            // Deliver a snapshot while the stored bookmark is still being read.
+            if stored {
+                p.hydrate_tab(w, cx);
+            }
+            assert!(p.host.apply_snapshot(
+                p.host.connection.epoch,
+                p.host.thread.watch_epoch,
+                0,
+                snapshot.clone()
+            ));
+            p.refresh_live_list(None);
+            if !stored {
+                let history = &mut p.workspace.history;
+                history.enabled = true;
+                Arc::make_mut(&mut history.cache).detached = true;
+                p.host.connection.connected = true;
+            }
+            p.resume_card_reveal(w, cx);
+            if stored {
+                assert!(p.tabs.lifecycle.hydrating);
+                assert!(p.workspace.agents.reveal.is_some());
+            }
+            p.conversation_changed(w, cx);
+        });
+        h.draw_a11y().assert_no_duplicates("revealed agent");
+        h.update(|p, w, cx| {
+            assert!(
+                !p.workspace.history.cache.detached,
+                "{:?}",
+                p.workspace.history.error
+            );
+            assert!(p.workspace.agents.detail_loaded("agent-0"));
+            assert!(p.workspace.agents.reveal.is_none());
+            assert_eq!(
+                p.workspace.live_scroll.logical_scroll_top().item_ix,
+                p.workspace.live_layout.row_of_agent["agent-0"]
+            );
+            p.host.connection.connected = false;
+            p.request_tab(Intent::Activate(first), w, cx);
+        });
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -564,9 +675,71 @@ fn list_trigger_focus_tab_modals_and_disappearing_header() {
     click_control(h, "header-agents");
     assert!(is_open(h));
     h.update(|p, _, _| p.workspace.live_scroll.scroll_to_end());
+    h.draw();
+    h.update(|p, w, _| {
+        assert!(p.workspace.agents.menu.is_none(), "the trigger disappeared");
+        assert!(p.focus.is_focused(w));
+    });
     h.keystroke("escape");
     assert!(!is_open(h));
     h.update(|p, w, _| assert!(p.focus.is_focused(w)));
+
+    // The run can disappear before the list is first painted. Start from a
+    // frame with no focus path so GPUI's generic focus-loss handler cannot mask it.
+    h.update(|p, _, _| header::scroll_away(p));
+    control(h, "header-agents");
+    h.cx.update_window(h.window.into(), |root, w, cx| {
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+        root.downcast::<Plait>().unwrap().update(cx, |p, cx| {
+            p.open_agent_menu("header-agents", "m3", w, cx);
+            p.host.connection.set_thread_agents_capability(false);
+            p.rebuild_agent_view();
+        });
+    })
+    .unwrap();
+    h.draw();
+    h.update(|p, w, _| {
+        assert!(p.workspace.agents.menu.is_none(), "menu never mounted");
+        assert!(p.focus.is_focused(w));
+    });
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn list_preserves_outside_focus_and_passes_modified_tab() {
+    if !isolated("agents::list_preserves_outside_focus_and_passes_modified_tab") {
+        return;
+    }
+    let dir = plait_test_support::directory();
+    let repo = fixture_repository(dir.path());
+    let mut scene = Scene::new(&repo, None, 1380., 860.);
+    scene.many(1);
+    let h = &mut scene.h;
+    click_control(h, "turn-agents");
+    for key in ["alt-tab", "cmd-tab", "ctrl-tab", "ctrl-shift-tab"] {
+        h.keystroke(key);
+        assert!(h.draw_a11y().has_node(Role::Menu, |_| true), "{key}");
+    }
+    let input = h
+        .draw_a11y()
+        .nodes
+        .into_iter()
+        .find(|n| n.role == Role::MultilineTextInput)
+        .unwrap();
+    cards::click(h, input.bounds.center(), MouseButton::Left);
+    h.update(|p, w, cx| {
+        assert!(p.workspace.agents.menu.is_none());
+        assert!(p.visible_composer().unwrap().focus_handle(cx).is_focused(w));
+    });
+
+    // A mouse handler may have moved focus before outside dismissal runs.
+    click_control(h, "turn-agents");
+    h.update(|p, w, cx| {
+        p.focus_composer(w, cx);
+        p.close_agent_menu(w, cx);
+        assert!(p.visible_composer().unwrap().focus_handle(cx).is_focused(w));
+    });
 }
 
 #[cfg(debug_assertions)]

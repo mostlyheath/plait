@@ -387,12 +387,13 @@ impl Plait {
         cx: &mut Context<Self>,
     ) {
         self.cancel_agent_reveal();
-        self.open_host_thread(id, window, cx);
+        self.open_host_thread(id, None, window, cx);
     }
 
     pub(super) fn open_host_thread(
         &mut self,
         id: String,
+        agent: Option<super::agents::CardSelection>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -413,6 +414,7 @@ impl Plait {
                 id,
                 checkout: self.tab_checkout(checkout),
             },
+            agent,
             window,
             cx,
         );
@@ -713,21 +715,18 @@ impl Plait {
             .active()
             .and_then(|id| self.tabs.model.get(id))
             .map_or(&unknown, |tab| tab.session().outcomes());
-        let mut layout = plait_client::folding::build_layout(
+        plait_client::folding::build_layout(
             snapshot,
             live_end,
             &self.workspace.turn_records.data,
-            &self.workspace.opened_turns,
+            self.preferences
+                .value
+                .fold_earlier_turns()
+                .then_some(&self.workspace.opened_turns),
             find_match_message.as_deref(),
-            self.preferences.value.fold_earlier_turns(),
+            self.host.connection.agents(&snapshot.id),
             outcomes,
-        );
-        if self.host.connection.has_thread_agents()
-            && let Some(store) = self.host.connection.agents(&snapshot.id)
-        {
-            layout.place_agents(snapshot, store);
-        }
-        layout
+        )
     }
 
     /// Re-apply folding rules to the snapshot already on screen without

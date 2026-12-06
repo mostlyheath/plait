@@ -370,7 +370,7 @@ impl Plait {
         self.restore_ready_bookmarks(cx);
     }
 
-    fn install_view_locations(&mut self, bookmark: ThreadBookmark, cx: &mut Context<Self>) {
+    fn install_view_locations(&mut self, mut bookmark: ThreadBookmark, cx: &mut Context<Self>) {
         self.restore_find_bookmark(FindIn::Conversation, &bookmark.conversation.find, cx);
         let root = self.file_root();
         let path = bookmark.files.path.as_ref().map(Into::into);
@@ -385,6 +385,10 @@ impl Plait {
         self.workspace.file_viewer.reveal = Some(bookmark.files.line as usize);
         self.workspace.changed_patch = Default::default();
         self.workspace.restore_pending = [true; 4];
+        if self.workspace.agents.reveal.is_some() {
+            bookmark.conversation.before = None;
+            self.workspace.restore_pending[0] = false;
+        }
         self.workspace.restore = Some(bookmark);
     }
 

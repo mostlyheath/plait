@@ -186,6 +186,7 @@ struct ThreadCard {
 // controls still contribute their focus targets and accessibility nodes on every frame.
 #[derive(PartialEq, Eq)]
 struct CardTitle {
+    interface_font: plait_client::preferences::InterfaceFont,
     text: String,
     state: nav::ThreadRowState,
     connected: bool,
@@ -862,6 +863,17 @@ impl Plait {
         view.clone().into_any_element()
     }
 
+    #[cfg(test)]
+    pub(super) fn cached_card_title(&self, thread: &str, cx: &App) -> EntityId {
+        self.navigation.cached_rows[thread]
+            .1
+            .read(cx)
+            .title
+            .as_ref()
+            .unwrap()
+            .entity_id()
+    }
+
     fn thread_card(&self, view: &mut ThreadCard, cx: &mut Context<Self>) -> AnyElement {
         let id = view.id.as_ref();
         let focus = &view.focus;
@@ -978,6 +990,7 @@ impl Plait {
             name.push_str(". Agents");
         }
         let title_data = CardTitle {
+            interface_font: self.preferences.value.interface_font,
             text: card.title,
             state: card.state,
             connected: self.host.connection.connected,

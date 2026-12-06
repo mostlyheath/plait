@@ -321,9 +321,7 @@ impl Plait {
                 this.conversation_rows_changed(cx);
                 this.restore_ready_bookmarks(cx);
                 this.restore_tab_image(window, cx);
-                if let Some(id) = this.workspace.agents.reveal.clone() {
-                    this.reveal_agent(&id, cx);
-                }
+                this.resume_card_reveal(window, cx);
                 if this.workspace.tab == super::Workspace::Conversation
                     && !this.settings_open
                     && window.is_window_active()
@@ -433,6 +431,12 @@ impl Plait {
                         this.workspace.history.cache = cache;
                         this.workspace.history.revision += 1;
                         this.prepare_conversation(window, cx);
+                    }
+                    Err(_)
+                        if this.workspace.agents.reveal.is_some()
+                            && matches!(load, Load::Older | Load::Restore(Some(_))) =>
+                    {
+                        this.resume_card_reveal(window, cx);
                     }
                     Err(error) => {
                         this.workspace.history.error =

@@ -15,6 +15,7 @@ use std::{
 };
 
 use crate::{
+    agents::AgentStore,
     display_text,
     history::records,
     host::{MessageRole, RecordKind, Snapshot, ThreadStatus, ToolStatus, TurnOutcome, TurnRecord},
@@ -319,17 +320,19 @@ impl WorkFold {
         first_row: usize,
         find: Option<&str>,
         opened: &HashSet<String>,
+        trailing_agents: bool,
     ) -> Option<Self> {
-        if !turn.complete_finished_run || slots.len() < 3 {
+        if !turn.complete_finished_run {
             return None;
         }
-        let Slot::Message(last) = *slots.last()? else {
+        let [_, work @ .., Slot::Message(last)] = slots else {
             return None;
         };
-        if snapshot.messages[last].role != MessageRole::Assistant {
+        if snapshot.messages[*last].role != MessageRole::Assistant
+            || (work.is_empty() && !trailing_agents)
+        {
             return None;
         }
-        let work = &slots[1..slots.len() - 1];
         // The live snapshot can clip tools independently of its messages.
         let summary = if snapshot.truncated {
             "Work".into()
@@ -438,9 +441,9 @@ pub fn build_layout(
     snapshot: &Snapshot,
     live_end: bool,
     records: &[TurnRecord],
-    opened: &HashSet<String>,
+    fold_earlier: Option<&HashSet<String>>,
     find_match_message: Option<&str>,
-    fold_earlier_turns: bool,
+    agents: Option<&AgentStore>,
     outcomes: &ObservedOutcomes,
 ) -> Layout {
     let slots = transcript::layout(snapshot);
@@ -484,6 +487,7 @@ pub fn build_layout(
         push_slot(&mut layout, snapshot, raw_ix, slot);
     }
 
+    let agents = agents.filter(|s| !s.is_empty()).map(|s| (s, s.placement()));
     let mut work = Vec::new();
     let opened_work = outcomes.opened_work.borrow();
     for turn in &turns {
@@ -492,12 +496,9 @@ pub fn build_layout(
             state: turn.state,
             is_latest: turn.is_latest,
         };
-        if is_folded(
-            &input,
-            opened,
-            find_match_turn.as_deref(),
-            fold_earlier_turns,
-        ) {
+        if fold_earlier
+            .is_some_and(|opened| is_folded(&input, opened, find_match_turn.as_deref(), true))
+        {
             layout.rows.push(DisplayRow::FoldedTurn {
                 id: turn.id.clone(),
                 request_message: turn.request_message,
@@ -513,6 +514,9 @@ pub fn build_layout(
                 layout.rows.len(),
                 find_match_message,
                 &opened_work,
+                agents
+                    .as_ref()
+                    .is_some_and(|(_, placement)| !placement.for_run_end(&turn.id).is_empty()),
             ) {
                 work.push(fold);
             }
@@ -524,6 +528,9 @@ pub fn build_layout(
 
     layout.work = work.into();
     layout.slots = slots;
+    if let Some((store, placement)) = agents {
+        layout.place_agents(snapshot, store, placement);
+    }
     layout
 }
 
@@ -864,7 +871,15 @@ mod tests {
             let turns = segment_turns(&snap, &slots, live_end, &[], &outcomes);
             assert_eq!(turns[0].state, TurnState::Failed);
             assert_eq!(turns[1].state, TurnState::Stopped);
-            let layout = build_layout(&snap, live_end, &[], &HashSet::new(), None, true, &outcomes);
+            let layout = build_layout(
+                &snap,
+                live_end,
+                &[],
+                Some(&HashSet::new()),
+                None,
+                None,
+                &outcomes,
+            );
             assert_eq!(
                 layout.rows[..2],
                 [DisplayRow::Slot(slots[0]), DisplayRow::Slot(slots[1])]
@@ -980,9 +995,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         // Turn 1 (u1, t1, a1) folds into 1 row; Turn 2 has an interrupted tool so stays open (3 rows);
@@ -1082,9 +1097,9 @@ mod tests {
             &snap,
             true,
             &[record],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         // r1 + a1 + r2 + a2 fold into ONE FoldedTurn closing at a2 (index 3); r3 + a3 stay open.
@@ -1125,24 +1140,35 @@ mod tests {
             "not_covered_total":0,"created_at":1
         })).unwrap();
         let layout = |snapshot: &Snapshot, store: &AgentStore| {
-            let mut layout = build_layout(
+            build_layout(
                 snapshot,
                 true,
                 std::slice::from_ref(&record),
-                &Default::default(),
                 None,
-                false,
+                None,
+                Some(store),
                 &Default::default(),
-            );
-            layout.place_agents(snapshot, store);
-            layout
+            )
         };
-        let mut store = AgentStore::default();
         let tail = agent("tail", "request-start", AgentState::Completed);
+        for history in [false, true] {
+            let mut store = AgentStore::default();
+            if history {
+                store.prepend_page(vec![tail.clone()]);
+            } else {
+                snapshot.agents = vec![tail.clone()];
+                store.apply(snapshot.agents.clone(), false);
+            }
+            let display = layout(&snapshot, &store);
+            let fold = display.work_at(display.row_of_agent["tail"]).unwrap();
+            assert_eq!(fold.rows, 1..2);
+            assert_eq!(fold.summary, "Work");
+            assert_eq!(fold.open(true), Some(false));
+            assert_eq!(fold.open(false), None);
+            snapshot.agents.clear();
+        }
+        let mut store = AgentStore::default();
         store.prepend_page(vec![tail.clone()]);
-        let display = layout(&snapshot, &store);
-        assert!(display.work.is_empty());
-        assert_eq!(display.row_of_agent["tail"], 1);
         snapshot
             .tools
             .push(tool("t", "request-start", ToolStatus::Done));
@@ -1193,9 +1219,9 @@ mod tests {
                 s,
                 live_end,
                 std::slice::from_ref(r),
-                &HashSet::new(),
+                None,
                 find,
-                false,
+                None,
                 &Default::default(),
             )
         };
@@ -1233,9 +1259,9 @@ mod tests {
             &snapshot,
             true,
             std::slice::from_ref(&record),
-            &HashSet::new(),
             None,
-            false,
+            None,
+            None,
             &tab,
         );
         assert_eq!(reopened.work[0].open(true), Some(true));
@@ -1294,9 +1320,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         let opened_set = HashSet::from(["u2".to_owned()]);
@@ -1304,9 +1330,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &opened_set,
+            Some(&opened_set),
             None,
-            true,
+            None,
             &Default::default(),
         );
         assert_eq!(

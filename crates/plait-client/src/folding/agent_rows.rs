@@ -18,14 +18,16 @@ struct Projection<'a> {
 }
 
 impl Layout {
-    pub fn place_agents(&mut self, snapshot: &Snapshot, store: &AgentStore) {
-        if store.is_empty() {
-            return;
-        }
+    pub(super) fn place_agents(
+        &mut self,
+        snapshot: &Snapshot,
+        store: &AgentStore,
+        placement: ConversationPlacement,
+    ) {
         let mut projection = Projection {
             snapshot,
             store,
-            placement: store.placement(),
+            placement,
             old: std::mem::take(&mut self.rows),
             raw: std::mem::take(&mut self.raw_index_of_row),
             boundaries: Vec::with_capacity(self.slots.len() + 1),
@@ -182,17 +184,15 @@ mod tests {
     };
 
     fn layout(snapshot: &Snapshot, store: &AgentStore) -> Layout {
-        let mut layout = build_layout(
+        build_layout(
             snapshot,
             true,
             &[],
-            &Default::default(),
             None,
-            false,
+            None,
+            Some(store),
             &Default::default(),
-        );
-        layout.place_agents(snapshot, store);
-        layout
+        )
     }
 
     #[test]
