@@ -60,7 +60,8 @@ default. Source is the existing highlighted viewer.
   file or heading is missing.
 
 Rendering runs on the background executor and is cached per file version.
-The view is virtualized, so long documents scroll at the frame budget.
+The view is virtualized so that long documents can scroll at the frame
+budget; that target is not yet measured in the installed app.
 
 ## Asking about a passage
 
