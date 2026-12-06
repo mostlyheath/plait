@@ -199,7 +199,9 @@ impl Plait {
         let Some(run) = view.runs.get(&menu.run) else {
             return div().into_any_element();
         };
-        let order = run.order.clone();
+        let rows_of_thread = view.panel_order.clone();
+        let range = run.order.clone();
+        let order = &rows_of_thread[range.clone()];
         let mut rows = column()
             .id("agent-menu-rows")
             .max_h(px(320.))
@@ -221,6 +223,7 @@ impl Plait {
                     } else {
                         colors().raised
                     },
+                    None,
                 )
                 .role(Role::MenuItem)
                 .tab_stop(false)
@@ -229,7 +232,7 @@ impl Plait {
                 })
                 .on_activate(cx, move |this, window, cx| {
                     this.close_agent_menu(window, cx);
-                    this.show_agent(&key, window, cx);
+                    this.open_agents(Some(&key), window, cx);
                 }),
             );
         }
@@ -269,6 +272,7 @@ impl Plait {
                     let Some(menu) = this.workspace.agents.menu.as_mut() else {
                         return;
                     };
+                    let order = &rows_of_thread[range.clone()];
                     let modifiers = event.keystroke.modifiers;
                     match event.keystroke.key.as_str() {
                         "up" => {
@@ -287,7 +291,7 @@ impl Plait {
                             let agent = order.get(menu.selected);
                             this.close_agent_menu(window, cx);
                             if let Some(agent) = agent {
-                                this.show_agent(&agent.id, window, cx);
+                                this.open_agents(Some(&agent.id), window, cx);
                             }
                         }
                         _ => return,

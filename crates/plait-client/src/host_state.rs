@@ -553,6 +553,35 @@ impl HostState {
         true
     }
 
+    /// Panel pages use the same observation order as conversation history.
+    pub fn apply_agent_list_page(
+        &mut self,
+        epoch: u64,
+        watch: u64,
+        thread: &str,
+        issued: u64,
+        older: bool,
+        page: crate::host::agents::ThreadAgentsReply,
+    ) -> bool {
+        if !self.connection.has_thread_agents || !self.accepts_watch(epoch, watch, thread) {
+            return false;
+        }
+        let state = self
+            .connection
+            .agent_stores
+            .entry(thread.to_owned())
+            .or_default();
+        if state
+            .store
+            .summary
+            .is_some_and(|s| s.revision > page.revision)
+        {
+            return false;
+        }
+        state.apply(page.agents, AgentSource::History { issued, older });
+        true
+    }
+
     /// A history page and a watch travel on different sockets. Take `issued`
     /// before dispatching the page request, including for latest and restore.
     pub fn apply_history_agents(
@@ -1074,6 +1103,7 @@ mod tests {
             before: None,
             dropped: 0,
         };
+        assert!(!state.apply_agent_list_page(0, epoch, "a", 0, true, list(7)));
         assert!(!state.fill_missing_agents(0, epoch, "a", list(7)));
         assert!(state.fill_missing_agents(0, epoch, "a", list(8)));
         assert_eq!(
@@ -1087,6 +1117,7 @@ mod tests {
             AgentState::Completed
         );
         let new_epoch = state.select(Some("b".into()));
+        assert!(!state.apply_agent_list_page(0, epoch, "a", 0, true, list(9)));
         assert!(!state.fill_missing_agents(0, epoch, "a", list(9)));
         state.apply_history_agents(0, epoch, "b", 0, batch);
         assert!(!state.apply_snapshot(0, epoch, 0, snapshot("b")));

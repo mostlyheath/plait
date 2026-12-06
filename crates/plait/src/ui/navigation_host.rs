@@ -13,6 +13,7 @@ impl Plait {
         cx.observe_window_activation(window, |this, window, cx| {
             // Another app may have changed the open file.
             if window.is_window_active() {
+                super::actions::set_agents_menu(cx, this.has_agents_target());
                 this.check_file(cx);
             }
             if window.is_window_active()

@@ -3224,3 +3224,14 @@ Views: Panel.
 - **Done when** the tab is listed only for a thread with agents, selecting
   an agent shows what it was asked, its latest steps and its result, and
   the panel shows at most one running mark for agents.
+
+**Built.**
+
+- The Agents tab follows History when the thread has reported agents. It
+  lists agents from all turns, newest turn first, with children under their
+  parent. The selected row heads the reported prompt, steps, and result or
+  ending note. A command opens to its command line.
+- The selected running agent has one running mark on its newest running
+  step, or on its row when no step is known to be running. Show Agents in
+  View and the palette opens the tab. The turn’s floating list selects an
+  agent there, and conversation rows still open in place.

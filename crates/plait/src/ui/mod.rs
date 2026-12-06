@@ -119,6 +119,7 @@ actions!(
         Conversation,
         Changes,
         CommitHistory,
+        ShowAgents,
         ShowFiles,
         QuickOpen,
         CheckDocumentLinks,
@@ -261,7 +262,7 @@ pub struct Plait {
     panels: panels::Panels,
     focus: FocusHandle,
     /// The conversation field that gets focus back after changing views.
-    panel_focus: [FocusHandle; 4],
+    panel_focus: [FocusHandle; 5],
     conversation_focus: Option<FocusHandle>,
     /// The window control that had focus before conversation find opened.
     conversation_find_focus: Option<FocusHandle>,
@@ -1009,30 +1010,44 @@ impl Plait {
     }
 
     fn show_tab(&mut self, tab: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        use plait_client::panel::PanelKind;
+        let kind = match tab {
+            Workspace::Conversation => None,
+            Workspace::Changes => Some(PanelKind::Changes),
+            Workspace::History => Some(PanelKind::History),
+            Workspace::Files => Some(PanelKind::Files),
+        };
+        self.show_panel(kind, window, cx);
+    }
+
+    fn show_panel(
+        &mut self,
+        kind: Option<plait_client::panel::PanelKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use plait_client::panel::PanelKind;
         if self.worktrees_visible() || self.graph_visible() || !self.ensure_view_tab() {
             return;
         }
-        if tab != Workspace::Conversation && !self.panel_is_open() {
+        if kind.is_some() && !self.panel_is_open() {
             self.leave_conversation_focus(window, cx);
         }
-        if tab != Workspace::Changes {
+        if kind != Some(PanelKind::Changes) {
             self.changes_hint.set(self.changes_hint.get().left());
         }
         let Some(panel) = self.tabs.model.panel_mut() else {
             return;
         };
-        use plait_client::panel::PanelKind;
-        match tab {
-            Workspace::Conversation => panel.close(),
-            Workspace::Changes => panel.open_on(PanelKind::Changes),
-            Workspace::History => panel.open_on(PanelKind::History),
-            Workspace::Files => panel.open_on(PanelKind::Files),
+        match kind {
+            None => panel.close(),
+            Some(kind) => panel.open_on(kind),
         }
         self.present_workspace(Workspace::Conversation, window, cx);
-        if tab == Workspace::Changes && self.workspace.turn_review.target.is_none() {
+        if kind == Some(PanelKind::Changes) && self.workspace.turn_review.target.is_none() {
             self.sync_panel_scope(self.panel_recorded(), window, cx);
         }
-        if tab == Workspace::Conversation {
+        if kind.is_none() {
             window.focus(&self.focus, cx);
             self.return_conversation_focus(window, cx);
         } else {
@@ -1571,6 +1586,7 @@ impl Render for Plait {
         {
             self.changes_hint.set(self.changes_hint.get().left());
         }
+        self.sync_agents_panel(window, cx);
         self.dismiss_unfocused_agent_menu(window, cx);
         self.cover_workspace(window, cx);
         self.panels.viewport = f32::from(window.viewport_size().width);
@@ -1769,6 +1785,7 @@ impl Render for Plait {
             .on_action(cx.listener(|this, _: &CommitHistory, window, cx| {
                 this.show_tab(Workspace::History, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ShowAgents, w, cx| this.open_agents(None, w, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 this.show_tab(Workspace::Files, window, cx)
             }))

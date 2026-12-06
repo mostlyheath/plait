@@ -696,6 +696,12 @@ pub fn run() -> Vec<Row> {
         rows.push(scene.h.steady("sidebar: twenty threads without agents"));
         scene.many(30);
         rows.push(scene.h.steady("conversation: thirty agent rows"));
+        scene.h.update(|p, w, cx| p.open_agents(None, w, cx));
+        rows.push(
+            scene
+                .h
+                .steady("panel: thirty agents with a running agent selected"),
+        );
     }
     if std::env::var_os("PLAIT_BENCH_AGENTS_ONLY").is_some() {
         std::fs::remove_dir_all(scratch).unwrap();

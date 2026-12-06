@@ -2338,7 +2338,7 @@ fn keys_drive_the_palette_and_picker() {
         2 + super::actions::ACTIONS
             .iter()
             .filter(|action| action.place != super::actions::Place::Hidden
-                && !matches!(action.id, "palette.toggle" | "view.graph"))
+                && !matches!(action.id, "palette.toggle" | "view.graph" | "view.agents"))
             .count()
             + 1
             + 5

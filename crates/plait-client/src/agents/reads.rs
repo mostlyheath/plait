@@ -257,6 +257,8 @@ mod tests {
 #[derive(Default)]
 pub struct AgentDetails {
     reads: HashMap<String, OpenDetail>,
+    disclosed: HashSet<String>,
+    selected: Option<String>,
     serial: u64,
 }
 
@@ -266,6 +268,7 @@ pub struct DetailText {
     pub ending: Option<String>,
     pub earlier: Option<String>,
     pub steps: Vec<StepText>,
+    pub running_step: Option<usize>,
 }
 
 pub struct StepText {
@@ -289,6 +292,10 @@ impl From<&ThreadAgentReply> for DetailText {
                 .map(escape),
             earlier: (skip > 0)
                 .then(|| format!("{skip} earlier step{}", if skip == 1 { "" } else { "s" })),
+            running_step: reply
+                .steps
+                .iter()
+                .rposition(|s| s.status == crate::host::ToolStatus::Running),
             steps: reply
                 .steps
                 .iter()
@@ -326,8 +333,34 @@ impl AgentDetails {
     pub fn get(&self, id: &str) -> Option<&OpenDetail> {
         self.reads.get(id)
     }
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// The panel and an in-place disclosure may share a read of the same agent.
+    pub fn select(&mut self, id: Option<&str>) {
+        if self.selected() == id {
+            return;
+        }
+        if let Some(previous) = self.selected.take()
+            && !self.disclosed.contains(&previous)
+        {
+            self.reads.remove(&previous);
+        }
+        self.selected = id.map(str::to_owned);
+    }
+    pub fn disclosure(&self, id: &str) -> Option<&OpenDetail> {
+        self.disclosed.contains(id).then(|| self.get(id)).flatten()
+    }
+    pub fn open_disclosure(&mut self, id: &str) {
+        self.disclosed.insert(id.to_owned());
+    }
     pub fn close(&mut self, id: &str) -> bool {
-        self.reads.remove(id).is_some()
+        let was_open = self.disclosed.remove(id);
+        if self.selected() != Some(id) {
+            self.reads.remove(id);
+        }
+        was_open
     }
     pub fn toggle_steps(&mut self, id: &str) {
         if let Some(detail) = self.reads.get_mut(id) {
@@ -402,6 +435,29 @@ impl AgentDetails {
 mod detail_tests {
     use super::*;
     use crate::agents::tests::agent;
+    #[test]
+    fn panel_selection_retires_old_replies_and_shares_open_disclosures() {
+        let a = agent("a", "run", AgentState::Running);
+        let mut details = AgentDetails::default();
+        details.select(Some("a"));
+        let first = details.begin(&a);
+        details.select(Some("b"));
+        assert!(!details.complete("a", first, Err("old".into())));
+        details.select(Some("a"));
+        let second = details.begin(&a);
+        assert!(!details.complete("a", first, Err("old".into())));
+        assert!(details.disclosure("a").is_none());
+        details.open_disclosure("a");
+        details.select(None);
+        assert!(details.complete("a", second, Err("current".into())));
+        assert!(details.disclosure("a").is_some());
+        details.select(Some("a"));
+        assert!(details.close("a"));
+        assert!(details.get("a").is_some());
+        details.select(None);
+        assert!(details.get("a").is_none());
+    }
+
     #[test]
     fn pausing_retires_inflight_details_and_resumes_even_without_a_new_report() {
         let a = agent("a", "run", AgentState::Running);

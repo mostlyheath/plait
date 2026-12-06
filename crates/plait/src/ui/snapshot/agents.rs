@@ -1,5 +1,7 @@
 //! Step 59 exercises real list and detail reads through an in-process host.
+mod panel;
 use super::*;
+use crate::ui::Workspace;
 use plait_client::host::agents::{Agent, ThreadAgents};
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -24,6 +26,7 @@ fn agent(i: usize) -> Value {
 pub(super) struct Scene {
     pub h: Harness,
     rows: Arc<Mutex<Vec<Value>>>,
+    details: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     revision: u64,
     reads: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -33,6 +36,8 @@ impl Scene {
         let rows = Arc::new(Mutex::new(Vec::<Value>::new()));
         let reported = rows.clone();
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let details = Arc::new(Mutex::new(std::collections::HashMap::<String, Value>::new()));
+        let detail_replies = details.clone();
         let requests = reads.clone();
         let client = test_host::TestHost::read_client_with(std::env::temp_dir(), move |request| {
             if matches!(
@@ -45,11 +50,30 @@ impl Scene {
             let result = match request["op"].as_str()? {
                 "history" if request["before"].is_null() => json!({"items":[],"before":null}),
                 "thread_agents" => {
-                    json!({"schema":1,"agents":*rows,"before":null,"revision":100,"dropped":0})
+                    let end = request["before"]
+                        .as_str()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(rows.len());
+                    // Small pages exercise older turns outside the snapshot.
+                    let start = if request["run"] == "latest" {
+                        0
+                    } else {
+                        end.saturating_sub(2)
+                    };
+                    json!({"schema":1,"agents":rows[start..end],"before":(start>0).then(||start.to_string()),"revision":100,"dropped":0})
                 }
                 "thread_agent" => {
-                    json!({"schema":1,"agent":rows.iter().find(|a|a["id"] == request["agent_id"])?,
-                    "prompt":"Track the dropped frame to its caller.","result":null,"steps":(0..7).map(|i| json!({"name":"Read","target":(i>0).then_some("src/frames.rs"),"status":"done"})).collect::<Vec<_>>(),"steps_total":7})
+                    let agent = rows.iter().find(|a| a["id"] == request["agent_id"])?;
+                    let mut reply = json!({"schema":1,"agent":agent,
+                    "prompt":"Track the dropped frame to its caller.","result":null,"steps":(0..7).map(|i| json!({"name":"Read","target":(i>0).then_some("src/frames.rs"),"status":"done"})).collect::<Vec<_>>(),"steps_total":7});
+                    if let Some(detail) = detail_replies
+                        .lock()
+                        .unwrap()
+                        .get(request["agent_id"].as_str()?)
+                    {
+                        reply.as_object_mut()?.extend(detail.as_object()?.clone());
+                    }
+                    reply
                 }
                 _ => return None,
             };
@@ -60,6 +84,7 @@ impl Scene {
         Self {
             h,
             rows,
+            details,
             revision: 0,
             reads,
         }
@@ -241,6 +266,7 @@ pub(super) fn walk(repo: &Path, out: Option<&Path>, suffix: &str, width: f32, he
     scene
         .h
         .update(|p, _, cx| p.set_agent_card(THREAD, false, cx));
+    panel::walk(repo, out, suffix, width, height);
 }
 
 #[cfg(debug_assertions)]
@@ -281,10 +307,14 @@ fn agent_controls_open_reported_details_and_keep_their_place() {
     h.keystroke("enter");
     assert!(!h.draw_a11y().has_node(Role::Menu, |_| true));
     h.update(|p, _, _| {
+        assert_eq!(p.panel_kind(), Some(plait_client::panel::PanelKind::Agents));
         assert!(p.workspace.agents.detail_loaded("agent-1"));
         assert!(p.card_is_open(THREAD));
     });
-    h.update(|p, _, cx| p.set_agent_card(THREAD, false, cx));
+    h.update(|p, w, cx| {
+        p.show_tab(Workspace::Conversation, w, cx);
+        p.set_agent_card(THREAD, false, cx)
+    });
     assert!(
         !h.draw_a11y()
             .nodes

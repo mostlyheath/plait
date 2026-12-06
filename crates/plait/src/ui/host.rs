@@ -540,6 +540,7 @@ impl Plait {
         if !self.tab_identity_current() || self.workspace.tab != super::Workspace::Conversation {
             return;
         }
+        self.workspace.agents.pause_reads();
         self.host.thread.watch_epoch += 1;
         self.subscribe_thread(id, window, cx);
     }

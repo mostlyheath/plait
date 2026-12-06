@@ -1,6 +1,7 @@
 //! Agent rows share the same marks and wording across the conversation and lists.
 mod cards;
 mod menu;
+mod panel;
 mod presentation;
 pub(super) use cards::{CardSelection, Cards};
 use presentation::{AgentView, DisplayAgent};
@@ -18,12 +19,17 @@ pub(super) struct Conversation {
     pub(super) menu: Option<menu::Menu>,
     view: Option<Box<AgentView>>,
     details: AgentDetails,
+    panel: panel::PanelList,
     pub(super) reveal: Option<String>,
 }
 
 impl Conversation {
-    pub(super) fn pause(&mut self) {
+    pub(super) fn pause_reads(&mut self) {
         self.details.pause();
+    }
+
+    pub(super) fn pause(&mut self) {
+        self.pause_reads();
         self.menu = None;
     }
 }
@@ -54,6 +60,7 @@ fn agent_control(
     depth: usize,
     counts: bool,
     surface: u32,
+    panel_mark: Option<bool>,
 ) -> Control {
     let tip = row.accessible.clone();
     let tint = hint_on(surface);
@@ -68,7 +75,21 @@ fn agent_control(
         .font_weight(FontWeight::NORMAL)
         .aria_label(row.accessible.clone())
         .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.to_string())).into())
-        .child(mark(row.mark, tint))
+        .child(match panel_mark {
+            Some(spinning) => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(13.))
+                .flex_shrink_0()
+                .child(if spinning {
+                    running_mark(px(13.)).into_any_element()
+                } else {
+                    mark(row.mark, tint).into_any_element()
+                })
+                .into_any_element(),
+            None => mark(row.mark, tint).into_any_element(),
+        })
         .when_some(row.harness.and_then(harness_logo), |el, logo| {
             el.child(logo.size(px(13.)).flex_shrink_0().text_color(rgb(tint)))
         })
@@ -103,7 +124,7 @@ fn agent_control(
             el.child(
                 div()
                     .text_color(rgb(if row.mark == AgentMark::Failed {
-                        colors().red
+                        text_on(colors().red, surface)
                     } else {
                         tint
                     }))
@@ -229,7 +250,7 @@ impl Plait {
         else {
             return div().into_any_element();
         };
-        let detail = self.workspace.agents.details.get(id);
+        let detail = self.workspace.agents.details.disclosure(id);
         let key = row.id.clone();
         column()
             .w_full()
@@ -241,21 +262,35 @@ impl Plait {
                     depth,
                     self.preferences.value.shown().counts_and_hints,
                     colors().bg,
+                    None,
                 )
                 .aria_expanded(detail.is_some())
                 .on_activate(cx, move |this, _, cx| this.toggle_agent_detail(&key, cx)),
             )
-            .when_some(detail, |el, d| el.child(self.detail_body(id, d, cx)))
+            .when_some(detail, |el, d| el.child(self.detail_body(id, d, false, cx)))
             .into_any_element()
     }
 
-    fn detail_body(&self, id: &str, detail: &OpenDetail, cx: &Context<Self>) -> Stateful<Div> {
+    fn detail_body(
+        &self,
+        id: &str,
+        detail: &OpenDetail,
+        panel: bool,
+        cx: &Context<Self>,
+    ) -> Audited<Stateful<Div>> {
         let mut body = column()
             .id((
-                ElementId::from("agent-detail"),
+                ElementId::from(if panel {
+                    "panel-agent-detail"
+                } else {
+                    "agent-detail"
+                }),
                 SharedString::from(id.to_owned()),
             ))
-            .pl(px(16.))
+            .role(Role::Group)
+            .aria_label("Agent detail")
+            .audited()
+            .pl(px(if panel { 24. } else { 16. }))
             .gap_1()
             .text_size(px(12.))
             .text_color(rgb(colors().muted));
@@ -273,7 +308,7 @@ impl Plait {
         }
         body = body.children(reply.prompt.clone().map(|s| a11y_text("prompt", s)));
         let skip = reply.steps.len().saturating_sub(5);
-        if let Some(label) = reply.earlier.clone() {
+        if !panel && let Some(label) = reply.earlier.clone() {
             let key = id.to_owned();
             body = body.child(
                 button(
@@ -295,13 +330,16 @@ impl Plait {
             .id("steps")
             .role(Role::List)
             .aria_label("Steps")
-            .audited();
-        for (index, step) in
-            reply
-                .steps
-                .iter()
-                .enumerate()
-                .skip(if detail.earlier { 0 } else { skip })
+            .audited()
+            .when(panel, |el| el.ml(px(-17.)).pr(px(4.)));
+        let running_step = reply
+            .running_step
+            .filter(|_| panel && self.panel_agent_running(id));
+        for (index, step) in reply
+            .steps
+            .iter()
+            .enumerate()
+            .skip(if panel || detail.earlier { 0 } else { skip })
         {
             steps = steps.child(
                 row()
@@ -311,6 +349,16 @@ impl Plait {
                     .audited()
                     .h(px(26.))
                     .gap_1()
+                    .when(panel, |el| {
+                        el.child(
+                            div()
+                                .w(px(13.))
+                                .flex_shrink_0()
+                                .when(running_step == Some(index), |slot| {
+                                    slot.child(running_mark(px(13.)))
+                                }),
+                        )
+                    })
                     .child(step.name.clone())
                     .when_some(step.target.clone(), |el, t| {
                         el.child(
@@ -322,9 +370,17 @@ impl Plait {
                                 .child(t),
                         )
                     })
+                    .when(panel && step.target.is_none(), |el| {
+                        el.child(div().flex_1())
+                    })
                     .child(
                         div()
-                            .text_color(rgb(hint_on(colors().bg)))
+                            .flex_shrink_0()
+                            .text_color(rgb(hint_on(if panel {
+                                colors().rail
+                            } else {
+                                colors().bg
+                            })))
                             .child(step.status),
                     ),
             );
@@ -342,7 +398,10 @@ impl Plait {
 
     fn toggle_agent_detail(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.workspace.agents.details.close(id) {
-            self.read_agent_detail(id, cx);
+            self.workspace.agents.details.open_disclosure(id);
+            if self.workspace.agents.details.get(id).is_none() {
+                self.read_agent_detail(id, cx);
+            }
         }
         self.remeasure_agent(id);
         cx.notify();
@@ -377,7 +436,9 @@ impl Plait {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.host.accepts_watch(epoch, watch, &thread) {
+                if !this.host.connection.has_thread_agents()
+                    || !this.host.accepts_watch(epoch, watch, &thread)
+                {
                     return;
                 }
                 if !this.workspace.agents.details.complete(
@@ -393,13 +454,6 @@ impl Plait {
             });
         })
         .detach();
-    }
-
-    fn show_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel_fills() || self.workspace.tab != super::Workspace::Conversation {
-            self.show_tab(super::Workspace::Conversation, window, cx);
-        }
-        self.reveal_agent(id, cx);
     }
 
     pub(super) fn reveal_agent(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -421,7 +475,7 @@ impl Plait {
         {
             self.toggle_tool_group(&key, cx);
         }
-        if self.workspace.agents.details.get(id).is_none() {
+        if self.workspace.agents.details.disclosure(id).is_none() {
             self.toggle_agent_detail(id, cx);
         }
         self.workspace.live_scroll.scroll_to(ListOffset {

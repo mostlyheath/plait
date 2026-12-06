@@ -134,6 +134,21 @@ impl AgentStore {
         self.agents.is_empty()
     }
 
+    /// Group by the first appearance of each turn in the host-ordered list.
+    pub fn runs_newest_first(&self) -> impl Iterator<Item = (&str, Vec<&Agent>)> {
+        let mut runs = Vec::<(&str, Vec<&Agent>)>::new();
+        let mut indices = HashMap::new();
+        for agent in &self.agents {
+            let run = agent.run.as_str();
+            let index = indices.entry(run).or_insert_with(|| {
+                runs.push((run, Vec::new()));
+                runs.len() - 1
+            });
+            runs[*index].1.push(agent);
+        }
+        runs.into_iter().rev()
+    }
+
     pub fn for_run<'a>(&'a self, run: &'a str) -> impl Iterator<Item = &'a Agent> {
         self.agents.iter().filter(move |agent| agent.run == run)
     }

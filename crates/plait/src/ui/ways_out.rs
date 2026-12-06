@@ -112,7 +112,7 @@ impl Plait {
                             .unwrap_or(1),
                     })
                 }
-                PanelKind::History => None,
+                PanelKind::History | PanelKind::Agents => None,
             };
         }
         if let Some(kind) = self.focused_panel_kind() {

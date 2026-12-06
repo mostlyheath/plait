@@ -5,6 +5,7 @@ pub enum PaneKind {
     Changes,
     History,
     Files,
+    Agents,
 }
 /// Matching displayed patch rows, in scroll order. Each match navigates to its row.
 pub fn matching_diff_rows(diff: &crate::model::Diff, query: &str) -> Vec<std::ops::Range<usize>> {

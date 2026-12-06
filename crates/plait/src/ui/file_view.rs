@@ -844,7 +844,7 @@ impl Plait {
                 PaneKind::Thread => Some(FindIn::Conversation),
                 PaneKind::Changes => Some(FindIn::Changes),
                 PaneKind::Files => Some(FindIn::File),
-                PaneKind::History => None,
+                PaneKind::History | PaneKind::Agents => None,
             };
         }
         match self.workspace.tab {
