@@ -77,7 +77,7 @@ struct Revision {
 
 /// Opens a project the host has checked is a Git checkout; returns its top folder.
 pub fn open_project(client: &Client, path: &Path) -> Result<PathBuf, Error> {
-    open_project_with_op(client, path, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| open_project_with_op(client, path, id))
 }
 
 pub fn open_project_with_op(
@@ -94,7 +94,7 @@ pub fn open_project_with_op(
 }
 
 pub fn hide_project(client: &Client, path: &Path, hidden: bool) -> Result<u64, Error> {
-    hide_project_with_op(client, path, hidden, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| hide_project_with_op(client, path, hidden, id))
 }
 
 pub fn hide_project_with_op(
@@ -112,7 +112,7 @@ pub fn hide_project_with_op(
 }
 
 pub fn set_worktree(client: &Client, worktree: &Worktree) -> Result<u64, Error> {
-    set_worktree_with_op(client, worktree, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| set_worktree_with_op(client, worktree, id))
 }
 
 pub fn set_worktree_with_op(
@@ -125,7 +125,7 @@ pub fn set_worktree_with_op(
 }
 
 pub fn forget_worktree(client: &Client, folder: &Path) -> Result<u64, Error> {
-    forget_worktree_with_op(client, folder, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| forget_worktree_with_op(client, folder, id))
 }
 
 pub fn forget_worktree_with_op(
@@ -138,7 +138,7 @@ pub fn forget_worktree_with_op(
 }
 
 pub fn mark_seen(client: &Client, entries: &[Seen]) -> Result<u64, Error> {
-    mark_seen_with_op(client, entries, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| mark_seen_with_op(client, entries, id))
 }
 
 pub fn mark_seen_with_op(
@@ -161,7 +161,7 @@ pub struct Import<'a> {
 }
 
 pub fn import(client: &Client, lists: &Import<'_>) -> Result<bool, Error> {
-    import_with_op(client, lists, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| import_with_op(client, lists, id))
 }
 
 pub fn import_with_op(
@@ -185,7 +185,7 @@ pub fn import_with_op(
 }
 
 pub fn set_host_name(client: &Client, name: &str) -> Result<HostIdentity, Error> {
-    set_host_name_with_op(client, name, Some(&crate::host_state::request_id()))
+    super::with_fresh_operation_id(|id| set_host_name_with_op(client, name, id))
 }
 
 pub fn set_host_name_with_op(
@@ -309,6 +309,77 @@ mod tests {
         assert_eq!(value["op"], "workspace_set_worktree");
         assert_eq!(value["folder"], "/w/t");
         assert!(value.get("protocol_version").is_none());
+    }
+
+    #[cfg(feature = "test-host")]
+    #[test]
+    fn all_workspace_writes_accept_modern_and_preview_51_hosts() {
+        use serde_json::json;
+        let root = Path::new("/repo");
+        let tree = Worktree {
+            folder: "/tree".into(),
+            main: root.into(),
+            branch: "topic".into(),
+            creation_id: None,
+            identity: None,
+        };
+        for legacy in [false, true] {
+            let (seen, requests) = std::sync::mpsc::channel();
+            let client = Client::with_test_reads(move |request| {
+                seen.send(request.clone()).unwrap();
+                if legacy && request.get("op_id").is_some() {
+                    return json!({"ok":false,"error":{"code":"invalid_request","message":"Unknown operation or field."}});
+                }
+                let result = match request["op"].as_str().unwrap() {
+                    "workspace_open_project" => json!({"path":request["path"], "revision":7}),
+                    "workspace_import" => json!({"imported":true, "revision":7}),
+                    "host_set_name" => {
+                        json!({"host":{"id":"h","name":request["name"],"platform":"linux"}, "revision":7})
+                    }
+                    "workspace_hide_project"
+                    | "workspace_set_worktree"
+                    | "workspace_forget_worktree"
+                    | "workspace_mark_seen" => json!({"revision":7}),
+                    other => panic!("unexpected operation {other}"),
+                };
+                json!({"ok":true,"result":result})
+            });
+            assert_eq!(open_project(&client, root).unwrap(), root);
+            assert_eq!(hide_project(&client, root, true).unwrap(), 7);
+            assert_eq!(set_worktree(&client, &tree).unwrap(), 7);
+            assert_eq!(forget_worktree(&client, &tree.folder).unwrap(), 7);
+            assert_eq!(mark_seen(&client, &[]).unwrap(), 7);
+            assert!(
+                import(
+                    &client,
+                    &Import {
+                        device: "desk",
+                        projects: &[root.into()],
+                        hidden: &[],
+                        worktrees: &[],
+                        seen: &[]
+                    }
+                )
+                .unwrap()
+            );
+            assert_eq!(set_host_name(&client, "desk").unwrap().name, "desk");
+            let mut requests = requests.try_iter();
+            for _ in 0..7 {
+                let mut keyed = requests.next().unwrap();
+                assert!(
+                    keyed
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("op_id")
+                        .unwrap()
+                        .is_string()
+                );
+                if legacy {
+                    assert_eq!(requests.next(), Some(keyed));
+                }
+            }
+            assert_eq!(requests.next(), None);
+        }
     }
 
     #[test]

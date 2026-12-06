@@ -2743,6 +2743,9 @@ another machine.
   subscriber that cannot keep up is disconnected and subscribes again for a
   fresh view.
 - Workspace writes accept an optional `op_id`: retries with the same ID and input return the first outcome for up to 24 hours.
+  For workspace and Git writes, the desktop tries the legacy envelope once
+  when the host rejects a fresh ID with its unknown-operation-or-field error.
+  Caller-supplied IDs stay on the request so retries keep their replay protection.
 - Writes, each committed with a new revision, then announced to subscribers:
   - `workspace_open_project {path}` accepts an accessible Git working tree
     or plain folder on this host, and returns its top folder. Opening a
