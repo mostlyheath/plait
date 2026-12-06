@@ -59,8 +59,8 @@ Rollback also exercises a Graph tab, machine tint and sidebar settings, pending
 automation requests, a host pin, an agent record, and a workspace fingerprint.
 Going back loses only what preview.83 does not know: when it saves its
 preferences and tabs, it drops a machine's tint, the Show switches, the
-sidebar's machine choice and a Graph tab. The test checks that it drops
-nothing else.
+sidebar's machine choice and a Graph tab. The rest of what the fixture
+covers survives.
 See the [fixture and reproduction instructions](../tests/fixtures/preview-83/README.md).
 
 ## Scenes and native checks
