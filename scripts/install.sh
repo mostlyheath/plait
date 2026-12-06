@@ -127,12 +127,39 @@ print(m.group(1))') || fail 'Could not inspect the running host service.'
     ln -sfn -- "$releases_dir/$build_id/bin/plait-host" "$HOME/.local/bin/plait-host"
     "$releases_dir/$build_id/bin/plait-host" install-service
     if "$migration"; then
-        if [[ -f "$HOME/.config/systemd/user/plait-host-tailnet.service" ]]; then
-            "$releases_dir/$build_id/bin/plait-host" install-service --tailnet
-        fi
         systemctl --user restart plait-host.service || fail 'Could not restart plait-host.service.'
-        if [[ -f "$HOME/.config/systemd/user/plait-host-tailnet.service" ]]; then
-            systemctl --user restart plait-host-tailnet.service || fail 'Could not restart plait-host-tailnet.service.'
+        local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        local listener="$units/plait-host-tailnet.service"
+        if [[ -f "$listener" ]]; then
+            [[ ! -L "$units" && ! -L "${units%/*}" && ! -L "$listener" ]] || fail 'Refusing a linked listener unit.'
+            # Older hosts only have install-service --tailnet, which enables
+            # and starts the listener. Reuse the owner's quoted executable.
+            python3 - "$units" <<'PYTHON'
+import os, pathlib, sys, tempfile
+units = pathlib.Path(sys.argv[1])
+listener = units / 'plait-host-tailnet.service'
+def exec_line(text, suffix):
+    lines = [line for line in text.splitlines() if line.startswith('ExecStart=')]
+    if len(lines) != 1 or not lines[0].endswith(suffix):
+        sys.exit('Cannot identify the executable in the Plait service unit.')
+    return lines[0]
+owner = exec_line((units / 'plait-host.service').read_text(), ' run-user')
+text = listener.read_text()
+old = exec_line(text, ' serve --tailnet')
+with tempfile.NamedTemporaryFile(mode='w', dir=units, delete=False) as staged:
+    try:
+        os.fchmod(staged.fileno(), listener.stat().st_mode & 0o777)
+        for line in text.splitlines(keepends=True):
+            if line.rstrip('\n') == old:
+                line = line.replace(old, owner[:-len(' run-user')] + ' serve --tailnet', 1)
+            staged.write(line)
+        staged.flush()
+        os.replace(staged.name, listener)
+    finally:
+        pathlib.Path(staged.name).unlink(missing_ok=True)
+PYTHON
+            systemctl --user daemon-reload
+            systemctl --user try-restart plait-host-tailnet.service || fail 'Could not refresh plait-host-tailnet.service.'
         fi
         printf 'Replaced the source-built host; data in ~/.local/share/plait was kept.\n'
     fi
