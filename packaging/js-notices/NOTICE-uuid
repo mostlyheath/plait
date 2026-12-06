@@ -1,0 +1,16 @@
+UUID v4 fallback adapted from “How do I create a GUID / UUID?” by broofa
+and contributors on Stack Overflow.
+https://stackoverflow.com/a/2117523
+
+The adapted expression matches revision 38, posted 23 March 2024, under
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+Cimbali supplied the literal UUID template and Mark Dickinson added the
+explicit numeric conversions. The SDKs select the random byte source,
+reuse the byte buffer and call the native randomUUID method when available.
+https://stackoverflow.com/revisions/2117523/38
+https://creativecommons.org/licenses/by-sa/4.0/
+
+broofa's 2017 revision credits Jed Schmidt's UUID generator (WTFPL v2)
+for the digit replacement technique.
+https://stackoverflow.com/revisions/2117523/11
+https://gist.github.com/jed/982883

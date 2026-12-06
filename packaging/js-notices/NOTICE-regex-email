@@ -1,0 +1,16 @@
+HTML e-mail address validation pattern
+https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address
+https://www.w3.org/TR/2014/REC-html5-20141028/forms.html#valid-e-mail-address
+HTML5, W3C Recommendation, 28 October 2014. Copyright © 2014 W3C®
+(MIT, ERCIM, Keio, Beihang). All rights reserved.
+Josh Stodola's Stack Overflow answer quotes the HTML specification. The jsen
+validator cites both. ajv-formats uses the pattern with a case-insensitive flag.
+https://stackoverflow.com/a/8829363
+https://github.com/bugventure/jsen/blob/master/lib/formats.js
+
+Zod also cites MDN contributors' basic-validation example. Its browserEmail
+and html5Email expressions expand the character classes.
+https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/email#basic_validation
+https://developer.mozilla.org/en-US/docs/MDN/Writing_guidelines/Attrib_copyright_license
+The HTML Standard grants BSD-3-Clause for portions incorporated into source code.
+https://github.com/whatwg/html/blob/main/LICENSE

@@ -29,6 +29,17 @@ jobs:
         run: rustup toolchain install --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Check installer planning
         run: python3 -m unittest discover -s scripts -p 'test_release_*.py'
+      - name: Review staged npm provenance and notices
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet HEAD^1 HEAD -- .github/workflows/headless.yml runtime/package{,-lock}.json packaging/{js-notices,macos} \
+               scripts/{runtime_payload,third_party_notices,scan_runtime_provenance}.py; then
+            exit 0
+          fi
+          python3 scripts/scan_runtime_provenance.py --release-targets "$RUNNER_TEMP/provenance"
+          for report in "$RUNNER_TEMP/provenance/"*.jsonl; do
+            diff -u packaging/js-notices/provenance.jsonl "$report"
+          done
       - name: Check the Linux host installer
         run: python3 -m unittest discover -s scripts -p 'test_install_*.py'
       - name: Prepare preview.83 rollback readers

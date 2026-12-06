@@ -1,0 +1,7 @@
+Regex to match an ISO 8601 datetime string — Brock Adams, 29 June 2010
+https://stackoverflow.com/a/3143231
+https://stackoverflow.com/posts/3143231/revisions
+
+Zod adapted the datetime pattern, changing date validation, precision and time-zone handling.
+The adapted pattern is distributed under Creative Commons Attribution-ShareAlike 2.5 Generic.
+https://creativecommons.org/licenses/by-sa/2.5/legalcode

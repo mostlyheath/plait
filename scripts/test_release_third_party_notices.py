@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from runtime_payload import BINARIES, check_host_binaries, prune_runtime
+from scan_runtime_provenance import scan
 from third_party_notices import JS_BUNDLES, JS_NOTICES, JS_SOURCES, ROOT, inventory_digest, main, npm_notices
 
 
@@ -120,6 +121,40 @@ class NoticesTests(unittest.TestCase):
                 bundle.write_text("export const fixture = true")
                 with self.review_fixture(bundle, components):
                     self.assertIn(credit, "\n".join(npm_notices(self.runtime)))
+
+    def test_reviewed_stylesheet_notice_and_digest(self):
+        path = self.package / "theme.css"
+        path.write_text("body { color: black; }")
+        components = JS_BUNDLES["highlight.js 10.7.3"]["styles/a11y-dark.css"]["packages"]
+        with self.review_fixture(path, components):
+            report = "\n".join(npm_notices(self.runtime))
+            for credit in ("Chris Kempson", "Yoshihide Jimbo", "@vendor/nested/theme.css"):
+                self.assertIn(credit, report)
+            path.write_text("body { color: gray; }")
+            with self.assertRaisesRegex(ValueError, "Review bundled"):
+                list(npm_notices(self.runtime))
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "reviewed inventory"):
+                list(npm_notices(self.runtime))
+
+    def test_provenance_scan_includes_nested_packages_and_non_script_credits(self):
+        vendor = self.package / "_vendor"
+        vendor.mkdir()
+        (vendor / "theme.css").write_text("/* Adapted\nfrom\n * https://example.org/theme */")
+        relative = self.location.removeprefix("node_modules/") + "/_vendor"
+        self.assertEqual(list(scan(self.runtime)), [
+            [relative, "directory"],
+            [relative + "/theme.css", "Adapted\nfrom\n * https://example.org/theme */"],
+        ])
+
+    def test_provenance_scan_distinguishes_headers_from_manifest_metadata(self):
+        path = self.package / "style.css"
+        cues = ["License: MIT", "MIT License", "theme v1 | MIT", "CC BY-SA 4.0", "Copyright 2020 A. Author",
+                "Pulled from https://example.org/a", "Taken from https://example.org/b",
+                "An adaptation of a theme", "from https://example.org/c", "See https://example.org/d"]
+        path.write_text("\n".join("/* " + cue + " */" for cue in cues))
+        (self.package / "metadata.json").write_text('{"license": "MIT", "copyright": 2020}')
+        self.assertEqual([credit for _, credit in scan(self.runtime)], [cue + " */" for cue in cues])
 
     def test_sdk_notices_survive_source_pruning(self):
         packages = {}

@@ -1,0 +1,5 @@
+Escaping strings for use at any command line, by qntm
+https://web.archive.org/web/20160729173640/https://qntm.org/cmd
+
+cross-spawn adapts the Windows escaping code and comments from the Perl
+example. The archived article does not specify a license for that code.

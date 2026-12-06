@@ -1,0 +1,6 @@
+This software includes material copied from or derived from Subresource Integrity,
+W3C Editor's Draft, 12 June 2025. Copyright © 2025 World Wide Web Consortium.
+https://github.com/w3c/webappsec-subresource-integrity/blob/ab68b582ff32f3221dab2354f910e183e52e77bc/index.bs
+https://www.w3.org/copyright/software-license-2023/
+
+Undici includes the algorithm steps in comments alongside its implementation.

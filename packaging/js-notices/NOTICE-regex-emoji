@@ -1,0 +1,5 @@
+Emojis in JavaScript, Kevin Scott
+https://thekevinscott.com/emojis-in-javascript/#writing-a-regular-expression
+Zod credits this explanation of matching emoji. The article builds an expression
+from explicit UTF-16 ranges. The shipped validators use named Unicode
+properties instead.

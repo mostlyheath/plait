@@ -1,0 +1,22 @@
+Referrer Policy, W3C Editor's Draft, 22 January 2021.
+Dominic Farolino, Jochen Eisinger and Emily Stark.
+Copyright © 2021 W3C® (MIT, ERCIM, Keio, Beihang).
+https://w3c.github.io/webappsec-referrer-policy/
+https://github.com/w3c/webappsec-referrer-policy/blob/fcdff76e92711760a2f96e65c2b091baa207863c/index.html
+
+Implementation notice specified by the 2015 W3C Document License
+(https://www.w3.org/copyright/document-license-2015/):
+Copyright © 2015 W3C® (MIT, ERCIM, Keio, Beihang). This software or document
+includes material copied from or derived from Referrer Policy,
+https://w3c.github.io/webappsec-referrer-policy/.
+
+Secure Contexts, W3C Editor's Draft, 18 September 2021.
+Mike West, former editor Yan Zhu.
+This software includes material copied from or derived from Secure Contexts,
+https://w3c.github.io/webappsec-secure-contexts/.
+Copyright © 2021 W3C® (MIT, ERCIM, Keio, Beihang).
+https://github.com/w3c/webappsec-secure-contexts/blob/a742b72491a1eff1daa347bba3684d82ea2b7325/index.html
+https://www.w3.org/copyright/software-license-2015/
+
+node-fetch and Undici quote and adapt the referrer and potentially trustworthy
+origin and URL algorithms for Node.js.
