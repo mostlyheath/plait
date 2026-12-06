@@ -7,6 +7,7 @@ pub enum PanelKind {
     Changes,
     Files,
     History,
+    Agents,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

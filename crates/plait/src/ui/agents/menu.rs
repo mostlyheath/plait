@@ -153,7 +153,7 @@ impl Plait {
 
     pub(in crate::ui) fn dismiss_unfocused_agent_menu(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(menu) = &self.workspace.agents.menu else {
@@ -163,24 +163,19 @@ impl Plait {
             self.workspace.agents.menu = None;
             return;
         }
-        // Virtualized triggers and their runs can disappear during this draw.
-        let focus = menu.focus.clone();
-        cx.defer_in(window, move |this, window, cx| {
-            if this
+        if menu.trigger.get().is_some() && !menu.focus.is_rendered(window)
+            || menu.site == "header-agents" && !self.conversation_end_hidden()
+            || !self
                 .workspace
                 .agents
-                .menu
+                .view
                 .as_ref()
-                .is_some_and(|m| m.focus == focus)
-                && !focus.is_rendered(window)
-            {
-                this.workspace.agents.menu = None;
-                if focus.is_focused(window) {
-                    window.focus(&this.focus, cx);
-                }
-                cx.notify();
-            }
-        });
+                .is_some_and(|view| view.runs.contains_key(&menu.run))
+        {
+            self.workspace.agents.menu = None;
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
     }
 
     fn tab_from_agent_menu(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +194,9 @@ impl Plait {
         let Some(run) = view.runs.get(&menu.run) else {
             return div().into_any_element();
         };
-        let order = run.order.clone();
+        let rows_of_thread = view.panel_order.clone();
+        let range = run.order.clone();
+        let order = &rows_of_thread[range.clone()];
         let mut rows = column()
             .id("agent-menu-rows")
             .max_h(px(320.))
@@ -221,6 +218,7 @@ impl Plait {
                     } else {
                         colors().raised
                     },
+                    None,
                 )
                 .role(Role::MenuItem)
                 .tab_stop(false)
@@ -229,7 +227,7 @@ impl Plait {
                 })
                 .on_activate(cx, move |this, window, cx| {
                     this.close_agent_menu(window, cx);
-                    this.show_agent(&key, window, cx);
+                    this.open_agents(Some(&key), window, cx);
                 }),
             );
         }
@@ -269,6 +267,7 @@ impl Plait {
                     let Some(menu) = this.workspace.agents.menu.as_mut() else {
                         return;
                     };
+                    let order = &rows_of_thread[range.clone()];
                     let modifiers = event.keystroke.modifiers;
                     match event.keystroke.key.as_str() {
                         "up" => {
@@ -287,7 +286,7 @@ impl Plait {
                             let agent = order.get(menu.selected);
                             this.close_agent_menu(window, cx);
                             if let Some(agent) = agent {
-                                this.show_agent(&agent.id, window, cx);
+                                this.open_agents(Some(&agent.id), window, cx);
                             }
                         }
                         _ => return,

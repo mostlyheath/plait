@@ -6,6 +6,7 @@ pub(super) struct AgentView {
     pub(super) current: Option<String>,
     pub(super) background: Option<String>,
     pub(super) last_running: Option<String>,
+    pub(super) panel_order: std::rc::Rc<[agents::PlacedAgent]>,
     pub(super) rows: HashMap<String, DisplayAgent>,
     pub(super) runs: HashMap<String, RunView>,
     pub(super) running: u64,
@@ -13,7 +14,7 @@ pub(super) struct AgentView {
 }
 
 pub(super) struct RunView {
-    pub(super) order: std::rc::Rc<[agents::PlacedAgent]>,
+    pub(super) order: std::ops::Range<usize>,
     pub(super) exact: Option<String>,
     pub(super) bounded: Option<String>,
 }
@@ -61,11 +62,11 @@ impl AgentView {
             background: None,
             last_running: None,
             runs: HashMap::new(),
+            panel_order: Default::default(),
             rows: HashMap::with_capacity(store.len()),
             running: 0,
             commands: 0,
         };
-        let mut runs = HashMap::<&str, Vec<_>>::new();
         for agent in store.agents() {
             view.rows
                 .insert(agent.id.clone(), AgentRow::new(agent, stamp.2).into());
@@ -77,18 +78,21 @@ impl AgentView {
                     view.commands += 1
                 }
             }
-            runs.entry(&agent.run).or_default().push(agent);
         }
-        for (run, rows) in runs {
+        let mut panel_order = Vec::with_capacity(store.len());
+        for (run, rows) in store.runs_newest_first() {
+            let start = panel_order.len();
+            panel_order.extend(agents::order_agent_refs(&rows));
             view.runs.insert(
                 run.to_owned(),
                 RunView {
-                    order: agents::order_agent_refs(&rows).into(),
+                    order: start..panel_order.len(),
                     exact: agents::state_line_words(rows.iter().copied(), None, 0),
                     bounded: agents::state_line_words(rows, None, 1),
                 },
             );
         }
+        view.panel_order = panel_order.into();
         view
     }
 }

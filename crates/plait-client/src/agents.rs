@@ -27,6 +27,8 @@ pub struct AgentStore {
     /// Counts from the thread list, including agents omitted from individual reads.
     pub summary: Option<ThreadAgents>,
     pub snapshot_truncated: bool,
+    /// A newest panel read must catch up with the catalog.
+    pub missed_by_watch: bool,
     /// Whether the most recently applied history page omitted agent records.
     pub history_truncated: bool,
     agents: Vec<Agent>,
@@ -41,7 +43,27 @@ impl AgentStore {
     /// Snapshots cover a selection of the thread, even when complete.
     pub fn apply(&mut self, incoming: Vec<Agent>, truncated: bool) {
         self.snapshot_truncated = truncated;
+        self.missed_by_watch |= truncated;
         self.merge(incoming);
+    }
+
+    pub(crate) fn check_summary_counts(&mut self) {
+        let Some(summary) = self.summary else {
+            return;
+        };
+        if self.missed_by_watch || (summary.running == 0 && summary.commands == 0) {
+            return;
+        }
+        let mut running = 0;
+        let mut commands = 0;
+        for agent in self.agents.iter().filter(|a| a.state.is_running()) {
+            if agent.counts_as_agent() {
+                running += 1;
+            } else {
+                commands += 1;
+            }
+        }
+        self.missed_by_watch = summary.running > running || summary.commands > commands;
     }
 
     /// Merge a host-ordered list by ID. Shared IDs anchor it among retained rows.
@@ -57,6 +79,41 @@ impl AgentStore {
             .max()
             .map_or(0, |slot| slot + 1);
         self.merge_through(incoming, through_anchor);
+    }
+
+    /// Thread-list pages are contiguous. Replace their rows as a single block
+    /// immediately before the newer page, preserving unrelated watch rows.
+    pub(super) fn merge_list_page(&mut self, rows: Vec<Agent>, newer: Option<&str>) {
+        if rows.is_empty() {
+            return;
+        }
+        let batch = self.batch(rows);
+        let boundary = newer
+            .and_then(|id| self.index.get(id).copied())
+            .or_else(|| {
+                batch
+                    .agents
+                    .iter()
+                    .filter_map(|row| self.index.get(&row.id))
+                    .max()
+                    .map(|i| i + 1)
+            })
+            .unwrap_or(self.agents.len());
+        let mut retained = std::mem::take(&mut self.agents).into_iter();
+        self.index.clear();
+        for old in retained
+            .by_ref()
+            .take(boundary)
+            .filter(|a| !batch.index.contains_key(&a.id))
+        {
+            self.push(old);
+        }
+        for row in batch.agents {
+            self.push(row);
+        }
+        for old in retained.filter(|a| !batch.index.contains_key(&a.id)) {
+            self.push(old);
+        }
     }
 
     fn merge_through(&mut self, incoming: Vec<Agent>, retained_count: usize) {
@@ -132,6 +189,21 @@ impl AgentStore {
 
     pub fn is_empty(&self) -> bool {
         self.agents.is_empty()
+    }
+
+    /// Group by the first appearance of each turn in the host-ordered list.
+    pub fn runs_newest_first(&self) -> impl Iterator<Item = (&str, Vec<&Agent>)> {
+        let mut runs = Vec::<(&str, Vec<&Agent>)>::new();
+        let mut indices = HashMap::new();
+        for agent in &self.agents {
+            let run = agent.run.as_str();
+            let index = indices.entry(run).or_insert_with(|| {
+                runs.push((run, Vec::new()));
+                runs.len() - 1
+            });
+            runs[*index].1.push(agent);
+        }
+        runs.into_iter().rev()
     }
 
     pub fn for_run<'a>(&'a self, run: &'a str) -> impl Iterator<Item = &'a Agent> {

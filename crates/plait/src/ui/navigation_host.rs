@@ -13,6 +13,7 @@ impl Plait {
         cx.observe_window_activation(window, |this, window, cx| {
             // Another app may have changed the open file.
             if window.is_window_active() {
+                super::actions::set_agents_menu(cx, this.has_agents_target());
                 this.check_file(cx);
             }
             if window.is_window_active()
@@ -117,19 +118,7 @@ impl Plait {
                     }
                     this.navigation.watch = Some(lease);
                     this.admission.queue = queue;
-                    this.navigation.loading = false;
-                    this.host.connection.set_threads(all);
-                    this.sync_agent_cards(cx);
-                    this.apply_thread_activity(true, window, cx);
-                    this.reconcile_checkout_waits(window, cx);
-                    this.rebuild_projects(cx);
-                    this.tabs.identity.catalog_ready = true;
-                    this.verify_tab_identity(window, cx);
-                    this.try_restore_tabs(window, cx);
-                    this.restore_thread_selection(window, cx);
-                    this.open_pending_automation_thread(window, cx);
-                    this.open_pending_machine_thread(window, cx);
-                    this.open_pending_machine_draft(window, cx);
+                    this.initial_thread_list(all, window, cx);
                     true
                 })
                 .unwrap_or(false);
@@ -229,6 +218,28 @@ impl Plait {
                 .detach();
         })
         .detach();
+    }
+
+    pub(super) fn initial_thread_list(
+        &mut self,
+        all: Vec<ThreadSummary>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigation.loading = false;
+        self.host.connection.set_threads(all);
+        self.sync_agent_cards(cx);
+        self.apply_thread_activity(true, window, cx);
+        self.reconcile_checkout_waits(window, cx);
+        self.rebuild_projects(cx);
+        self.tabs.identity.catalog_ready = true;
+        self.verify_tab_identity(window, cx);
+        self.try_restore_tabs(window, cx);
+        self.restore_thread_selection(window, cx);
+        self.open_pending_automation_thread(window, cx);
+        self.open_pending_machine_thread(window, cx);
+        self.open_pending_machine_draft(window, cx);
+        cx.notify();
     }
 
     fn thread_list_failed(&mut self, generation: u64, error: host::Error, cx: &mut Context<Self>) {
