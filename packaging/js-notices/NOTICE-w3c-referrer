@@ -18,5 +18,5 @@ Copyright © 2021 W3C® (MIT, ERCIM, Keio, Beihang).
 https://github.com/w3c/webappsec-secure-contexts/blob/a742b72491a1eff1daa347bba3684d82ea2b7325/index.html
 https://www.w3.org/copyright/software-license-2015/
 
-node-fetch quotes and adapts the referrer and potentially trustworthy origin
-algorithms for Node.js.
+node-fetch and Undici quote and adapt the referrer and potentially trustworthy
+origin and URL algorithms for Node.js.

@@ -299,11 +299,18 @@
   "Regular Expressions Cookbook (Goyvaerts and Levithan)": [
     "js-notices/NOTICE-regex-cookbook"
   ],
+  "Shared-iterator concurrency design (Endless)": [
+    "js-notices/NOTICE-vector-store-concurrency"
+  ],
   "Solarized (Ethan Schoonover)": [
     "js-notices/LICENSE-solarized"
   ],
   "Stack Overflow Base64 pattern (Anders Tornblad)": [
     "js-notices/NOTICE-regex-base64"
+  ],
+  "Stack Overflow UUID v4 fallback (broofa and contributors)": [
+    "js-notices/NOTICE-uuid",
+    "js-notices/LICENSE-uuid-gist"
   ],
   "Stack Overflow datetime pattern (Brock Adams)": [
     "js-notices/NOTICE-zod-datetime"
@@ -443,6 +450,9 @@
   ],
   "get-tsconfig 4.14.0": [
     "js-notices/LICENSE-resolve-pkg-maps"
+  ],
+  "goober CSS hash (Cristian Bote)": [
+    "js-notices/LICENSE-goober"
   ],
   "google-auth-library 10.6.2": [
     "js-notices/LICENSE-gaxios"

@@ -1,0 +1,6 @@
+OpenAI's vector-store uploader credits a Stack Overflow discussion of
+concurrency limits. Endless's answer illustrates sharing one iterator
+among workers. The SDK uses that design to upload files, collect their IDs
+and poll the resulting batch.
+https://stackoverflow.com/questions/40639432
+https://stackoverflow.com/a/51020535

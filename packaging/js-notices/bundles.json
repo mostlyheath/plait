@@ -79,6 +79,18 @@
       ],
       "sha256": "8d8555a8ec7a524f84593252a71707f94b97219abc50d5ddeb9a313e0ebcd851"
     },
+    "internal/utils/uuid.js": {
+      "packages": [
+        "Stack Overflow UUID v4 fallback (broofa and contributors)"
+      ],
+      "sha256": "e108117ba2560f4264c329a6494afd7c92244a668c55756fd01d08263bbd3cc0"
+    },
+    "internal/utils/uuid.mjs": {
+      "packages": [
+        "Stack Overflow UUID v4 fallback (broofa and contributors)"
+      ],
+      "sha256": "2df6ee30bd4eb0b5e5b485b834210312bb9d00daceb420ca218ee1b39dc52a91"
+    },
     "lib/credentials/credential-chain.js": {
       "packages": [
         "@anthropic-ai/sdk 0.129.0",
@@ -265,6 +277,7 @@
         "@earendil-works/pi-coding-agent 1.5.2",
         "@stablelib/base64 1.0.1",
         "ReadableStream async iterator (Mattias Buelens)",
+        "Stack Overflow UUID v4 fallback (broofa and contributors)",
         "fast-sha256 1.3.0",
         "host-environment (JS-DevTools)",
         "httpx line decoder",
@@ -307,6 +320,8 @@
       "packages": [
         "@earendil-works/pi-coding-agent 1.5.2",
         "ReadableStream async iterator (Mattias Buelens)",
+        "Shared-iterator concurrency design (Endless)",
+        "Stack Overflow UUID v4 fallback (broofa and contributors)",
         "host-environment (JS-DevTools)",
         "httpx line decoder",
         "openai 7.19.0"
@@ -2191,11 +2206,23 @@
       ],
       "sha256": "6b7de513fab3ad04c44232ec16b1882a4677c6d2b3b1d4a3eef029141019cf03"
     },
+    "dist/cjs/helper/css/common.js": {
+      "packages": [
+        "goober CSS hash (Cristian Bote)"
+      ],
+      "sha256": "918d6b015ee4c62f1a48656f1d1d10ab6367dbeadc6d27f1f90747ef8019250f"
+    },
     "dist/compose.js": {
       "packages": [
         "koa-compose (Hono adaptation)"
       ],
       "sha256": "6dcd93b8a74298b867b8d2c90ca4fa344677333f16e92393668d224404326b3a"
+    },
+    "dist/helper/css/common.js": {
+      "packages": [
+        "goober CSS hash (Cristian Bote)"
+      ],
+      "sha256": "f29b231803b0408a282be0122ab34f3aaad77bfa12a5783ae9dc5ae117bcb5c0"
     }
   },
   "https-proxy-agent 7.0.6": {
@@ -2488,6 +2515,30 @@
         "RFC 3986 URI grammar"
       ],
       "sha256": "0cb99576a4421a2c1e5cac5ab3c063af1fe80fa75bd8bedd12c010787d34931f"
+    },
+    "internal/utils/uuid.js": {
+      "packages": [
+        "Stack Overflow UUID v4 fallback (broofa and contributors)"
+      ],
+      "sha256": "e108117ba2560f4264c329a6494afd7c92244a668c55756fd01d08263bbd3cc0"
+    },
+    "internal/utils/uuid.mjs": {
+      "packages": [
+        "Stack Overflow UUID v4 fallback (broofa and contributors)"
+      ],
+      "sha256": "2df6ee30bd4eb0b5e5b485b834210312bb9d00daceb420ca218ee1b39dc52a91"
+    },
+    "lib/vector-store-upload.js": {
+      "packages": [
+        "Shared-iterator concurrency design (Endless)"
+      ],
+      "sha256": "681b36ad96c5ca2a7cbe2e4dbf8a7ccbe959d1e8a9f4ffd8d5fa97ead60392ec"
+    },
+    "lib/vector-store-upload.mjs": {
+      "packages": [
+        "Shared-iterator concurrency design (Endless)"
+      ],
+      "sha256": "24cc3e8ac6636a3b017f3d0259867b90402898bc7a9a4ad401a312d24510b8f6"
     }
   },
   "partial-json 0.1.7": {
@@ -2715,6 +2766,7 @@
     },
     "lib/web/fetch/util.js": {
       "packages": [
+        "W3C Referrer Policy and Secure Contexts",
         "WHATWG Fetch (source-code excerpts)",
         "WHATWG HTML (source-code excerpts)",
         "WHATWG Streams (source-code excerpts)",
