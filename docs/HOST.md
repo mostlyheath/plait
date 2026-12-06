@@ -3742,9 +3742,9 @@ authority beyond the socket's.
 - Every host package ships `bin/plait` beside `bin/plait-host`. On Linux, the
   installer and the host's own update both link `~/.local/bin/plait` to the
   same release as `~/.local/bin/plait-host`, and move both links together.
-  *Needs agreement:* how the Mac app puts the command on `PATH` (a palette
-  command that links it into `~/.local/bin` is proposed; nothing is installed
-  without that action).
+  On the Mac, a palette command, **Install the plait command**, links it into
+  `~/.local/bin`; nothing is installed without that action (agreed
+  2026-12-06).
 - The socket is the first of: `--socket PATH`, `PLAIT_SOCKET`,
   `$PLAIT_HOST_STORE/host.sock`, then the default store's `host.sock`. A path
   from a flag or variable must be absolute. Every path gets the desktop's
@@ -3887,11 +3887,10 @@ private variables, such as descriptor numbers, never reach a child.
 Per-thread values need a per-thread place to go. Pi's commands and Claude
 Code's processes are started per run, so the host sets them there. Codex may
 serve several threads from one app-server process, so its process environment
-cannot carry a thread ID. *Needs checking at the pinned Codex release:*
-whether a thread's start parameters can set its commands' environment. Until
-one is found, Codex commands get only the values every Codex thread shares:
+cannot carry a thread ID. Agreed for the first version (2026-12-06): Codex commands get only the values every Codex thread shares:
 `PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears only
-in the words. Because every process the Codex app-server starts belongs to a
+in the words. A later version may find a per-thread route in Codex's
+thread parameters. Because every process the Codex app-server starts belongs to a
 run, `PLAIT_RUN` is still true for each of them.
 
 **The skill.** How to use the command is taught by a planned skill, not by
