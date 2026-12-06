@@ -204,6 +204,9 @@ pub struct Preferences {
     pub ask_before_actions: bool,
     /// Hide the card above the composer listing the files a thread changed.
     pub hide_changed_files: bool,
+    /// Expand the agent list on an opened sidebar card on this device.
+    #[serde(deserialize_with = "lenient")]
+    pub agent_list_open: bool,
     /// Archive a thread from its shortcut without asking first.
     pub skip_archive_confirmation: bool,
     /// Widths dragged on this desktop, in points. `None` keeps the default;
@@ -770,6 +773,20 @@ mod tests {
         assert_eq!(old.panel_width, None);
         let new: Preferences = serde_json::from_str(r#"{"panel_width":440}"#).unwrap();
         assert_eq!(new.panel_width, Some(440));
+    }
+
+    #[test]
+    fn agent_list_defaults_closed_and_round_trips_per_device() {
+        let dir = plait_test_support::directory();
+        let path = dir.path().join("preferences.json");
+        fs::write(&path, "{}").unwrap();
+        let mut prefs = load(&path).unwrap();
+        assert!(!prefs.agent_list_open);
+        for open in [true, false] {
+            prefs.agent_list_open = open;
+            save(&path, &prefs).unwrap();
+            assert_eq!(load(&path).unwrap().agent_list_open, open);
+        }
     }
 
     #[test]

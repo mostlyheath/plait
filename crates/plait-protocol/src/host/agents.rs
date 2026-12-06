@@ -2,7 +2,7 @@
 //! `docs/HOST.md` "Agents a thread starts" is the contract.
 
 use super::{ToolStatus, harness::HarnessId};
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 /// Whether a reported entry is an agent or a background command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -171,6 +171,20 @@ pub struct ThreadAgents {
     pub revision: u64,
 }
 
+/// Select the latest run, or a page of the thread's full agent list.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "run", rename_all = "snake_case")]
+pub enum AgentList {
+    Latest,
+    #[serde(untagged)]
+    Page {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+}
+
 /// Reply to `thread_agents`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +238,95 @@ mod tests {
         r#""note":null,"model":null,"effort":null,"steps":8,"tokens":19600,"#,
         r#""elapsed_ms":22000,"background":false,"harness":null}"#,
     );
+
+    #[test]
+    fn strict_thread_replies_accept_opted_in_and_legacy_shapes() {
+        use crate::host::{Snapshot, ThreadSummary, history::HistoryPage};
+
+        let mut summary = json!({"id":"t","checkout":"/repo","model":{"provider":"p","model_id":"m"},"status":"running"});
+        let mut snapshot = summary.clone();
+        snapshot.as_object_mut().unwrap().extend(json!({
+            "messages":[],"live_text":"","tools":[],"pending_approval":null,"error":null,"truncated":false
+        }).as_object().unwrap().clone());
+        let mut page = json!({"items":[],"before":null});
+        let read_summary = |wire| {
+            serde_json::from_value::<ThreadSummary>(wire)
+                .unwrap()
+                .agents
+        };
+        assert_eq!(read_summary(summary.clone()), None);
+        summary["agents"] = json!(null);
+        assert_eq!(read_summary(summary.clone()), None);
+        summary["agents"] = json!({"running":2,"commands":1,"revision":7});
+        assert_eq!(
+            read_summary(summary),
+            Some(ThreadAgents {
+                running: 2,
+                commands: 1,
+                revision: 7
+            })
+        );
+
+        let old: Snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+        assert!(old.agents.is_empty() && !old.agents_truncated);
+        let old: HistoryPage = serde_json::from_value(page.clone()).unwrap();
+        assert!(old.agents.is_empty() && !old.agents_truncated);
+        let agent: serde_json::Value = serde_json::from_str(AGENT_EXAMPLE).unwrap();
+        for truncated in [false, true] {
+            for wire in [&mut snapshot, &mut page] {
+                wire["agents"] = json!([agent]);
+                wire["agents_truncated"] = json!(truncated);
+            }
+            let snap: Snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+            let history: HistoryPage = serde_json::from_value(page.clone()).unwrap();
+            assert_eq!(snap.agents[0].id, "HOST_UUID");
+            assert_eq!(snap.agents, history.agents);
+            assert_eq!(snap.agents_truncated, truncated);
+            assert_eq!(history.agents_truncated, truncated);
+        }
+    }
+
+    #[test]
+    fn agent_reads_match_the_versionless_contract() {
+        use crate::host::Request;
+        for (query, expected) in [
+            (
+                AgentList::Latest,
+                json!({"op":"thread_agents","thread_id":"HOST_UUID","run":"latest"}),
+            ),
+            (
+                AgentList::Page {
+                    limit: Some(50),
+                    before: Some("CURSOR".into()),
+                },
+                json!({"op":"thread_agents","thread_id":"HOST_UUID","limit":50,"before":"CURSOR"}),
+            ),
+            (
+                AgentList::Page {
+                    limit: None,
+                    before: None,
+                },
+                json!({"op":"thread_agents","thread_id":"HOST_UUID"}),
+            ),
+        ] {
+            let req = Request::ThreadAgents {
+                thread_id: "HOST_UUID".into(),
+                query,
+            };
+            assert_eq!(
+                serde_json::to_value(req.with_thread_fields(true, true)).unwrap(),
+                expected
+            );
+        }
+        let detail = Request::ThreadAgent {
+            thread_id: "HOST_UUID".into(),
+            agent_id: "HOST_UUID".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(detail.with_thread_fields(true, true)).unwrap(),
+            json!({"op":"thread_agent","thread_id":"HOST_UUID","agent_id":"HOST_UUID"})
+        );
+    }
 
     #[test]
     fn contract_agent_example_parses() {

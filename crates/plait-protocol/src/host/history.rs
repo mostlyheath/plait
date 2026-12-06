@@ -65,6 +65,10 @@ pub struct More {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryPage {
+    #[serde(default)]
+    pub agents: Vec<super::agents::Agent>,
+    #[serde(default)]
+    pub agents_truncated: bool,
     pub items: Vec<HistoryItem>,
     pub before: Option<String>,
 }

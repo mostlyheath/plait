@@ -21,6 +21,11 @@ pub const CARD_LINE_LIMIT: usize = 6;
 /// Per-thread store of host-reported agents, merged by `id` in received order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentStore {
+    /// Counts from the thread list, including agents omitted from individual reads.
+    pub summary: Option<ThreadAgents>,
+    pub snapshot_truncated: bool,
+    /// Whether the most recently applied history page omitted agent records.
+    pub history_truncated: bool,
     agents: Vec<Agent>,
     index: HashMap<String, usize>,
 }
@@ -31,19 +36,35 @@ impl AgentStore {
     }
 
     /// Snapshots cover a selection of the thread, even when complete.
-    pub fn apply(&mut self, incoming: Vec<Agent>, _truncated: bool) {
+    pub fn apply(&mut self, incoming: Vec<Agent>, truncated: bool) {
+        self.snapshot_truncated = truncated;
         self.merge(incoming);
     }
 
     /// Merge a host-ordered list by ID. Shared IDs anchor it among retained rows.
     pub fn merge(&mut self, incoming: Vec<Agent>) {
+        self.merge_through(incoming, self.agents.len());
+    }
+
+    /// An older page precedes the retained suffix after its last shared ID.
+    pub fn prepend_page(&mut self, incoming: Vec<Agent>) {
+        let through_anchor = incoming
+            .iter()
+            .filter_map(|agent| self.index.get(&agent.id))
+            .max()
+            .map_or(0, |slot| slot + 1);
+        self.merge_through(incoming, through_anchor);
+    }
+
+    fn merge_through(&mut self, incoming: Vec<Agent>, retained_count: usize) {
         if incoming.is_empty() {
             return;
         }
         let batch = self.batch(incoming);
         let mut pending = batch.agents.into_iter();
-        let previous = std::mem::take(self);
-        for old in previous.agents {
+        self.index.clear();
+        let mut retained = std::mem::take(&mut self.agents).into_iter();
+        for old in retained.by_ref().take(retained_count) {
             if !batch.index.contains_key(&old.id) {
                 self.push(old);
             } else if !self.index.contains_key(&old.id) {
@@ -57,19 +78,8 @@ impl AgentStore {
                 }
             }
         }
-        for next in pending {
+        for next in pending.chain(retained) {
             self.push(next);
-        }
-    }
-
-    /// An older page precedes the retained suffix, including when the two overlap.
-    pub fn prepend_page(&mut self, incoming: Vec<Agent>) {
-        let page = self.batch(incoming);
-        let previous = std::mem::replace(self, page);
-        for old in previous.agents {
-            if !self.index.contains_key(&old.id) {
-                self.push(old);
-            }
         }
     }
 
@@ -78,7 +88,11 @@ impl AgentStore {
         for agent in incoming {
             let old = batch.get(&agent.id).or_else(|| self.get(&agent.id));
             let next = match old {
-                Some(old) if old.state.has_reported_end() && !agent.state.has_reported_end() => {
+                Some(old)
+                    if old.state != agent.state
+                        && old.state.is_ended()
+                        && !agent.state.has_reported_end() =>
+                {
                     old.clone()
                 }
                 _ => agent,
@@ -98,8 +112,7 @@ impl AgentStore {
     }
 
     pub fn clear(&mut self) {
-        self.agents.clear();
-        self.index.clear();
+        *self = Self::default();
     }
 
     pub fn get(&self, id: &str) -> Option<&Agent> {
@@ -605,6 +618,13 @@ pub struct CardLines {
     pub more_label: Option<String>,
 }
 
+/// Which `thread_agents` list the caller requested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyScope {
+    Latest,
+    Page,
+}
+
 /// State of an opened sidebar card's agent list.
 ///
 /// While open, lines are only added (an ended agent keeps its line with its
@@ -680,10 +700,11 @@ impl OpenedCard {
         self.dropped = self.dropped.max(dropped);
     }
 
-    /// Apply a latest-run list issued under the given generation.
+    /// Apply a list issued with the given scope and generation.
     pub fn update_from_reply(
         &mut self,
         reply: &ThreadAgentsReply,
+        scope: ReplyScope,
         latest_run: &str,
         generation: u64,
     ) {
@@ -691,20 +712,20 @@ impl OpenedCard {
             return;
         }
         self.revision = reply.revision;
-        if reply.before.is_none() {
+        if scope == ReplyScope::Latest {
             // update() clears these requests for every ID the reply actually names.
             self.pending_detail.extend(
                 self.agents
                     .agents()
                     .iter()
-                    .filter(|agent| agent.state.is_running())
+                    .filter(|agent| !agent.state.is_ended())
                     .map(|agent| agent.id.clone()),
             );
         }
         self.update(&reply.agents, latest_run, reply.dropped);
     }
 
-    /// Retained running lines omitted from a complete latest-run reply, in card order.
+    /// Retained starting, running, or paused lines omitted from the latest list, in card order.
     pub fn needs_detail(&self) -> Vec<String> {
         self.agents
             .agents()
@@ -746,10 +767,10 @@ impl OpenedCard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn agent(id: &str, run: &str, state: AgentState) -> Agent {
+    pub(crate) fn agent(id: &str, run: &str, state: AgentState) -> Agent {
         Agent {
             id: id.into(),
             kind: AgentKind::Agent,
@@ -984,6 +1005,57 @@ mod tests {
                 ("D", 0)
             ]
         );
+    }
+
+    #[test]
+    fn older_pages_keep_the_retained_prefix_and_prepend_disjoint_rows_in_order() {
+        let rows = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| agent(id, "r", AgentState::Running))
+                .collect()
+        };
+        let mut store = AgentStore::new();
+        store.merge(rows(&["A", "E", "F"]));
+        store.prepend_page(rows(&["B", "C", "D", "E"]));
+        assert_eq!(store.agents(), rows(&["A", "B", "C", "D", "E", "F"]));
+
+        store.prepend_page(rows(&["X", "Y"]));
+        assert_eq!(
+            store.agents(),
+            rows(&["X", "Y", "A", "B", "C", "D", "E", "F"])
+        );
+    }
+
+    #[test]
+    fn unknown_ignores_progress_and_accepts_a_reported_end_in_any_list() {
+        for update in [
+            AgentStore::merge,
+            |store: &mut AgentStore, rows| store.apply(rows, false),
+            AgentStore::prepend_page,
+        ] {
+            for end in [
+                AgentState::Completed,
+                AgentState::Failed,
+                AgentState::Stopped,
+            ] {
+                let mut store = AgentStore::new();
+                let unknown = agent("a", "r", AgentState::Unknown);
+                store.merge(vec![unknown.clone()]);
+                for progress in [
+                    AgentState::Starting,
+                    AgentState::Running,
+                    AgentState::Paused,
+                ] {
+                    update(&mut store, vec![agent("a", "r", progress)]);
+                    assert_eq!(store.get("a"), Some(&unknown));
+                }
+                let ended = agent("a", "r", end);
+                update(&mut store, vec![ended.clone()]);
+                assert_eq!(store.get("a"), Some(&ended));
+                update(&mut store, vec![unknown]);
+                assert_eq!(store.get("a"), Some(&ended));
+            }
+        }
     }
 
     #[test]
@@ -1307,18 +1379,92 @@ mod tests {
     }
 
     #[test]
+    fn oldest_page_does_not_request_detail_for_an_absent_line() {
+        let mut card = OpenedCard::opened();
+        let generation = card.generation();
+        let a = agent("A", "r1", AgentState::Running);
+        let b = agent("B", "r1", AgentState::Running);
+        card.update(&[a.clone(), b], "r1", 0);
+        let before = card.lines(HarnessId::Claude);
+        let oldest_page = list(vec![a], 1);
+        card.update_from_reply(&oldest_page, ReplyScope::Page, "r1", generation);
+        assert_eq!(card.lines(HarnessId::Claude), before);
+        assert!(card.needs_detail().is_empty());
+    }
+
+    #[test]
+    fn omitted_paused_line_settles_when_detail_reports_completion() {
+        let mut card = OpenedCard::opened();
+        let generation = card.generation();
+        card.update(&[agent("A", "old", AgentState::Running)], "current", 0);
+        card.update(&[agent("A", "old", AgentState::Paused)], "current", 0);
+        card.update_from_reply(&list(vec![], 1), ReplyScope::Latest, "current", generation);
+        assert_eq!(card.needs_detail(), ["A"]);
+        assert!(
+            card.lines(HarnessId::Claude).lines[0]
+                .accessible
+                .contains("Paused")
+        );
+
+        let detail = ThreadAgentReply {
+            schema: 1,
+            agent: agent("A", "old", AgentState::Completed),
+            prompt: None,
+            result: None,
+            steps: vec![],
+            steps_total: None,
+        };
+        card.apply_detail(&detail, generation);
+        assert!(card.needs_detail().is_empty());
+        assert_eq!(
+            card.lines(HarnessId::Claude).lines,
+            [CardLine::from_agent(&detail.agent, HarnessId::Claude)]
+        );
+    }
+
+    #[test]
+    fn card_keeps_unknown_until_a_reported_end_arrives() {
+        for end in [
+            AgentState::Completed,
+            AgentState::Failed,
+            AgentState::Stopped,
+        ] {
+            let mut card = OpenedCard::opened();
+            let unknown = agent("a", "r", AgentState::Unknown);
+            card.update(std::slice::from_ref(&unknown), "r", 0);
+            for progress in [
+                AgentState::Starting,
+                AgentState::Running,
+                AgentState::Paused,
+            ] {
+                card.update(&[agent("a", "r", progress)], "r", 0);
+                assert_eq!(
+                    card.lines(HarnessId::Claude).lines,
+                    [CardLine::from_agent(&unknown, HarnessId::Claude)]
+                );
+            }
+            let ended = agent("a", "r", end);
+            card.update(std::slice::from_ref(&ended), "r", 0);
+            assert_eq!(
+                card.lines(HarnessId::Claude).lines,
+                [CardLine::from_agent(&ended, HarnessId::Claude)]
+            );
+        }
+    }
+
+    #[test]
     fn omitted_running_line_waits_for_detail_to_show_its_end() {
         let mut card = OpenedCard::opened();
         let generation = card.generation();
         let start = list(vec![agent("old", "r1", AgentState::Running)], 7);
-        card.update_from_reply(&start, "r2", generation);
+        card.update_from_reply(&start, ReplyScope::Latest, "r2", generation);
         let before = card.lines(HarnessId::Claude);
         let mut partial = list(vec![], 8);
         partial.before = Some("cursor".into());
-        card.update_from_reply(&partial, "r2", generation);
+        card.update_from_reply(&partial, ReplyScope::Page, "r2", generation);
         assert!(card.needs_detail().is_empty());
 
-        card.update_from_reply(&list(vec![], 9), "r2", generation);
+        card.update_from_reply(&list(vec![], 9), ReplyScope::Latest, "r2", generation);
         assert_eq!(card.lines(HarnessId::Claude), before);
         assert_eq!(card.needs_detail(), ["old"]);
         let detail = ThreadAgentReply {
@@ -1345,22 +1491,22 @@ mod tests {
         let failed = list(vec![agent("a", "r1", AgentState::Failed)], 8);
         let mut stale = list(vec![agent("a", "r1", AgentState::Running)], 7);
         stale.dropped = 4;
-        card.update_from_reply(&failed, "r1", first);
+        card.update_from_reply(&failed, ReplyScope::Latest, "r1", first);
         let before = card.lines(HarnessId::Claude);
-        card.update_from_reply(&stale, "r1", first);
+        card.update_from_reply(&stale, ReplyScope::Latest, "r1", first);
         assert_eq!(card.lines(HarnessId::Claude), before);
         card.update(&stale.agents, "r1", 0);
         assert_eq!(card.lines(HarnessId::Claude), before);
 
         card.new_turn();
-        card.update_from_reply(&failed, "r1", first);
+        card.update_from_reply(&failed, ReplyScope::Latest, "r1", first);
         assert!(card.lines(HarnessId::Claude).lines.is_empty());
         let second = card.generation();
         card.close();
         card.open();
-        card.update_from_reply(&failed, "r1", second);
+        card.update_from_reply(&failed, ReplyScope::Latest, "r1", second);
         assert!(card.lines(HarnessId::Claude).lines.is_empty());
-        card.update_from_reply(&failed, "r1", card.generation());
+        card.update_from_reply(&failed, ReplyScope::Latest, "r1", card.generation());
         assert_eq!(card.lines(HarnessId::Claude), before);
     }
 
@@ -1473,7 +1619,7 @@ mod tests {
             revision: 8,
             dropped: 3,
         };
-        card.update_from_reply(&reply, "r1", card.generation());
+        card.update_from_reply(&reply, ReplyScope::Latest, "r1", card.generation());
         let view = card.lines(HarnessId::Claude);
         assert_eq!(view.lines.len(), CARD_LINE_LIMIT);
         let ids: Vec<&str> = view.lines.iter().map(|line| line.id.as_str()).collect();
@@ -1491,7 +1637,7 @@ mod tests {
             revision: 9,
             dropped: 2,
         };
-        card.update_from_reply(&small, "r2", card.generation());
+        card.update_from_reply(&small, ReplyScope::Latest, "r2", card.generation());
         let view = card.lines(HarnessId::Claude);
         assert_eq!(view.lines.len(), 1);
         assert_eq!(view.more, 2);

@@ -182,10 +182,7 @@ impl Plait {
                                             .find(|old| old.id == new.id)
                                             .is_none_or(|old| old.status != new.status)
                                 });
-                                if let Err(error) = navigation::merge_threads(
-                                    this.host.connection.threads_mut(),
-                                    live,
-                                ) {
+                                if let Err(error) = this.host.connection.merge_threads(live) {
                                     this.thread_list_failed(
                                         generation,
                                         host::Error::Protocol(error),

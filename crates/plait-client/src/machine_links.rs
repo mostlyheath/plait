@@ -342,9 +342,10 @@ pub fn counts(
 pub fn read(client: &Client) -> Result<Answer, host::Error> {
     let info = host::release::host_info(client).ok().flatten();
     let pins = info.as_ref().is_some_and(|info| info.thread_pins());
+    let agents = info.as_ref().is_some_and(|info| info.thread_agents());
     let page: host::ThreadsPage = client.send(
         &host::Request::list_threads_page(None, Some(THREADS_READ), None, false)
-            .with_pin_fields(pins),
+            .with_thread_fields(pins, agents),
     )?;
     let mut rows = match host::workspace::view(client) {
         Ok(view) => rows_of(view),
@@ -354,7 +355,7 @@ pub fn read(client: &Client) -> Result<Answer, host::Error> {
     rows.thread_pins = pins;
     rows.threads = page.threads;
     if pins {
-        read_older_pins(client, &mut rows.threads, page.next_cursor)?;
+        read_older_pins(client, &mut rows.threads, page.next_cursor, agents)?;
     }
     let automations = host::automations::list(client)?.map(|list| list.len());
     // The version is a detail of the row, never a reason to call it off.
@@ -371,6 +372,7 @@ fn read_older_pins(
     client: &Client,
     threads: &mut Vec<ThreadSummary>,
     mut next: Option<String>,
+    agents: bool,
 ) -> Result<(), host::Error> {
     let mut cursors = BTreeSet::new();
     while let Some(cursor) = next {
@@ -379,8 +381,9 @@ fn read_older_pins(
                 "Pinned thread listing exceeded its pagination limit.".into(),
             ));
         }
-        let page: host::ThreadsPage = client
-            .send(&host::Request::older_pins_page(THREADS_READ, cursor).with_pin_fields(true))?;
+        let page: host::ThreadsPage = client.send(
+            &host::Request::older_pins_page(THREADS_READ, cursor).with_thread_fields(true, agents),
+        )?;
         crate::navigation::merge_threads(threads, page.threads).map_err(host::Error::Protocol)?;
         next = page.next_cursor;
     }

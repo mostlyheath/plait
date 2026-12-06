@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    agents::AgentStore,
     checkout_state::CheckoutCreationState,
     host::{ApprovalMode, ModelChoice, QueueMode, Request, Snapshot, Status, ThreadSummary},
     ownership::{CheckoutKey, HostKey, ReadStamp, ThreadKey},
@@ -21,6 +22,8 @@ pub struct HostConnection {
     pub has_checkout_identity: bool,
     pub has_build_cache: bool,
     pub has_thread_pins: bool,
+    pub has_thread_agents: bool,
+    agent_stores: HashMap<String, AgentStore>,
     pub connecting: bool,
     pub error: Option<String>,
     pub status: Option<Status>,
@@ -86,6 +89,33 @@ impl HostConnection {
     }
     pub fn set_threads(&mut self, threads: Vec<ThreadSummary>) {
         *self.threads_mut() = threads;
+        self.update_agent_counts();
+    }
+
+    pub fn merge_threads(&mut self, threads: Vec<ThreadSummary>) -> Result<(), String> {
+        crate::navigation::merge_threads(self.threads_mut(), threads)?;
+        self.update_agent_counts();
+        Ok(())
+    }
+
+    fn update_agent_counts(&mut self) {
+        if !self.has_thread_agents {
+            return;
+        }
+        for thread in &self.threads {
+            if let Some(summary) = thread.agents {
+                self.agent_stores
+                    .entry(thread.id.clone())
+                    .or_default()
+                    .summary = Some(summary);
+            } else if let Some(store) = self.agent_stores.get_mut(&thread.id) {
+                store.summary = None;
+            }
+        }
+    }
+
+    pub fn agents(&self, thread_id: &str) -> Option<&AgentStore> {
+        self.agent_stores.get(thread_id)
     }
     pub fn threads_revision(&self) -> u64 {
         self.threads_revision
@@ -264,6 +294,8 @@ impl HostState {
         self.connection.has_checkout_identity = false;
         self.connection.has_build_cache = false;
         self.connection.has_thread_pins = false;
+        self.connection.has_thread_agents = false;
+        self.connection.agent_stores.clear();
         self.connection.connecting = true;
         self.connection.error = None;
         if self.connection.saving {
@@ -370,9 +402,38 @@ impl HostState {
             thread.status = snapshot.status;
             thread.model = snapshot.model.clone();
         }
+        if self.connection.has_thread_agents {
+            self.connection
+                .agent_stores
+                .entry(snapshot.id.clone())
+                .or_default()
+                .apply(snapshot.agents.clone(), snapshot.agents_truncated);
+        }
         self.thread.live_preview_clipped = live_preview_clipped(&snapshot);
         self.thread.snapshot = Some(Arc::new(snapshot));
         true
+    }
+
+    pub fn apply_history_agents(
+        &mut self,
+        epoch: u64,
+        watch_epoch: u64,
+        thread_id: &str,
+        page: crate::history::PageAgents,
+    ) {
+        if self.connection.has_thread_agents && self.accepts_watch(epoch, watch_epoch, thread_id) {
+            let store = self
+                .connection
+                .agent_stores
+                .entry(thread_id.to_owned())
+                .or_default();
+            store.history_truncated = page.truncated;
+            if page.older {
+                store.prepend_page(page.agents);
+            } else {
+                store.merge(page.agents);
+            }
+        }
     }
 
     pub fn finish_save(&mut self, result: Result<ModelChoice, String>) {
@@ -793,6 +854,82 @@ mod tests {
             "pending_approval":null, "error":null, "truncated":false
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn agent_rows_and_counts_follow_accepted_reads_for_their_thread() {
+        use crate::{
+            agents::tests::agent,
+            history::{self, History},
+            host::{
+                HistoryPage,
+                agents::{AgentState, ThreadAgents},
+            },
+        };
+
+        let mut state = HostState::new("/repo".into());
+        state.connection.has_thread_agents = true;
+        let epoch = state.select(Some("a".into()));
+        let mut live = snapshot("a");
+        let mut summary = ThreadSummary::from(&live);
+        let counts = ThreadAgents {
+            running: 2,
+            commands: 1,
+            revision: 7,
+        };
+        summary.agents = Some(counts);
+        state.connection.set_threads(vec![summary.clone()]);
+        assert_eq!(state.connection.agents("a").unwrap().summary, Some(counts));
+        summary.agents.as_mut().unwrap().revision = 8;
+        state
+            .connection
+            .merge_threads(vec![summary.clone()])
+            .unwrap();
+
+        live.agents = vec![agent("live", "run", AgentState::Completed)];
+        live.agents_truncated = true;
+        assert!(state.apply_snapshot(0, epoch, live));
+        let page = || {
+            history::prepare_page(
+                HistoryPage {
+                    agents: vec![
+                        agent("older", "first", AgentState::Paused),
+                        agent("live", "run", AgentState::Running),
+                    ],
+                    agents_truncated: true,
+                    items: vec![],
+                    before: None,
+                },
+                Some("cursor".into()),
+                |_, _| unreachable!(),
+            )
+            .unwrap()
+        };
+        let batch = History::default().prepend(page());
+        state.apply_history_agents(0, epoch, "a", batch.clone());
+        let store = state.connection.agents("a").unwrap();
+        assert_eq!(store.summary, summary.agents);
+        assert!(store.snapshot_truncated && store.history_truncated);
+        assert_eq!(
+            store
+                .agents()
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            ["older", "live"]
+        );
+        assert_eq!(store.get("live").unwrap().state, AgentState::Completed);
+
+        let new_epoch = state.select(Some("b".into()));
+        state.apply_history_agents(0, epoch, "b", batch);
+        assert!(!state.apply_snapshot(0, epoch, snapshot("b")));
+        assert!(state.connection.agents("b").is_none());
+        assert!(state.apply_snapshot(0, new_epoch, snapshot("b")));
+        assert_eq!(state.connection.agents("a").unwrap().len(), 2);
+        assert!(state.connection.agents("b").unwrap().is_empty());
+        state.reconnect();
+        assert!(state.connection.agents("a").is_none());
+        assert!(!state.connection.has_thread_agents);
     }
 
     #[test]

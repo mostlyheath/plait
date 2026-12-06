@@ -161,7 +161,7 @@ impl Plait {
         let task = cx.background_executor().spawn(async move {
             let capabilities = if is_status {
                 Some(host::release::host_info(&client).ok().flatten().map_or(
-                    (false, false, false),
+                    (false, false, false, false),
                     |info| {
                         (
                             info.capabilities
@@ -169,6 +169,7 @@ impl Plait {
                                 .any(|c| c == "checkout_identity_v1"),
                             info.capabilities.iter().any(|c| c == "build_cache_v1"),
                             info.thread_pins(),
+                            info.thread_agents(),
                         )
                     },
                 ))
@@ -219,10 +220,11 @@ impl Plait {
                 {
                     return;
                 }
-                if let Some((checkout_identity, build_cache, pins)) = capabilities {
+                if let Some((checkout_identity, build_cache, pins, agents)) = capabilities {
                     this.host.connection.has_checkout_identity = checkout_identity;
                     this.host.connection.has_build_cache = build_cache;
                     this.host.connection.has_thread_pins = pins;
+                    this.host.connection.has_thread_agents = agents;
                 }
                 complete(this, result, window, cx);
                 this.sync_composer(cx);
