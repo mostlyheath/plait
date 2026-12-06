@@ -2196,6 +2196,13 @@ results and can be retried. Interrupted requests retain an uncertainty marker
 and return `undo_incomplete` instead of replaying possible effects. These
 markers and applied replies outlive the 30-day file-record retention.
 
+If the host cannot read or validate an Undo journal, it keeps the request ID
+reserved and reports `undo_incomplete` for an unresolved request. A later host
+restart can finish indexing the retained journal without restoring files again.
+The host commits both records, their changed paths, the target state, and the
+applied reply in one transaction. If the person has already redone a recovered
+Undo, finishing its journal preserves that Undo record’s `undone` state.
+
 Undo restores bytes, Git's executable bit, and symlink targets. It does not
 restore other permissions, extended attributes, hard-link relationships,
 empty-directory history, Git history, or effects outside the checkout. It is
