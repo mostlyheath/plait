@@ -1,0 +1,6 @@
+IETF RFC 6455, The WebSocket Protocol, sections 4.1 and 7.4.
+Ian Fette and Alexey Melnikov. Copyright (c) 2011 IETF Trust and the
+persons identified as the document authors. All rights reserved.
+Undici excerpts the protocol and status-code requirements in comments.
+https://www.rfc-editor.org/rfc/rfc6455
+https://trustee.ietf.org/license-info/IETF-TLP-4.htm

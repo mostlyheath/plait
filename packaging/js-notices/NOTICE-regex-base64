@@ -1,0 +1,5 @@
+Base64 validation pattern by Anders Tornblad, Stack Overflow, 24 October 2011.
+https://stackoverflow.com/a/7874175
+https://creativecommons.org/licenses/by-sa/3.0/
+Zod v3 and its schema converters reproduce the pattern. Zod v4 changes
+the groups and adds an explicit alternative for the empty string.

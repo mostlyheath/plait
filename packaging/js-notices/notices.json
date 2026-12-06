@@ -198,38 +198,121 @@
   "@smithy/types 4.18.0": [
     "js-notices/LICENSE-smithy-core"
   ],
+  "@stackoverflow/stacks 0.56.0": [
+    "js-notices/LICENSE-stacks"
+  ],
   "An Old Hope (Jesse Leite)": [
     "js-notices/LICENSE-an-old-hope"
+  ],
+  "Atelier Schemes (Bram de Haan)": [
+    "js-notices/LICENSE-atelier"
+  ],
+  "Atom One syntax themes": [
+    "js-notices/LICENSE-atom-one"
   ],
   "Base16 (Chris Kempson)": [
     "js-notices/LICENSE-base16-ocean"
   ],
+  "ColorBrewer theme and palette": [
+    "js-notices/LICENSE-color-brewer",
+    "js-notices/LICENSE-typescript"
+  ],
   "Community Scheme Wiki keyword list": [
     "js-notices/NOTICE-scheme-keywords"
+  ],
+  "Dracula (Éverton Ribeiro and Zeno Rocha)": [
+    "js-notices/LICENSE-dracula"
+  ],
+  "Emoji validation reference (Kevin Scott)": [
+    "js-notices/NOTICE-regex-emoji"
+  ],
+  "Gruvbox (Pavel Pertsev)": [
+    "js-notices/LICENSE-gruvbox"
+  ],
+  "HTML email validation pattern": [
+    "js-notices/NOTICE-regex-email",
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "Hopscotch (Jan T. Sott)": [
+    "js-notices/NOTICE-hopscotch"
+  ],
+  "IETF Set-Cookie parsing": [
+    "js-notices/NOTICE-ietf-cookies"
   ],
   "Jaen's mapOnSchema (Apache-2.0)": [
     "js-notices/LICENSE-aws-sdk-core"
   ],
+  "Kimbie (Jan T. Sott)": [
+    "js-notices/NOTICE-kimbie"
+  ],
+  "Lioshi VS Code theme": [
+    "js-notices/LICENSE-lioshi"
+  ],
+  "Model Context Protocol schema (35fa160)": [
+    "js-notices/LICENSE-mcp-schema"
+  ],
   "Monokai Sublime (noformnocontent)": [
     "js-notices/LICENSE-monokai-sublime"
+  ],
+  "Multipart form data (Andreu Botella)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "Night Owl (Sarah Drasner and Carl Baxter)": [
+    "js-notices/LICENSE-night-owl"
   ],
   "Node.js debuglog": [
     "js-notices/LICENSE-node"
   ],
+  "Nord (Arctic Ice Studio and Sven Greb)": [
+    "js-notices/LICENSE-nord"
+  ],
   "OpenTUI": [
     "js-notices/LICENSE-opentui-adaptation"
+  ],
+  "Paraíso (Jan T. Sott)": [
+    "js-notices/NOTICE-paraiso"
+  ],
+  "RFC 1034 DNS grammar": [
+    "js-notices/NOTICE-rfc1034"
+  ],
+  "RFC 2616 HTTP tokens": [
+    "js-notices/NOTICE-rfc2616"
   ],
   "RFC 3986 URI grammar": [
     "js-notices/NOTICE-rfc3986"
   ],
+  "RFC 6265 cookie grammar and RFC 7231 HTTP-date": [
+    "js-notices/LICENSE-ietf-code"
+  ],
+  "RFC 6455 WebSocket protocol": [
+    "js-notices/NOTICE-rfc6455"
+  ],
+  "RFC 7692 WebSocket compression grammar": [
+    "js-notices/LICENSE-ietf-code"
+  ],
   "ReadableStream async iterator (Mattias Buelens)": [
     "js-notices/NOTICE-readable-stream-iterator"
+  ],
+  "Regenerator global runtime installation": [
+    "js-notices/LICENSE-regenerator-runtime"
+  ],
+  "Regular Expressions Cookbook (Goyvaerts and Levithan)": [
+    "js-notices/NOTICE-regex-cookbook"
   ],
   "Solarized (Ethan Schoonover)": [
     "js-notices/LICENSE-solarized"
   ],
+  "Stack Overflow Base64 pattern (Anders Tornblad)": [
+    "js-notices/NOTICE-regex-base64"
+  ],
   "Stack Overflow datetime pattern (Brock Adams)": [
     "js-notices/NOTICE-zod-datetime"
+  ],
+  "Stack Overflow email pattern (John Rutherford)": [
+    "js-notices/NOTICE-regex-rutherford"
+  ],
+  "Stack Overflow sequence overlap (trincot)": [
+    "js-notices/NOTICE-regex-overlap"
   ],
   "Tomorrow Theme (Chris Kempson)": [
     "js-notices/LICENSE-tomorrow-theme"
@@ -237,19 +320,59 @@
   "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)": [
     "js-notices/LICENSE-tomorrow-highlightjs"
   ],
+  "URI validation (Jeff Roberson)": [
+    "js-notices/LICENSE-regex-uri"
+  ],
+  "UTF-8 check (Markus Kuhn)": [
+    "js-notices/NOTICE-utf8-check"
+  ],
   "W3C Referrer Policy and Secure Contexts": [
     "js-notices/NOTICE-w3c-referrer",
-    "js-notices/LICENSE-w3c-document-2015"
+    "js-notices/LICENSE-w3c-document-2015",
+    "js-notices/LICENSE-w3c-software-2015"
   ],
   "W3C Subresource Integrity": [
     "js-notices/NOTICE-w3c-sri",
     "js-notices/LICENSE-w3c-software-2023"
   ],
+  "WHATWG DOM (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG Encoding (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG Fetch (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
   "WHATWG Fetch Standard": [
     "js-notices/NOTICE-whatwg-fetch"
   ],
+  "WHATWG HTML (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG Infra (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG MIME Sniffing (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG Streams (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
   "WHATWG Streams reference implementation": [
     "js-notices/LICENSE-whatwg-streams-reference"
+  ],
+  "WHATWG URL (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG Web IDL (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG WebSockets (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
+  ],
+  "WHATWG XMLHttpRequest (source-code excerpts)": [
+    "js-notices/LICENSE-whatwg-source"
   ],
   "Windows argument escaping (qntm)": [
     "js-notices/NOTICE-qntm"
@@ -288,6 +411,9 @@
   "browser-resolve 2.0.0": [
     "js-notices/LICENSE-browser-resolve"
   ],
+  "color-convert (Heather Arthur)": [
+    "js-notices/LICENSE-color-convert"
+  ],
   "convert-source-map 2.0.0": [
     "js-notices/LICENSE-convert-source-map"
   ],
@@ -305,6 +431,9 @@
   ],
   "escape-string-regexp 5.0.0": [
     "js-notices/LICENSE-escape-string-regexp"
+  ],
+  "formdata-polyfill multipart encoder (Jimmy Wärting)": [
+    "js-notices/LICENSE-formdata-encoder"
   ],
   "gaxios 7.1.4": [
     "js-notices/LICENSE-gaxios"
@@ -330,14 +459,26 @@
   "highlight.js 11.9.0": [
     "macos/LICENSE-highlight.js"
   ],
+  "host-environment (JS-DevTools)": [
+    "js-notices/LICENSE-host-environment"
+  ],
   "httpx line decoder": [
     "js-notices/LICENSE-httpx"
   ],
   "import-meta-resolve 4.2.0": [
     "js-notices/LICENSE-import-meta-resolve"
   ],
+  "is-base64 (Miguel Mota)": [
+    "js-notices/LICENSE-is-base64"
+  ],
   "is-fs-case-sensitive 2.0.0": [
     "js-notices/LICENSE-resolve-pkg-maps"
+  ],
+  "is-my-json-valid (Mathias Buus)": [
+    "js-notices/LICENSE-is-my-json-valid"
+  ],
+  "jsen (Veli Pehlivanov)": [
+    "js-notices/LICENSE-jsen"
   ],
   "jsesc 3.1.0": [
     "js-notices/LICENSE-jsesc"
@@ -363,6 +504,9 @@
   "mlly 1.8.2": [
     "js-notices/LICENSE-mlly"
   ],
+  "nnfx (Jim Mason)": [
+    "js-notices/NOTICE-nnfx"
+  ],
   "partial-json-parser (indgov)": [
     "js-notices/LICENSE-partial-json-parser"
   ],
@@ -371,6 +515,9 @@
   ],
   "regenerator-runtime 0.14.1": [
     "js-notices/LICENSE-regenerator-runtime"
+  ],
+  "regex-weburl (Diego Perini)": [
+    "js-notices/LICENSE-regex-weburl"
   ],
   "resolve-pkg-maps 1.0.0": [
     "js-notices/LICENSE-resolve-pkg-maps"

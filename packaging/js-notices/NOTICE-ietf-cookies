@@ -1,0 +1,9 @@
+Undici excerpts the IETF Set-Cookie parsing algorithm, including the control
+character and name/value length checks. See draft-ietf-httpbis-rfc6265bis-10,
+HTTP State Management Mechanism, April 2022, L. Chen, S. Englehardt, M. West
+and J. Wilander. Copyright (c) 2022 IETF Trust and the document authors.
+https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-10
+Its comment on encoding cookie values quotes RFC 6265, section 4.1.1,
+A. Barth. Copyright (c) 2011 IETF Trust and the document author.
+https://www.rfc-editor.org/rfc/rfc6265#section-4.1.1
+https://trustee.ietf.org/license-info/

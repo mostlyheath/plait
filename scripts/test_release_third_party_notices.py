@@ -140,12 +140,21 @@ class NoticesTests(unittest.TestCase):
     def test_provenance_scan_includes_nested_packages_and_non_script_credits(self):
         vendor = self.package / "_vendor"
         vendor.mkdir()
-        (vendor / "theme.css").write_text("/* Adapted\nfrom an upstream theme */")
+        (vendor / "theme.css").write_text("/* Adapted\nfrom\n * https://example.org/theme */")
         relative = self.location.removeprefix("node_modules/") + "/_vendor"
         self.assertEqual(list(scan(self.runtime)), [
             [relative, "directory"],
-            [relative + "/theme.css", "Adapted\nfrom an upstream theme */"],
+            [relative + "/theme.css", "Adapted\nfrom\n * https://example.org/theme */"],
         ])
+
+    def test_provenance_scan_distinguishes_headers_from_manifest_metadata(self):
+        path = self.package / "style.css"
+        cues = ["License: MIT", "MIT License", "theme v1 | MIT", "CC BY-SA 4.0", "Copyright 2020 A. Author",
+                "Pulled from https://example.org/a", "Taken from https://example.org/b",
+                "An adaptation of a theme", "from https://example.org/c", "See https://example.org/d"]
+        path.write_text("\n".join("/* " + cue + " */" for cue in cues))
+        (self.package / "metadata.json").write_text('{"license": "MIT", "copyright": 2020}')
+        self.assertEqual([credit for _, credit in scan(self.runtime)], [cue + " */" for cue in cues])
 
     def test_sdk_notices_survive_source_pruning(self):
         packages = {}

@@ -1,0 +1,5 @@
+UTF-8 validation by Markus Kuhn, 30 March 2005, ported from C by ws.
+https://www.cl.cam.ac.uk/~mgk25/ucs/utf8_check.c
+The author's short-code license offers a choice including CC0 1.0.
+https://www.cl.cam.ac.uk/~mgk25/short-license.html
+https://creativecommons.org/publicdomain/zero/1.0/
