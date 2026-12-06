@@ -113,16 +113,46 @@ During a run:
 
 ### Agents started by Claude Code
 
-When the host reports an agent or a background command, its conversation
-row opens to the work the harness reported. Select the turn’s state line
-to list its agents. Selecting a list entry opens its loaded conversation
-row. The Working control in the header opens the same list while you are
-reading further back.
+Claude Code can start agents and leave commands running in the background.
+The agent views are read-only: Plait shows only what the harness reports, and
+does not start, steer, or stop an agent or a background command.
 
-The count on a thread card opens up to six agent lines. Plait remembers
-which cards you opened on this device. A hollow dot with “No end was
-reported” in its hover text means the harness did not report how the
-agent ended.
+- **At the call:** An agent’s row takes the place of the tool call that
+  started it. Select the row to read what the agent was asked, its latest
+  steps, and its result or the harness’s ending note. An agent started by
+  another agent appears under its parent. A finished turn folds these rows
+  with the rest of its work.
+- **The state line:** While agents run, the line reads `1 agent working` or
+  `N agents working`. With no agent running but background commands running,
+  it reads `1 command running` or `N commands running`. Select the line to
+  list the turn’s agents. Select an entry to open that agent in the `Agents`
+  tab. When the end of the conversation is out of view, the header’s
+  `Working` control gives the same words and list.
+- **The thread card:** While agents run, the card shows `1 agent` or
+  `N agents`. When it counts only background commands, it shows `1 command`
+  or `N commands`. A thread state word takes that place when there is one.
+  Select the count, or press Right Arrow on the focused card, to open up to
+  six agent lines, with `N more` when the host counted more. Left Arrow
+  closes the list. Plait remembers open cards for each machine on this
+  device.
+- **The `Agents` tab:** It follows History in the panel while the thread has
+  agents. It lists agents from all turns, newest turn first, with an agent
+  started by another under its parent. Select a row to read what it was
+  asked, its latest steps, and its result or ending note. A command shows
+  only its command line. **View → Show Agents** and the command palette open
+  the tab. It holds no transcript or command output.
+
+A still blue dot means starting or running, a coral dot means failed, and a
+hollow dot means paused or ended. `Failed`, `Stopped`, and `Paused` are the
+only state words. An agent whose end was not reported also has a hollow dot
+and no state word; its hover text says `No end was reported`. While an agent
+runs, its row can show its latest reported step. Once it has ended, the row
+can show the elapsed time the harness reported.
+
+An agent of another harness that Claude Code starts from a shell appears
+only as a command. When the command’s program is that harness’s own, the row
+shows that harness’s mark and name. Plait sees no steps, tokens, or model for
+it. A command wrapped in a script stays a command.
 
 ## Busy projects and the queue
 

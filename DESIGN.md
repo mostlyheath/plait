@@ -251,7 +251,7 @@ State mark and word, by thread state (`ThreadRowState`):
 
 More on a card (the branch of every thread, change totals, elapsed time,
 what the agent is doing) [needs agreement](#thread-summary-additions). The
-agents a thread starts are [planned](#on-the-threads-card--step-59).
+agents a thread starts are [built](#on-the-threads-card--built-step-59).
 
 ### Foot — Planned (step 14)
 
@@ -1074,7 +1074,7 @@ and creating with a first run are built; `starting from` is planned.
   still going after two minutes says so on the card. Retrying an attempt
   the host did not confirm keeps the wish; an edit is never offered it.
 
-## Agents — Planned (steps 59 and 60)
+## Agents — Built (steps 59 and 60)
 
 A harness can start agents of its own, and commands that keep running in
 the background. Today the adapters drop them: the parent's call sits with a
@@ -1130,7 +1130,7 @@ everywhere below:
 - **Accessible name.** The agent's name, task, and state in words, then
   what it is doing or how long it ran.
 
-### At the call — step 59
+### At the call — Built (step 59)
 
 An agent's row takes the place of the work row of the call that started it.
 It is a [work row](#work--built): 26 high, 12-point, one line, and its
@@ -1168,7 +1168,7 @@ height never changes.
 - A finished turn folds its agents' rows with the rest of its
   [work](#folded-work--planned-step-20).
 
-### The state line's list — step 59
+### The state line's list — Built (step 59)
 
 The conversation rows scroll away and the panel is closed by default, so
 the count and the list are also one step from where the eye already is.
@@ -1182,9 +1182,8 @@ the count and the list are also one step from where the eye already is.
   floating shadow: one row per agent of the turn, in the order they
   started, drawn as above, nested ones indented. The list goes away again
   and moves nothing.
-- Activating a row shows that agent: its row in the conversation, when it
-  is loaded, scrolled into view and opened. Once [step 60](#the-agents-tab--step-60) is built
-  it opens the panel on that agent.
+- Activating a row opens the panel's
+  [Agents tab](#the-agents-tab--built-step-60) on that agent.
 - When the end of the conversation is out of view, the header's `Working`
   pill carries the same words and opens the same list.
 - When something is still running after its turn ended, the state line
@@ -1193,7 +1192,7 @@ the count and the list are also one step from where the eye already is.
 - Keyboard: the state line is in the Tab order while it is a control;
   Return or Space opens the list, the arrows move in it, Escape closes it.
 
-### On the thread's card — step 59
+### On the thread's card — Built (step 59)
 
 - **The count.** While a thread has running agents, its
   [card](#thread-cards) says how many at the end of its first line: `3
@@ -1226,7 +1225,7 @@ the count and the list are also one step from where the eye already is.
   about its agents. The desktop asks the host for a thread's agents only
   while that thread's card is open.
 
-### The Agents tab — step 60
+### The Agents tab — Built (step 60)
 
 The [panel](#panel--planned-step-15) gains an `Agents` tab after History,
 listed only while the thread has an agent. The tab is a name with no count:
@@ -3157,7 +3156,7 @@ connected clients. The sidebar updates after the host confirms the change.
 Agreed on 2026-12-05 after a review of mockups, for
 [#353](https://github.com/mostlyheath/plait/issues/353); the owner confirmed
 D19 to D25 below the same day. These two steps
-draw [Agents](#agents--planned-steps-59-and-60). They follow
+draw [Agents](#agents--built-steps-59-and-60). They follow
 [How the steps are worked](#how-the-steps-are-worked) and its done list,
 except its last line: the host contract changes, as the
 [roadmap](docs/ROADMAP.md#harnesses-and-tools) agrees. The runtime, the
@@ -3180,9 +3179,9 @@ report.
 Views: Conversation, the header's `Working` pill, the sidebar's thread
 cards.
 
-- Build [At the call](#at-the-call--step-59),
-  [The state line's list](#the-state-lines-list--step-59), and
-  [On the thread's card](#on-the-threads-card--step-59), with the marks and
+- Build [At the call](#at-the-call--built-step-59),
+  [The state line's list](#the-state-lines-list--built-step-59), and
+  [On the thread's card](#on-the-threads-card--built-step-59), with the marks and
   words of [What an agent is drawn with](#what-an-agent-is-drawn-with).
 - State lives in `plait-client` with no GPUI: which row an agent takes,
   what each line says, the counts, and the opened card's lines, with tests
@@ -3217,7 +3216,7 @@ cards.
 
 Views: Panel.
 
-- Build [The Agents tab](#the-agents-tab--step-60), and add Show Agents to
+- Build [The Agents tab](#the-agents-tab--built-step-60), and add Show Agents to
   the View menu and the palette. Rows of the state line's list now open the
   panel on their agent.
 - **Scenes:** a running agent selected; a failed one selected; a command
