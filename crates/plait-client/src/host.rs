@@ -33,6 +33,21 @@ impl From<std::io::Error> for Error {
     }
 }
 
+fn unknown_operation_or_field(error: &Error) -> bool {
+    matches!(error, Error::Rejected(e) if e.code == "invalid_request"
+        && e.message == "Unknown operation or field."
+        && e.outcome.is_none() && e.retry_after_seconds.is_none())
+}
+
+/// Send only the initial write here. Preview 51 rejects its extra field before
+/// dispatch. A caller-supplied ID might already have a recorded outcome.
+fn with_fresh_operation_id<T>(send: impl Fn(Option<&str>) -> Result<T, Error>) -> Result<T, Error> {
+    match send(Some(&crate::host_state::request_id())) {
+        Err(e) if unknown_operation_or_field(&e) => send(None),
+        result => result,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope<T> {
