@@ -3,9 +3,10 @@
 **Status: planned.** Nothing on this page is built. The project owner decided
 on 2026-12-05 that the iPhone and iPad app is written in Swift and is a client
 of the same host protocol as the desktop. This page is the design for its
-first version. The parts under [Needs agreement](#needs-agreement) are
-decided before any app code merges, and the change to
-[`AGENTS.md`](../AGENTS.md) named there lands with that agreement.
+first version. On 2026-12-06 the owner agreed this page's place for the app (`apple/`) and
+the change to [`AGENTS.md`](../AGENTS.md). The other points under
+[Needs agreement](#needs-agreement) are decided before the code that depends
+on them merges.
 
 ## Why
 
@@ -92,6 +93,8 @@ Apple, which is a separate decision (see [Needs agreement](#needs-agreement)).
 
 ## Layout
 
+One app serves both iPhone and iPad.
+
 **iPad**, wide: the sidebar of projects and threads on the left and the
 thread on the right, as on the Mac. In Split View or Slide Over it becomes the
 iPhone layout. A hardware keyboard gets the desktop's
@@ -166,11 +169,6 @@ These are gates in CI once the app builds there, not targets:
 
 ## Needs agreement
 
-- The change to `AGENTS.md`. Proposed wording for its second line: "The
-  desktop is Rust + GPUI. The iPhone and iPad app is Swift + SwiftUI, under
-  `apple/`, with no Rust. TypeScript is for the runtime sidecar and probes."
-- `apple/` as the app's place in this repository, rather than its own
-  repository.
 - The three touch rules, in Stillwater first.
 - Notifications: whether a host sends them through a push service, which
   service, and what a notification may say. A notification leaves the tailnet,
