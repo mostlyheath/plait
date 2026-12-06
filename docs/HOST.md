@@ -3719,3 +3719,262 @@ These additive operations are versionless and do not change protocol versions 1â
 - `{"op":"drain_for_update"}` returns `{"draining":true,"active_runs":N}`. Running and approval-waiting threads count as active. New work returns `busy` while accepted work, Stop, approvals, reads and watches continue. Repeating the request is safe.
 - `{"op":"cancel_drain"}` returns `{"draining":false}` and wakes the checkout queue. Drain state is in memory and does not survive a host restart.
 - While draining, a retried request that would admit work also returns `busy`, even if an earlier attempt was already accepted; after the update the same request ID returns its saved result as usual, so a client retries after `busy` rather than treating it as a refusal of the original.
+
+## The plait command
+
+**Status: planned; needs agreement and independent review before code that
+depends on it merges.** Nothing in this section is built. It is the first of
+the host primitives in [The craft lane and the chore lane](CRAFT.md). A first
+independent review (GPT-6.2 Astra, high, via Codex) shaped this version.
+
+`plait` is a command-line client of the host socket. A person or a script uses
+it to do what the desktop does today, with the same operations, request IDs,
+and receipts. A run uses it to read. It adds no operation to the host and no
+authority beyond the socket's.
+
+### Packaging and finding the host
+
+- A new crate, `crates/plait-cli`, builds a binary from `plait-client` and
+  `plait-protocol`, with no GPUI dependency. The desktop crate's binary is
+  already named `plait`, so in the workspace the command's binary is
+  `plait-cli`; packages install it as `bin/plait`. *Needs agreement:* this,
+  or renaming the desktop's binary.
+- Every host package ships `bin/plait` beside `bin/plait-host`. On Linux, the
+  installer and the host's own update both link `~/.local/bin/plait` to the
+  same release as `~/.local/bin/plait-host`, and move both links together.
+  On the Mac, a palette command, **Install the plait command**, links it into
+  `~/.local/bin`; nothing is installed without that action (agreed
+  2026-12-06).
+- The socket is the first of: `--socket PATH`, `PLAIT_SOCKET`,
+  `$PLAIT_HOST_STORE/host.sock`, then the default store's `host.sock`. A path
+  from a flag or variable must be absolute. Every path gets the desktop's
+  ownership, mode, and peer-UID checks through one shared constructor in
+  `plait-client`.
+- It reaches only the host on its own machine. For another machine, run it
+  there, for example `ssh MACHINE plait threads`. There is no bridge mode.
+
+### Versions
+
+The command negotiates as the desktop does: it reads the host's protocol
+range from `host_info`. On a host without `host_info` it sends `status` with
+each protocol version it knows, highest first, and omits the version only on
+the last attempt, as the desktop does. Each command then has its own minimum:
+
+| Needs | Commands |
+| --- | --- |
+| Version 1 | `status`, `threads` for one checkout, `show`, `watch`, `send`, `stop`, `new` with a model |
+| Version 3 | `threads --all`, `send --queue`, `new --thinking` |
+| Version 4 | `new --harness`, `--mode` |
+| Probe | `automations` and `automation ...`: these operations take no protocol version; an `invalid_request` from `list_automations` means the host has none |
+
+A host below a command's minimum makes it exit with code 5, naming what is
+missing. At version 1, `submit` takes no approval field and the host uses
+`ask`.
+
+### Commands
+
+| Command | Host operations | Notes |
+| --- | --- | --- |
+| `plait status` | `host_info`, `status` | Release, protocol range, default model |
+| `plait threads [--checkout PATH] [--all]` | `list_threads` | Defaults to the checkout containing the working directory |
+| `plait show [THREAD]` | `watch` | Reads the first reply, then closes the connection |
+| `plait watch [THREAD]` | `watch` | Prints each snapshot until interrupted; `--json` only |
+| `plait new [--checkout PATH] [--harness ID] [--model PROVIDER/MODEL] [--mode ID] [--thinking LEVEL]` | `status`, `create_thread` | Never starts a run, as in the desktop |
+| `plait send THREAD [TEXT \| -] [--queue]` | `submit` | `-` reads the message from standard input |
+| `plait stop THREAD` | `stop` | |
+| `plait automations` | `list_automations` | |
+| `plait automation show ID` | `get_automation` | |
+| `plait automation run ID [--click-id ID]` | `run_automation_now` | |
+
+`new` resolves the default model before it sends, as the desktop does: from
+`status` for Pi; for Codex and Claude Code, the harness's first model in the
+`harnesses` catalog. The desktop's recent-model memory belongs to a device and
+is not used. It always sends the model it chose, so that a retry carries the same input even if the default changes
+in between.
+
+`send --queue` is the version 3 follow-up: it waits behind the run in that
+thread (see [Messages during a run](#messages-during-a-run)).
+
+Not in the first version, and each needs its own agreement before it is added:
+answering approvals, Git writes, provider keys and sign-in, command policy,
+Linear writes, creating or editing automations, and `send --wait`. Waiting for
+the result of one message needs the snapshot to name the request that started
+its turn, which it does not; without that, a wait could report a turn that
+another client started.
+
+### Approvals and modes
+
+A message from the command asks for `ask` approval, the same field the desktop
+sends. That field governs Pi's calls. Codex and Claude Code follow the
+thread's selected mode instead (see [Codex](#codex) and
+[Claude Code](#claude-code)), whatever the message asked for. In Codex
+`full_access` or Claude Code `bypass` the harness is asked not to prompt, but
+the harness decides: Plait shows any approval request it still sends. A receipt does not say which mode a run used, and a
+mode can change after a message is accepted, so the command does not claim one;
+`plait show` reports the thread's current mode.
+
+### Runs and the command
+
+Inside a run (when `PLAIT_RUN` is set), the first version of the command
+only reads: `status`, `threads`, `show`, `watch`, and `automations`. `new`,
+`send`, `stop`, and `automation run` exit with code 6 and say that a run cannot
+start or stop work yet.
+
+This is a rule of the command, not a security boundary. The host authenticates
+a user, not a program: any process running as the person, including a run, can
+connect to the socket and send what the desktop sends. So the host cannot say
+that a person, rather than a program, sent a message, and the run context
+never claims it. Letting runs start work in other threads, and labeling the
+work they start, is decided with [siblings](CRAFT.md#the-core) and the
+[thread graph](THREAD-GRAPH.md).
+
+### How a run knows it is in Plait
+
+Today every harness gets one block of text from the host at the start of a run,
+headed "Plait run context (host supplied)": the working directory, branch, base
+commit, the kind of checkout, and the rules for working in it. Claude Code gets
+it appended to its system prompt and `CLAUDE_AGENT_SDK_CLIENT_APP=plait` in
+its environment; Codex gets it as developer instructions and sees the client
+name `plait`; Pi gets it in its instructions. The block never says what Plait
+is or which thread the run is, and no variable reliably tells a script that it
+runs in Plait.
+
+Three additions, the same for every harness:
+
+**Words.** The block gains a short opening and a few facts:
+
+- One sentence on what Plait is: a host that runs agents for a person, who
+  reads the conversation in the Plait app, perhaps on another machine.
+- The thread ID, the machine's name, the harness, and the Plait release.
+- How calls are approved: for Pi, the run's approval, `ask` or `auto`; for
+  Codex and Claude Code, the thread's selected mode as the harness names it, with its
+  one-line description from the catalog. The block does not summarize what a
+  mode allows; each harness decides that.
+- For Pi, the command policy: `trusted` or `sandboxed`. Codex and Claude
+  Code commands follow their own modes, not this policy.
+- What started the run: `message` or `automation NAME`. This is which host
+  operation started it, not who is watching. For an automation, the block says
+  that no one may be watching, so finish without waiting on an answer and end
+  with a summary of what was done. Later starts, such as a chore run, are added
+  here.
+- How to ask the person: today, in the reply; once waits exist, with the
+  harness's own question tool.
+- When `plait` is on the run's `PATH`: one line saying so, and that
+  `plait --help` lists what it can do.
+
+The block stays under 2 KiB and states facts only. *Needs measurement:*
+whether facts that change from run to run, such as the base commit, should
+move out of the system prompt so a harness's prompt cache lasts the whole
+thread.
+
+**Environment.** These are set for each command a run executes, sandboxed or
+not:
+
+| Variable | Value |
+| --- | --- |
+| `PLAIT_RUN` | `1` |
+| `PLAIT_THREAD_ID` | The run's thread |
+| `PLAIT_SOCKET` | The host socket's path |
+| `PLAIT_STARTED_BY` | `message` or `automation` |
+| `PLAIT_RELEASE` | The host's release, or empty for an untagged build |
+
+They are a fixed list, added after every other source. Today only three host
+variables are removed from the login-shell environment a trusted command gets;
+the command's environment drops every `PLAIT_` variable from the login shell
+and from the host's own environment first, then adds these. The host's
+private variables, such as descriptor numbers, never reach a child.
+
+Per-thread values need a per-thread place to go. Pi's commands and Claude
+Code's processes are started per run, so the host sets them there. Codex may
+serve several threads from one app-server process, so its process environment
+cannot carry a thread ID. Agreed for the first version (2026-12-06): Codex commands get only the values every Codex thread shares:
+`PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears only
+in the words. A later version may find a per-thread route in Codex's
+thread parameters. Because every process the Codex app-server starts belongs to a
+run, `PLAIT_RUN` is still true for each of them.
+
+**The skill.** How to use the command is taught by a planned skill, not by
+the block. The block says only that the command exists.
+
+### Output
+
+By default the command prints short lines for a person. With `--json` it
+prints the host's reply line verbatim, `{"ok":true,"result":...}` or
+`{"ok":false,"error":...}`, one per line; `watch` prints the first reply and
+then each `{"event":"snapshot",...}` line as the host sends it.
+The exit code is the same either way. Messages for a person go to standard
+error.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | `internal` |
+| 2 | Usage error, `invalid_request`, or a message over the request limit |
+| 3 | `not_found` or `checkout_missing` |
+| 4 | `busy`, `conflict`, or `resource_exhausted` |
+| 5 | Host not reachable, not owned by this user, or older than the command needs |
+| 6 | `permission_denied`, or a command a run may not use |
+| 7 | Outcome unknown |
+| 8 | `model_unavailable` |
+
+### Unknown outcomes
+
+Once a request that changes something has been sent, any failure to read a
+whole, valid reply is code 7, never code 1. So are `internal` and any code the
+command does not know: the host can replace a reply that was too large with
+`internal` after the change was made. With code 7 the command prints
+what is needed to find out what happened:
+
+- `new` and `send`: the request ID and the exact command line to repeat it,
+  including the model `new` chose. Repeating it with `--request-id ID` returns
+  the original receipt. The command never retries with a fresh ID.
+- `automation run`: the click ID. Repeating with `--click-id ID` returns what
+  the host recorded for that click: its claim, `pending` while work is
+  outstanding, or its receipt. Whether the click joined a scheduled run is
+  known only from that reply.
+- A repeat cannot find the original when what it named is gone: a checkout
+  removed or replaced before a repeated `new`, or an automation deleted before
+  a repeated `automation run`. The host resolves those before it looks up the
+  request, so it returns an error, or for a replaced checkout possibly the
+  saved receipt. The command then says that the first attempt's outcome is
+  still unknown, keeps code 7, and does not guess from the thread list.
+- `stop`: the thread, and a suggestion to run `plait show THREAD`. Stop has no
+  request ID, and repeating it could stop a run that started after the first
+  Stop, so the command never repeats it.
+
+During a drain for an update, a repeated `new` or `send` returns `busy` (code
+4) even when the first attempt was accepted; repeat it after the update. A
+repeated `automation run` may return its saved receipt instead.
+
+The command checks a message's size before sending it, so a message too large
+for the 64 KiB request limit fails with code 2 and is never sent.
+
+### Authority
+
+The socket is owner-only and checks the peer's user ID. Any process running as
+the person can already connect to it, so this command gives an agent nothing
+it could not do with a few lines of code. Under the Trusted command policy an
+agent already acts with the person's authority. When a Pi command runs in the
+macOS sandbox, the sandbox denies the connection; the command exits with code
+5 and says that Plait cannot be reached from the sandbox. Codex's and Claude
+Code's own sandboxes are theirs, and the command makes no claim about them.
+
+### Speed
+
+On a running host with 100 threads, `plait status` and `plait threads` finish
+within 50 ms of starting, measured from process start to exit. The command
+does no work at startup beyond reading its arguments and environment.
+
+### Tests
+
+- Argument parsing, including `-` for standard input and the size check.
+- The mapping from each host error code to its exit code.
+- A reply lost or malformed after sending gives code 7 and the repeat line;
+  repeating returns the original receipt, against a test host.
+- Version negotiation: a host without `host_info`, a host below a command's
+  minimum, and a host without automations.
+- Inside a run of each harness, Codex included, `new`, `send`, `stop`, and
+  `automation run` exit with code 6.
+- For each harness, a command a run executes sees exactly the listed
+  `PLAIT_` variables, a login-shell `PLAIT_` value never reaches it, and the
+  run context block stays under 2 KiB.
