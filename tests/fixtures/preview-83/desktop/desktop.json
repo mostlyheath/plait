@@ -1,0 +1,57 @@
+{
+  "navigation": {
+    "opened": [],
+    "hidden": [],
+    "observed": {},
+    "unread": [],
+    "mute_notifications": false,
+    "worktrees": {}
+  },
+  "device_id": "fixture-device",
+  "imported_workspaces": [],
+  "machines": [
+    {
+      "id": "local",
+      "name": "This Mac",
+      "transport": {
+        "type": "local"
+      }
+    },
+    {
+      "id": "18eec2f033f20121-2-0",
+      "name": "Build machine",
+      "transport": {
+        "type": "tailnet",
+        "host": "build.example",
+        "port": 4242
+      }
+    }
+  ],
+  "selected_machine": "local",
+  "jump_target": "threads",
+  "ask_before_actions": true,
+  "hide_changed_files": false,
+  "sidebar_width": 284,
+  "panel_width": null,
+  "favorite_models": [],
+  "recent_models": [],
+  "default_thinking": null,
+  "keymap": {},
+  "appearance": "system",
+  "thread_tabs": "show",
+  "light_theme": null,
+  "dark_theme": null,
+  "interface_font": "plex",
+  "code_font": null,
+  "code_size": null,
+  "turns": "bubbles",
+  "fold_earlier_turns": null,
+  "fold_finished_work": null,
+  "default_harness": "pi",
+  "open_files_with": {
+    "with": "system"
+  },
+  "open_terminals_with": {
+    "with": "terminal"
+  }
+}

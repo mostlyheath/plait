@@ -26,6 +26,8 @@ PROSE = ("*.md", "docs/*", "LICENSE")
 UNSHIPPED = PROSE + (
     ".github/*",
     "runtime/test/*",
+    "crates/plait-client/tests/preview_83.rs",
+    "tests/fixtures/preview-83/*",
     "scripts/acceptance/*",
     "scripts/acceptance-macos.sh",
     "scripts/bench-*.sh",
