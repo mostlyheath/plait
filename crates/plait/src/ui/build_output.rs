@@ -159,10 +159,22 @@ impl Plait {
         paths.push(value);
         self.request_build_setting(Some(paths), false, cx);
     }
-    pub(super) fn build_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn build_settings(&self, cx: &mut Context<Self>) -> Div {
         let enabled = self.build_output.info.is_some()
             && !self.build_output.busy
             && self.host.connection.connected;
+        let refresh = button("build-refresh", "Refresh")
+            .disabled(self.build_output.busy || !self.host.connection.connected)
+            .tooltip(|_, cx| {
+                cx.new(|_| {
+                    TextTooltip(
+                        "Read the host's approved list, look for suggestions in project manifests, and refresh the build seed now; an unchanged source is not cloned again."
+                            .into(),
+                    )
+                })
+                .into()
+            })
+            .on_activate(cx, |this, _, cx| this.request_build_setting(None, true, cx));
         let mut content = column().gap_2().min_w_0();
         if let Some(info) = &self.build_output.info {
             if info.policy.paths.is_empty() {
@@ -178,7 +190,7 @@ impl Plait {
             for (i, path) in info.policy.paths.iter().enumerate() {
                 let path = path.clone();
                 let value = path.clone();
-                content = content.child(row().gap_2().flex_wrap()
+                content = content.child(row().justify_between().gap_2().flex_wrap()
                     .child(tag(("build-path", i), path, colors().subtle))
                     .child(button(("build-remove", i), "Remove").disabled(!enabled)
                         .tooltip(|_, cx| cx.new(|_| TextTooltip("Stop treating this directory as build output. Existing output stays; it will block worktree removal until approved again or removed manually.".into())).into())
@@ -193,7 +205,7 @@ impl Plait {
                 .enumerate()
             {
                 let value = path.clone();
-                content = content.child(row().gap_2().flex_wrap()
+                content = content.child(row().justify_between().gap_2().flex_wrap()
                     .child(tag(("build-suggestion", i), format!("Suggested · {path}"), colors().subtle))
                     .child(button(("build-approve", i), "Approve").disabled(!enabled)
                         .tooltip(|_, cx| cx.new(|_| TextTooltip("Approve this ignored directory for copy-on-write cloning and removal with its worktree. A manifest only suggests it; nothing is approved automatically.".into())).into())
@@ -210,12 +222,22 @@ impl Plait {
                     .tooltip(|_, cx| cx.new(|_| TextTooltip("Approve one relative, ignored directory of reproducible build output. Its contents go with a removed worktree. Python environments are refused; caches with absolute paths should be recreated.".into())).into())
                     .on_activate(cx, move |this, _, cx| this.approve_build_directory(field.read(cx).text().trim().to_owned(), cx))));
         }
-        content = content.when(self.build_output.busy, |el| el.child(tag("build-loading", "Checking", colors().muted)))
-            .when_some(self.build_output.note.clone(), |el, note| el.child(tag("build-note", note, colors().amber)))
-            .child(button("build-refresh", "Refresh").disabled(self.build_output.busy || !self.host.connection.connected)
-                .tooltip(|_, cx| cx.new(|_| TextTooltip("Read the host's approved list, look for suggestions in project manifests, and refresh the build seed now; an unchanged source is not cloned again.".into())).into())
-                .on_activate(cx, |this, _, cx| this.request_build_setting(None, true, cx)));
-        settings::setting("Build output", "Approved directories can give new worktrees a warm start. Shared blocks are not reclaimable space.", content).into_any_element()
+        content = content
+            .when(self.build_output.busy, |el| {
+                el.child(tag("build-loading", "Checking", colors().muted))
+            })
+            .when_some(self.build_output.note.clone(), |el, note| {
+                el.child(tag("build-note", note, colors().amber).line_height(px(18.)))
+            });
+        column()
+            .gap_3()
+            .min_w_0()
+            .child(settings::card_setting(
+                "Build output",
+                "Approved directories can give new worktrees a warm start. Shared blocks are not reclaimable space.",
+                refresh,
+            ))
+            .child(content)
     }
     pub(super) fn finish_build_watch(&mut self, request: &str, generation: u64) {
         if self.build_output.generations.get(request) != Some(&generation) {

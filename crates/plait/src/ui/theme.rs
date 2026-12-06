@@ -670,6 +670,13 @@ pub fn dot(color: u32) -> Div {
         .bg(rgb(color))
 }
 
+pub fn pin_icon() -> Svg {
+    icon("pin")
+        .size(px(12.))
+        .flex_shrink_0()
+        .text_color(rgb(colors().subtle))
+}
+
 pub fn icon(name: &'static str) -> Svg {
     svg()
         .path(name)
@@ -846,6 +853,9 @@ impl AssetSource for Assets {
             }
             "eye" => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M1.8 8S4.1 4 8 4s6.2 4 6.2 4-2.3 4-6.2 4S1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.8"/></g></svg>"#
+            }
+            "pin" => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g transform="rotate(32 8 8)" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><path d="M5.4 2.5h5.2l-.9 1.8v3l1.8 2H4.5l1.8-2v-3zM8 9.6v4"/></g></svg>"#
             }
             "clock" => {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2.2 1.4"/></g></svg>"#

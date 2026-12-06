@@ -51,6 +51,7 @@ pub struct Reading {
 /// projects and threads as it last answered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rows {
+    pub thread_pins: bool,
     /// The host's own identity. `None` from a host too old to have a
     /// workspace, which lists its threads and nothing else.
     pub host: Option<workspace::HostIdentity>,
@@ -213,6 +214,41 @@ impl MachineLinks {
         self.entries.get(id)?.rows.as_ref()
     }
 
+    pub fn pin_target(&self, machine: &MachineId, thread: &str) -> Option<(u64, Transport, bool)> {
+        let entry = self.entries.get(machine)?;
+        let rows = entry.rows.as_ref()?;
+        if !rows.thread_pins || !matches!(entry.report, Report::Reachable(_)) {
+            return None;
+        }
+        let row = rows
+            .threads
+            .iter()
+            .find(|row| row.id == thread && row.archived != Some(true))?;
+        Some((entry.epoch, entry.transport.clone(), !row.pinned))
+    }
+
+    /// Restart polling after a write so an in-flight read cannot replace its reply.
+    pub fn confirm_pin(
+        &mut self,
+        machine: &MachineId,
+        epoch: u64,
+        snapshot: &host::Snapshot,
+    ) -> Option<u64> {
+        let entry = self.entries.get_mut(machine).filter(|e| e.epoch == epoch)?;
+        let thread = entry
+            .rows
+            .as_mut()?
+            .threads
+            .iter_mut()
+            .find(|t| t.id == snapshot.id && t.checkout == snapshot.checkout)?;
+        thread.pinned = snapshot.pinned;
+        thread.pinned_at = snapshot.pinned_at;
+        self.revision += 1;
+        self.epochs += 1;
+        entry.epoch = self.epochs;
+        Some(entry.epoch)
+    }
+
     /// The rows kept for `id` as the sidebar lists them, under the name the
     /// person gave the machine. `online` is whether its last read answered.
     pub fn listed<'a>(&'a self, id: &'a MachineId, name: &'a str) -> Option<Listed<'a>> {
@@ -300,28 +336,29 @@ pub fn counts(
 }
 
 /// Reads one machine's host over `client`: its threads, its workspace, its
-/// automations, and its version. Four short requests; call it on a
+/// automations, and its version. Older pins are fetched in pages. Call it on a
 /// background executor. A host too old to have a workspace or automations
 /// answers the rest, and counts and lists nothing for what it lacks.
 pub fn read(client: &Client) -> Result<Answer, host::Error> {
-    let page: host::ThreadsPage = client.send(&host::Request::list_threads_page(
-        None,
-        Some(THREADS_READ),
-        None,
-        false,
-    ))?;
+    let info = host::release::host_info(client).ok().flatten();
+    let pins = info.as_ref().is_some_and(|info| info.thread_pins());
+    let page: host::ThreadsPage = client.send(
+        &host::Request::list_threads_page(None, Some(THREADS_READ), None, false)
+            .with_pin_fields(pins),
+    )?;
     let mut rows = match host::workspace::view(client) {
         Ok(view) => rows_of(view),
         Err(error) if host::workspace::needs_host_update(&error) => Rows::default(),
         Err(error) => return Err(error),
     };
+    rows.thread_pins = pins;
     rows.threads = page.threads;
+    if pins {
+        read_older_pins(client, &mut rows.threads, page.next_cursor)?;
+    }
     let automations = host::automations::list(client)?.map(|list| list.len());
     // The version is a detail of the row, never a reason to call it off.
-    let host_version = host::release::host_info(client)
-        .ok()
-        .flatten()
-        .and_then(|info| info.release);
+    let host_version = info.and_then(|info| info.release);
     let reading = Reading {
         counts: counts(&rows.threads, &rows.unread, automations),
         host_version,
@@ -329,9 +366,31 @@ pub fn read(client: &Client) -> Result<Answer, host::Error> {
     Ok(Answer { reading, rows })
 }
 
+/// Other machines usually list their newest page. Keep older pinned rows visible too.
+fn read_older_pins(
+    client: &Client,
+    threads: &mut Vec<ThreadSummary>,
+    mut next: Option<String>,
+) -> Result<(), host::Error> {
+    let mut cursors = BTreeSet::new();
+    while let Some(cursor) = next {
+        if !cursors.insert(cursor.clone()) || threads.len() >= 20_000 {
+            return Err(host::Error::Protocol(
+                "Pinned thread listing exceeded its pagination limit.".into(),
+            ));
+        }
+        let page: host::ThreadsPage = client
+            .send(&host::Request::older_pins_page(THREADS_READ, cursor).with_pin_fields(true))?;
+        crate::navigation::merge_threads(threads, page.threads).map_err(host::Error::Protocol)?;
+        next = page.next_cursor;
+    }
+    Ok(())
+}
+
 /// What a host's workspace lists, without its threads.
 fn rows_of(view: workspace::View) -> Rows {
     Rows {
+        thread_pins: false,
         host: Some(view.host),
         projects: view.projects,
         worktrees: view
@@ -667,10 +726,10 @@ mod tests {
         assert_eq!(
             *asked.lock().unwrap(),
             [
+                "host_info",
                 "list_threads",
                 "workspace_view",
-                "list_automations",
-                "host_info"
+                "list_automations"
             ]
         );
         assert_eq!(
@@ -706,6 +765,36 @@ mod tests {
                 need_you: 1,
                 automations: None,
             }
+        );
+    }
+
+    #[test]
+    fn a_confirmed_remote_pin_survives_a_stale_poll() {
+        let machine = id("build");
+        let transport = tailnet(7744);
+        let mut links = MachineLinks::default();
+        let epoch = links.sync([(&machine, &transport)])[0].2;
+        let mut rows = rows(Some("host"), "/repo", &[("thread", 1)]);
+        links.record(&machine, epoch, Ok(listing(rows.clone())));
+        assert!(links.pin_target(&machine, "thread").is_none());
+        rows.thread_pins = true;
+        links.record(&machine, epoch, Ok(listing(rows.clone())));
+        assert_eq!(
+            links.pin_target(&machine, "thread"),
+            Some((epoch, transport.clone(), true))
+        );
+        let snapshot = host::Snapshot {
+            id: "thread".into(),
+            checkout: "/repo".into(),
+            pinned: true,
+            pinned_at: Some(3),
+            ..Default::default()
+        };
+        let next = links.confirm_pin(&machine, epoch, &snapshot).unwrap();
+        assert!(links.record(&machine, epoch, Ok(listing(rows))).is_none());
+        assert_eq!(
+            links.pin_target(&machine, "thread"),
+            Some((next, transport, false))
         );
     }
 

@@ -516,7 +516,7 @@ export class Runtime {
             build_id = typeof metadata.build_id === 'string' ? metadata.build_id : null;
           }
         } catch { /* Development hosts have no packaged metadata. */ }
-        return { schema: 1, release, build_id, protocol_min: PROTOCOL_VERSIONS[0], protocol_max: PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1], capabilities: ['drain_v1', 'checkout_identity_v1', 'project_fingerprint_v1', 'guarded_discard_v1', 'build_cache_v1'], storage_schema: 1 };
+        return { schema: 1, release, build_id, protocol_min: PROTOCOL_VERSIONS[0], protocol_max: PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1], capabilities: ['drain_v1', 'checkout_identity_v1', 'project_fingerprint_v1', 'guarded_discard_v1', 'build_cache_v1', 'thread_pins_v1'], storage_schema: 1 };
       }
       if (op === 'drain_for_update') {
         this.draining = true;
@@ -548,10 +548,10 @@ export class Runtime {
     if (queueOperation(input)) return this.checkoutQueue(input);
     const stored = op === 'stored_thread' && (this.graph || this.automations);
     const request = validate(stored ? { ...input as object, op: 'watch' } : input);
-    const protocol = version(request);
+    const protocol = op === 'pin_thread' ? 7 : version(request);
     const result = stored ? { thread: this.snapshot(String(request.thread_id)) } : await this.dispatch(request, protocol, expectedCheckout, folderOnly);
     // Every snapshot leaves through the negotiated wire shape.
-    if (result && typeof result === 'object' && 'thread' in result) return { ...result, thread: view({ ...(result.thread as Snapshot), image_input: this.imageInput(result.thread as Snapshot), records_revision: this.records.revision((result.thread as Snapshot).id) }, protocol) };
+    if (result && typeof result === 'object' && 'thread' in result) return { ...result, thread: view({ ...(result.thread as Snapshot), image_input: this.imageInput(result.thread as Snapshot), records_revision: this.records.revision((result.thread as Snapshot).id) }, protocol, op === 'pin_thread' || request.include_pins === true) };
     return result;
   }
   private async dispatch(request: ReturnType<typeof validate>, protocol: Protocol, expectedCheckout?: FileIdentity, folderOnly = false): Promise<unknown> {
@@ -569,13 +569,13 @@ export class Runtime {
         }
         const root = request.checkout === undefined ? undefined : await checkout(String(request.checkout));
         if (root) await verifyExpectedIdentity(root, request.identity);
-        const page = this.store.summaries({ checkout: root, limit: Number(request.limit ?? 100), cursor: request.cursor as string | undefined, archived: request.archived === true });
-        return { ...page, threads: page.threads.map(summary => summaryView(summary, protocol)) };
+        const page = this.store.summaries({ checkout: root, limit: Number(request.limit ?? 100), cursor: request.cursor as string | undefined, archived: request.archived === true, pinnedOnly: request.pinned_only === true });
+        return { ...page, threads: page.threads.map(summary => summaryView(summary, protocol, request.include_pins === true)) };
       }
       // The host repeats this read after each summary change and sends what differs.
       case 'watch_threads': {
-        const threads = this.store.summaries({ limit: 200, archived: request.archived === true }).threads;
-        return { threads: threads.map(summary => summaryView(summary, protocol)) };
+        const threads = this.store.summaries({ limit: 200, archived: request.archived === true, watchPins: request.include_pins === true }).threads;
+        return { threads: threads.map(summary => summaryView(summary, protocol, request.include_pins === true)) };
       }
       case 'create_thread': {
         const { root, vcs } = await projectKind(String(request.checkout));
@@ -705,6 +705,13 @@ export class Runtime {
         if (!title) fail('invalid_request', 'title must contain visible text.');
         snapshot.title = title; snapshot.renamed = true;
         this.save(snapshot);
+        return { thread: snapshot };
+      }
+      case 'pin_thread': {
+        const snapshot = this.snapshot(String(request.thread_id));
+        const pinned = request.pinned === true;
+        if (pinned && snapshot.archived) fail('conflict', 'Unarchive the thread before pinning it.');
+        this.notify(snapshot.id, this.store.save(snapshot, 0, pinned));
         return { thread: snapshot };
       }
       case 'archive_thread': {

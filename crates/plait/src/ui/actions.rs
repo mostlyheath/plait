@@ -161,6 +161,7 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("git.next_file", "Next Changed File", "View", Some("alt-down"), Item, || Box::new(NextFile)),
     entry("git.previous_file", "Previous Changed File", "View", Some("alt-up"), Item, || Box::new(PreviousFile)),
     entry("thread.rename", "Rename Thread…", "Thread", Some("cmd-alt-r"), Item, || Box::new(RenameThread)),
+    entry("thread.pin", "Pin or Unpin Thread", "Thread", Some("cmd-shift-p"), Place::Palette, || Box::new(PinThread)),
     entry("thread.archive", "Archive or Unarchive Thread", "Thread", Some("cmd-alt-a"), Item, || Box::new(ArchiveThread)),
     entry("thread.show_archived", "Show or Hide Archived Threads", "Thread", None, Item, || Box::new(ToggleArchived)),
     entry("thread.filter", "Find a Thread", "Thread", None, Item, || Box::new(FilterThreads)),

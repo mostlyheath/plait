@@ -1,4 +1,4 @@
-//! A project's settings → Your Pi agent: what the person's Pi setup offers
+//! A project's settings → Pi agent: what the person's Pi setup offers
 //! threads in the open checkout, read from the host with the same discovery a
 //! run makes.
 //!
@@ -194,6 +194,54 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{:.1} KB", bytes as f64 / 1024.)
     }
+}
+
+fn count_label(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+/// One-line summary for the folded Skills and prompt templates row, or `None` when both are empty.
+fn lists_summary(skills: usize, templates: usize) -> Option<String> {
+    match (skills, templates) {
+        (0, 0) => None,
+        (skills, 0) => Some(count_label(skills, "skill", "skills")),
+        (0, templates) => Some(count_label(templates, "template", "templates")),
+        (skills, templates) => Some(format!(
+            "{} · {}",
+            count_label(skills, "skill", "skills"),
+            count_label(templates, "template", "templates"),
+        )),
+    }
+}
+
+/// Summary button and chevron that opens a folded list inside the Pi agent card.
+fn fold_toggle(
+    id: &'static str,
+    title: &'static str,
+    summary: String,
+    open: bool,
+    toggle_state: impl Fn(&mut Plait) + 'static,
+    cx: &mut Context<Plait>,
+) -> Control {
+    button(id, "")
+        .aria_label(format!("{title}: {summary}"))
+        .aria_expanded(open)
+        .gap(px(6.))
+        .px(px(8.))
+        .child(summary)
+        .child(
+            icon(if open { "down" } else { "right" })
+                .size(px(11.))
+                .text_color(rgb(colors().muted)),
+        )
+        .on_activate(cx, move |this, _, cx| {
+            toggle_state(this);
+            cx.notify();
+        })
 }
 
 impl AgentView {
@@ -485,97 +533,207 @@ impl Plait {
 
     pub(super) fn agent_settings(&self, cx: &mut Context<Self>) -> Div {
         let state = self.project_agent();
-        let mut page = settings::section("Your Pi agent").child(tag(
-            "agent-intro",
-            "What threads here are offered: skills, prompt templates, instructions, and MCP servers from your Pi setup. Skills and templates follow Pi's settings.",
-            colors().subtle,
-        ));
-        // Refresh is a palette entry. The page offers it only after a read
-        // failed.
-        if let Some(note) = &state.note {
-            page = page
-                .child(tag("agent-setup-note", note.clone(), colors().amber).line_height(px(16.)))
-                .child(
-                    row().child(
-                        toned_button("agent-refresh", "Refresh", Tone::Filled)
-                            .disabled(!self.host.connection.connected)
-                            .when(self.host.connection.connected, |el| {
-                                el.on_activate(cx, |this, _, cx| this.refresh_project_agent(cx))
-                            }),
-                    ),
-                );
-        }
-        let Some(view) = state.view.as_ref() else {
-            let page = page.when(state.note.is_none(), |el| {
-                el.child(tag(
-                    "agent-setup-status",
-                    if self.host.connection.connected {
-                        "Reading your agent setup…"
-                    } else {
-                        "Connect the host to read your agent setup."
-                    },
-                    colors().subtle,
-                ))
+        let can_refresh = self.host.connection.connected && !state.busy;
+        let refresh = toned_button("agent-refresh", "Refresh", Tone::Filled)
+            .disabled(!can_refresh)
+            .when(can_refresh, |el| {
+                el.on_activate(cx, |this, _, cx| this.refresh_project_agent(cx))
             });
-            return page;
+        let status = if state.busy {
+            Some("Reading your agent setup…")
+        } else if state.view.is_none() && state.note.is_none() {
+            Some(if self.host.connection.connected {
+                "Reading your agent setup…"
+            } else {
+                "Connect the host to read your agent setup."
+            })
+        } else {
+            None
         };
-        if !view.trusted {
-            page = page.child(tag(
-                "agent-setup-untrusted",
-                "Skills and templates inside this project load only when its commands are trusted, above.",
-                colors().subtle,
-            ).line_height(px(16.)));
+        let header = column()
+            .gap_2()
+            .child(settings::card_setting(
+                "Your Pi setup",
+                "What threads here are offered: skills, prompt templates, instructions, and MCP servers from your Pi setup. Skills and templates follow Pi's settings.",
+                refresh,
+            ))
+            .when_some(status, |el, text| {
+                el.child(tag("agent-setup-status", text, colors().subtle))
+            })
+            .when_some(state.note.clone(), |el, note| {
+                el.child(tag("agent-setup-note", note, colors().amber).line_height(px(16.)))
+            })
+            .when(
+                state.view.as_ref().is_some_and(|view| !view.trusted),
+                |el| {
+                    el.child(
+                        tag(
+                            "agent-setup-untrusted",
+                            "Skills and templates inside this project load only when its commands are trusted, above.",
+                            colors().subtle,
+                        )
+                        .line_height(px(16.)),
+                    )
+                },
+            );
+        let mut card_rows = vec![header];
+        if let Some(view) = state.view.as_ref() {
+            card_rows.push(self.agent_instructions_row(view.instructions.as_ref(), cx));
+            card_rows.push(self.agent_mcp_row(&view.mcp_servers, cx));
+            card_rows.push(self.agent_lists_row(&view.skills, &view.templates, cx));
+            if !view.problems.is_empty() {
+                card_rows.push(self.agent_problems_row(&view.problems, cx));
+            }
         }
-        column()
-            .gap_4()
-            .child(page)
-            .when(!view.mcp_servers.is_empty(), |el| {
-                el.child(self.mcp_settings(&view.mcp_servers, cx))
-            })
-            .when(!view.problems.is_empty(), |el| {
-                el.child(self.list("Problems", "agent-problems", &view.problems, "", cx))
-            })
+        settings::card_section("Pi agent").child(settings::card(card_rows))
     }
 
-    /// Instructions, skills, and prompt templates: Project settings'
-    /// Advanced section holds them. `None` until the setup has been read.
-    pub(super) fn agent_lists(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let view = self.project_agent().view.as_ref()?;
-        let instructions = match &view.instructions {
-            Some(row) => self.rows(std::slice::from_ref(row), true, cx),
-            None => column().child(tag(
-                "agent-instructions-empty",
-                "No AGENTS.md or CLAUDE.md in the Pi agent folder.",
-                colors().subtle,
-            )),
+    fn agent_instructions_row(&self, instructions: Option<&Row>, cx: &mut Context<Self>) -> Div {
+        let Some(item) = instructions else {
+            return column()
+                .gap(px(1.))
+                .child(settings::setting_name("Instructions"))
+                .child(tag(
+                    "agent-instructions-empty",
+                    "No AGENTS.md or CLAUDE.md in the Pi agent folder.",
+                    colors().subtle,
+                ));
         };
-        Some(
-            column()
+        let open = item.folder.clone();
+        let mut meta = row().gap_2().min_w_0();
+        if !item.path.is_empty() {
+            meta = meta.child(tag("agent-row-path", item.path.clone(), colors().subtle).truncate());
+        }
+        if !item.detail.is_empty() {
+            meta = meta.child(
+                tag("agent-row-detail", item.detail.clone(), colors().subtle).flex_shrink_0(),
+            );
+        }
+        div().child(
+            row()
+                .id(ElementId::Name(item.key.clone()))
+                .group("agent-row")
+                .justify_between()
                 .gap_4()
-                .child(settings::section("Instructions").child(instructions))
-                .child(self.list(
-                    "Skills",
-                    "agent-skills",
-                    &view.skills,
-                    "No skills found.",
-                    cx,
-                ))
-                .child(self.list(
-                    "Prompt templates",
-                    "agent-templates",
-                    &view.templates,
-                    "No prompt templates found.",
-                    cx,
-                )),
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.))
+                        .child(settings::setting_name("Instructions"))
+                        .child(meta),
+                )
+                .when_some(open, |el, folder| {
+                    el.child(
+                        // Keeps its place; only its opacity changes.
+                        toned_button("agent-row-open", "Open folder", Tone::Ghost)
+                            .flex_shrink_0()
+                            .opacity(0.)
+                            .group_hover("agent-row", |s| s.opacity(1.))
+                            .focus_visible(|s| focused_control(s).opacity(1.))
+                            .on_activate(cx, move |_, _, cx| cx.open_with_system(&folder)),
+                    )
+                }),
         )
     }
 
-    fn mcp_settings(&self, servers: &[McpRow], cx: &mut Context<Self>) -> Div {
-        let mut section = settings::section("MCP servers").child(tag(
-            "mcp-intro",
-            "Pi finds tools on demand. Each server stops when the run ends.",
-            colors().subtle,
-        ));
+    fn agent_mcp_row(&self, servers: &[McpRow], cx: &mut Context<Self>) -> Div {
+        let intro = "Pi finds tools on demand. Each server stops when the run ends.";
+        if servers.is_empty() {
+            return settings::card_setting(
+                "MCP servers",
+                intro,
+                tag("mcp-empty", "None", colors().subtle),
+            );
+        }
+        let open = self.settings_project_mcp;
+        let toggle = fold_toggle(
+            "mcp-servers-toggle",
+            "MCP servers",
+            count_label(servers.len(), "server", "servers"),
+            open,
+            move |this| this.settings_project_mcp = !open,
+            cx,
+        );
+        column()
+            .gap_3()
+            .child(settings::card_setting("MCP servers", intro, toggle))
+            .when(open, |el| el.child(self.mcp_rows(servers, cx)))
+    }
+
+    fn agent_lists_row(&self, skills: &[Row], templates: &[Row], cx: &mut Context<Self>) -> Div {
+        let Some(summary) = lists_summary(skills.len(), templates.len()) else {
+            return settings::card_setting(
+                "Skills and prompt templates",
+                "No skills or prompt templates found.",
+                tag("agent-lists-empty", "None", colors().subtle),
+            );
+        };
+        let open = self.settings_project_skills;
+        let toggle = fold_toggle(
+            "agent-lists-toggle",
+            "Skills and prompt templates",
+            summary,
+            open,
+            move |this| this.settings_project_skills = !open,
+            cx,
+        );
+        column()
+            .gap_3()
+            .child(settings::card_setting(
+                "Skills and prompt templates",
+                "Skills and templates follow Pi's settings.",
+                toggle,
+            ))
+            .when(open, |el| {
+                el.child(
+                    column()
+                        .gap_3()
+                        .when(!skills.is_empty(), |el| {
+                            el.child(self.sublist("Skills", "agent-skills", skills, cx))
+                        })
+                        .when(!templates.is_empty(), |el| {
+                            el.child(self.sublist(
+                                "Prompt templates",
+                                "agent-templates",
+                                templates,
+                                cx,
+                            ))
+                        }),
+                )
+            })
+    }
+
+    fn agent_problems_row(&self, problems: &[Row], cx: &mut Context<Self>) -> Div {
+        let all = self.project_agent().expanded || problems.len() <= FOLDED;
+        let shown = if all { problems } else { &problems[..FOLDED] };
+        column()
+            .gap_2()
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(dot(colors().amber))
+                    .child(settings::setting_name("Problems")),
+            )
+            .child(self.rows(shown, cx))
+            .when(!all, |el| {
+                el.child(
+                    row().child(
+                        button(
+                            ("agent-problems", usize::MAX),
+                            format!("Show all {}", problems.len()),
+                        )
+                        .on_activate(cx, |this, _, cx| {
+                            this.project_agent_mut().expanded = true;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+    }
+
+    fn mcp_rows(&self, servers: &[McpRow], cx: &mut Context<Self>) -> Div {
+        let mut list = column().gap_1();
         let all = self.project_agent().expanded || servers.len() <= FOLDED;
         for (index, server) in servers
             .iter()
@@ -594,7 +752,7 @@ impl Plait {
                         self.host.connection.epoch,
                         self.settings_checkout().to_owned(),
                     ));
-            section = section.child(
+            list = list.child(
                 row()
                     .id(("mcp-server", index))
                     .min_w_0()
@@ -643,8 +801,8 @@ impl Plait {
                     ),
             );
         }
-        section.when(!all, |el| {
-            el.child(
+        list.when(!all, |el| {
+            el.child(row().child(
                 button("mcp-show-all", format!("Show all {}", servers.len())).on_activate(
                     cx,
                     |this, _, cx| {
@@ -652,31 +810,31 @@ impl Plait {
                         cx.notify();
                     },
                 ),
-            )
+            ))
         })
     }
 
-    fn list(
+    fn sublist(
         &self,
         title: &'static str,
         id: &'static str,
         rows: &[Row],
-        empty: &'static str,
         cx: &mut Context<Self>,
     ) -> Div {
         let all = self.project_agent().expanded || rows.len() <= FOLDED;
         let shown = if all { rows } else { &rows[..FOLDED] };
-        settings::section(title)
-            .when(rows.is_empty(), |el| {
-                el.child(tag(
-                    (ElementId::from("agent-empty"), SharedString::from(id)),
-                    empty,
-                    colors().subtle,
-                ))
-            })
-            .child(self.rows(shown, false, cx))
+        column()
+            .gap_2()
+            .child(section_label(
+                (
+                    ElementId::from("agent-list-heading"),
+                    SharedString::from(id),
+                ),
+                title,
+            ))
+            .child(self.rows(shown, cx))
             .when(!all, |el| {
-                el.child(div().child(
+                el.child(row().child(
                     button((id, usize::MAX), format!("Show all {}", rows.len())).on_activate(
                         cx,
                         |this, _, cx| {
@@ -688,14 +846,14 @@ impl Plait {
             })
     }
 
-    fn rows(&self, rows: &[Row], quiet: bool, cx: &mut Context<Self>) -> Div {
+    fn rows(&self, rows: &[Row], cx: &mut Context<Self>) -> Div {
         let mut list = column().gap_3();
         for item in rows {
             let open = item.folder.clone();
             let mut text = column().flex_1().min_w_0().gap(px(4.)).child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(if quiet { colors().muted } else { colors().text }))
+                    .text_color(rgb(colors().text))
                     .child(a11y_text("agent-row-title", item.title.clone())),
             );
             if !item.detail.is_empty() {
@@ -778,5 +936,18 @@ mod tests {
         );
         assert_eq!(second[1].key, keys[0]);
         assert_eq!(second[2].key, keys[2]);
+    }
+
+    #[core::prelude::v1::test]
+    fn fold_summaries_pluralize_counts_and_skip_zeroes() {
+        assert_eq!(count_label(1, "server", "servers"), "1 server");
+        assert_eq!(count_label(2, "server", "servers"), "2 servers");
+        assert_eq!(lists_summary(0, 0), None);
+        assert_eq!(lists_summary(1, 0).as_deref(), Some("1 skill"));
+        assert_eq!(lists_summary(0, 2).as_deref(), Some("2 templates"));
+        assert_eq!(
+            lists_summary(5, 2).as_deref(),
+            Some("5 skills · 2 templates")
+        );
     }
 }

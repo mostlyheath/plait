@@ -75,6 +75,7 @@ fn validate_created_checkout(line: &[u8], expected: &std::path::Path) -> Result<
 #[derive(Clone)]
 pub struct Client {
     transport: Transport,
+    include_pins: bool,
 }
 #[derive(Clone)]
 enum Transport {
@@ -95,6 +96,11 @@ enum Transport {
     Unavailable(String),
 }
 impl Client {
+    pub fn with_pin_fields(mut self, supported: bool) -> Self {
+        self.include_pins = supported;
+        self
+    }
+
     #[cfg(feature = "local-host")]
     pub fn from_environment() -> Result<Self, Error> {
         let path = if let Some(path) = std::env::var_os("PLAIT_HOST_STORE") {
@@ -111,6 +117,7 @@ impl Client {
             ));
         }
         Ok(Self {
+            include_pins: false,
             transport: Transport::Local(path),
         })
     }
@@ -121,6 +128,7 @@ impl Client {
     #[cfg(feature = "local-host")]
     pub fn local_or_unavailable() -> Self {
         Self::from_environment().unwrap_or_else(|error| Self {
+            include_pins: false,
             transport: Transport::Unavailable(error.to_string()),
         })
     }
@@ -129,6 +137,7 @@ impl Client {
     #[cfg(all(test, feature = "local-host"))]
     pub(crate) fn at_socket(path: PathBuf) -> Self {
         Self {
+            include_pins: false,
             transport: Transport::Local(path),
         }
     }
@@ -139,6 +148,7 @@ impl Client {
         handler: impl Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
     ) -> Self {
         Self {
+            include_pins: false,
             transport: Transport::TestReads(std::sync::Arc::new(handler)),
         }
     }
@@ -148,12 +158,14 @@ impl Client {
     #[cfg(feature = "test-host")]
     pub fn with_test_git_host(host: Option<PathBuf>, git: PathBuf) -> Self {
         Self {
+            include_pins: false,
             transport: Transport::TestHost { host, git },
         }
     }
 
     pub fn over_link(link: std::sync::Arc<crate::remote::link::Link>) -> Self {
         Self {
+            include_pins: false,
             transport: Transport::Link(link),
         }
     }
@@ -210,7 +222,7 @@ impl Client {
     }
 
     fn connect(&self, request: &Request) -> Result<Frames, Error> {
-        let bytes = serde_json::to_vec(request)
+        let bytes = serde_json::to_vec(&request.with_pin_fields(self.include_pins))
             .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
         if bytes.len() + 1 > REQUEST_LIMIT {
             return Err(Error::Protocol(
@@ -528,6 +540,7 @@ mod tests {
             socket.write_all(b"{\"ok\":true,\"result\":{\"protocol_version\":1,\"default_model\":null,\"models\":[]}}\n").unwrap();
         });
         let client = Client {
+            include_pins: false,
             transport: Transport::Local(path.clone()),
         };
         let reply: Status = client
@@ -580,6 +593,7 @@ mod tests {
         });
         (
             Client {
+                include_pins: false,
                 transport: Transport::Local(path),
             },
             server,

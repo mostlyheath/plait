@@ -141,29 +141,33 @@ impl Plait {
         }
     }
 
-    /// The machine at the start of the message box's settings row. In a
-    /// thread it is a label; a draft with several machines uses its picker
-    /// instead. The glyph stays when the row is tight.
-    pub(super) fn message_machine_label(&self, glyph_only: bool) -> impl IntoElement {
+    /// A non-interactive machine badge: glyph and name on the machine's tint fill
+    /// (or the hover fill when untinted). Shared by the message box and the
+    /// project settings header, each with its own element ID.
+    fn machine_name_label(
+        &self,
+        id: &'static str,
+        height: f32,
+        text_size: f32,
+        glyph_only: bool,
+        tip: String,
+    ) -> Control {
         let name = self.machine_name();
         let summary = self.machine_summary();
         let tint = self.machine_tint();
-        let tip = format!("{summary}. The machine for this thread.");
         div()
-            .id("message-box-machine")
+            .id(id)
             .role(Role::Label)
             .aria_label(format!("Machine: {summary}"))
             .flex()
             .items_center()
             .gap(px(4.))
-            .h(px(24.))
+            .h(px(height))
             .px(px(6.))
-            // Give up the name before the model and thinking controls shrink.
-            .flex_shrink(8.)
             .min_w_0()
             .rounded(px(ITEM_CORNER))
             .bg(rgba(machine_fill(tint)))
-            .text_size(px(12.))
+            .text_size(px(text_size))
             .text_color(rgb(colors().text))
             .child(
                 icon("machine")
@@ -181,6 +185,36 @@ impl Plait {
             })
             .tooltip(move |_, cx| cx.new(|_| thread_controls::TextTooltip(tip.clone())).into())
             .audited()
+    }
+
+    /// The machine at the start of the message box's settings row. In a
+    /// thread it is a label; a draft with several machines uses its picker
+    /// instead. The glyph stays when the row is tight.
+    pub(super) fn message_machine_label(&self, glyph_only: bool) -> impl IntoElement {
+        let summary = self.machine_summary();
+        self.machine_name_label(
+            "message-box-machine",
+            24.,
+            12.,
+            glyph_only,
+            format!("{summary}. The machine for this thread."),
+        )
+        // Give up the name before the model and thinking controls shrink.
+        .flex_shrink(8.)
+    }
+
+    /// The machine a project's settings belong to, beside the project name.
+    pub(super) fn project_machine_label(&self) -> impl IntoElement {
+        let summary = self.machine_summary();
+        self.machine_name_label(
+            "project-settings-machine",
+            CHIP_HEIGHT,
+            LABEL_SIZE,
+            false,
+            format!("{summary}. The machine this project is on."),
+        )
+        .flex_shrink_0()
+        .max_w(px(MACHINE_CAP))
     }
 
     /// The window's machine, drawn before the project so it is read first.

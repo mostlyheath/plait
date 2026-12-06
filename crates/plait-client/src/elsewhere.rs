@@ -263,6 +263,7 @@ fn shown_rows(rows: &Rows) -> (Rows, Preferences) {
         .map(|project| project.path.as_path())
         .collect();
     let shown = Rows {
+        thread_pins: rows.thread_pins,
         host: rows.host.clone(),
         projects: rows
             .projects

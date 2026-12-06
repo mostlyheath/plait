@@ -505,13 +505,7 @@ mod tests {
             socket.write_all(b"\n").unwrap();
             line
         });
-        (
-            crate::host::Client {
-                transport: crate::host::Transport::Local(path),
-            },
-            server,
-            directory,
-        )
+        (crate::host::Client::at_socket(path), server, directory)
     }
 
     #[test]
@@ -609,11 +603,9 @@ mod tests {
     #[test]
     fn a_failed_send_never_repeats_the_secret() {
         // No host: the socket path does not exist.
-        let client = crate::host::Client {
-            transport: crate::host::Transport::Local(
-                plait_test_support::socket_temp_dir().join("plait-no-such-host/host.sock"),
-            ),
-        };
+        let client = crate::host::Client::at_socket(
+            plait_test_support::socket_temp_dir().join("plait-no-such-host/host.sock"),
+        );
         let request = Request::SetProviderKey {
             provider: "openrouter".into(),
             key: secret(KEY),

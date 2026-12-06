@@ -91,7 +91,7 @@ impl Plait {
 
     /// One link: read, record, wait, and again, until the record says the
     /// link is no longer wanted.
-    fn run_machine_link(
+    pub(super) fn run_machine_link(
         &mut self,
         id: MachineId,
         transport: Transport,

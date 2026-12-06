@@ -401,6 +401,8 @@ fn threads(checkout: &Path, current: ThreadStatus) -> Vec<ThreadSummary> {
         created_at: Some(now - 86_400_000),
         updated_at: Some(now - minutes * 60_000),
         archived: Some(false),
+        pinned: false,
+        pinned_at: None,
         pending_approval: Some(status == ThreadStatus::AwaitingApproval),
         harness: None,
     };
