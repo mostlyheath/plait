@@ -107,22 +107,61 @@ The milestones are worked in this order, and the core's primitives in this
 order inside the first:
 
 1. **Core.** The `plait` command for today's operations; then waits, with
-   approvals moved onto them and questions as the second kind; anchors;
-   runs, evidence, and checks; machine facts and devices; siblings, with the
-   thread graph.
+   approvals moved onto them and questions as the second kind; runs,
+   evidence, and checks; anchors; machine facts and devices; siblings, with
+   the thread graph.
 2. **Chore lane.** Its look is decided first, then issue-triggered runs, the
    review view, and writing results back to Linear.
-3. **Craft.** Questions for each harness, Point and say, the extension
-   switches, Takes, and Taste.
-4. **Hardware and docs extension.** Boards, Guides, Numbers, and Demo ready.
+3. **Checked work.** Questions for each harness, the extension switches,
+   Guides, Numbers, Taste, and Point and say.
+4. **Comparing tries.** Takes, then Boards and Demo ready.
+
+Checks and evidence come before siblings, and Guides and Numbers before Takes,
+because checking work is where agents need the most help and where Plait can
+do what others do not (decided 2026-12-06; see [Direction](#direction-for-2027)).
 
 Words and marks the features need (`take`, `Answer`, `Changed`, `Ready`,
 `Not ready`, `device`, and a figure older than its facts shown in sand) are
 proposed for Stillwater before any view uses them.
 
+## Direction for 2027
+
+Recorded on 2026-12-06. This is the reasoning behind the order above, not a
+plan of its own; each part still needs its own design and agreement.
+
+Models are becoming interchangeable, and the harness around them (tools,
+permissions, memory, checks, and the loop that runs them) is where the
+differences are. Agents can also produce far more than a person can check, so
+checking is the limit on how much they help, and the work that matters most
+is the hardest to check. Plait's aim is to be **the harness for work that has
+to be right**: precise, undoable, and with evidence for what it claims,
+including on real hardware.
+
+- **Checks and evidence are the harness.** A turn record, a check's result,
+  and a figure linked to the run that measured it are how a person trusts
+  work without rereading all of it. They come first.
+- **The person teaches the harness.** Plait learns from what the person
+  decides, such as a repeated decline offered as a principle (Taste), not
+  from changes it makes to itself unseen.
+- **Choosing the engine.** Plait does not run models, but it can send each
+  piece of work to the right one, for example chores to a local model and
+  craft work to a frontier model. A harness that keeps a small model to its
+  scope, budget, and checks is what makes it dependable. *To explore.*
+- **Plait's harness for other clients.** Plait connects to agents through the
+  [Agent Client Protocol](ACP.md). It could also offer its own harness the
+  same way, so an editor or a CI job runs work with Plait's records, checks,
+  and undo. *To explore.*
+- **Harnesses for a field.** An extension is a harness fitted to one kind of
+  work. Hardware and docs is the first.
+- **Defaults match the claim.** A harness for work that has to be right does
+  not start a new thread with no approvals. Today Codex threads start in
+  `full_access` and Claude Code threads in `auto` (see [Host contract](HOST.md#codex));
+  changing that needs agreement.
+
 ## Needs agreement
 
 - Each primitive's host contract.
+- The default mode for Codex and Claude Code threads.
 - The chore lane's look: a review list or ordinary sidebar cards; how an issue
   enters the lane; how a person moves one out of it.
 - Writing a chore run's result back to Linear. Today nothing writes to Linear
