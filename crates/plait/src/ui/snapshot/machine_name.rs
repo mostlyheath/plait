@@ -4,6 +4,7 @@ use plait_client::preferences::ThreadTabs;
 
 const LONG_MODEL: &str = "forecast-observation-reasoning-large-preview-2026";
 
+#[cfg(debug_assertions)]
 fn machine_nodes(h: &mut Harness) -> (Option<String>, Option<String>) {
     let frame = h.draw_a11y();
     let label = |id: &str| {

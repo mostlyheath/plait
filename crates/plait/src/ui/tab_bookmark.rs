@@ -57,6 +57,9 @@ impl Plait {
                     plait_client::folding::DisplayRow::Slot(slot) => {
                         transcript::resolve(s, *slot).map(row_key)
                     }
+                    plait_client::folding::DisplayRow::Agent { agent, .. } => {
+                        Some(format!("agent:{}", agent.id))
+                    }
                     plait_client::folding::DisplayRow::FoldedTurn { id, .. } => {
                         Some(format!("message:{id}"))
                     }
@@ -83,6 +86,11 @@ impl Plait {
                         .and_then(|s| match w.live_layout.rows.get(top.item_ix)? {
                             plait_client::folding::DisplayRow::Slot(slot) => {
                                 transcript::resolve(s, *slot)
+                                    .and_then(plait_client::history::Key::row)
+                            }
+                            plait_client::folding::DisplayRow::Agent { .. } => {
+                                let raw = w.live_layout.raw_index(top.item_ix);
+                                transcript::resolve(s, w.live_layout.slots[raw])
                                     .and_then(plait_client::history::Key::row)
                             }
                             plait_client::folding::DisplayRow::FoldedTurn { id, .. } => {
@@ -362,7 +370,7 @@ impl Plait {
         self.restore_ready_bookmarks(cx);
     }
 
-    fn install_view_locations(&mut self, bookmark: ThreadBookmark, cx: &mut Context<Self>) {
+    fn install_view_locations(&mut self, mut bookmark: ThreadBookmark, cx: &mut Context<Self>) {
         self.restore_find_bookmark(FindIn::Conversation, &bookmark.conversation.find, cx);
         let root = self.file_root();
         let path = bookmark.files.path.as_ref().map(Into::into);
@@ -377,6 +385,10 @@ impl Plait {
         self.workspace.file_viewer.reveal = Some(bookmark.files.line as usize);
         self.workspace.changed_patch = Default::default();
         self.workspace.restore_pending = [true; 4];
+        if self.workspace.agents.reveal.is_some() {
+            bookmark.conversation.before = None;
+            self.workspace.restore_pending[0] = false;
+        }
         self.workspace.restore = Some(bookmark);
     }
 
@@ -517,7 +529,16 @@ impl Plait {
                     offset_millipoints,
                 } => {
                     let layout = &self.workspace.live_layout;
-                    if let Some(&raw) = layout.raw_index_by_key.get(row) {
+                    if let Some(item_ix) = row
+                        .strip_prefix("agent:")
+                        .and_then(|id| layout.row_of_agent.get(id))
+                    {
+                        self.workspace.live_scroll.scroll_to(ListOffset {
+                            item_ix: *item_ix,
+                            offset_in_item: pixels(*offset_millipoints),
+                        });
+                        self.workspace.restore_pending[0] = false;
+                    } else if let Some(&raw) = layout.raw_index_by_key.get(row) {
                         let item_ix = layout
                             .raw_index_of_row
                             .partition_point(|&start| start <= raw)

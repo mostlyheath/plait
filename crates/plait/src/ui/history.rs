@@ -98,6 +98,7 @@ impl Plait {
         self.workspace.cancelled = Default::default();
         self.workspace.file_viewer.retire_read();
         self.workspace.images = Default::default();
+        self.workspace.agents.pause();
         self.workspace.history.pause();
     }
 
@@ -214,6 +215,11 @@ impl Plait {
                 plait_client::folding::DisplayRow::Slot(slot) => {
                     transcript::resolve(s, *slot).and_then(Key::row)
                 }
+                plait_client::folding::DisplayRow::Agent { .. } => {
+                    let layout = &self.workspace.live_layout;
+                    let top = self.workspace.live_scroll.logical_scroll_top().item_ix;
+                    transcript::resolve(s, layout.slots[layout.raw_index(top)]).and_then(Key::row)
+                }
                 plait_client::folding::DisplayRow::FoldedTurn { id, .. } => {
                     Some(Key::Message(id.clone()))
                 }
@@ -315,6 +321,7 @@ impl Plait {
                 this.conversation_rows_changed(cx);
                 this.restore_ready_bookmarks(cx);
                 this.restore_tab_image(window, cx);
+                this.resume_card_reveal(window, cx);
                 if this.workspace.tab == super::Workspace::Conversation
                     && !this.settings_open
                     && window.is_window_active()
@@ -355,6 +362,7 @@ impl Plait {
         };
         let id = snapshot.id.clone();
         let epoch = self.host.connection.epoch;
+        let issued = self.host.connection.agent_read_stamp(&id);
         let watch_epoch = self.host.thread.watch_epoch;
         let before = match &load {
             Load::Older => match self.workspace.history.cache.older.clone() {
@@ -415,7 +423,7 @@ impl Plait {
                     Ok((cache, agents)) => {
                         if let Some(agents) = agents {
                             this.host
-                                .apply_history_agents(epoch, watch_epoch, &id, agents);
+                                .apply_history_agents(epoch, watch_epoch, &id, issued, agents);
                         }
                         if matches!(load, Load::Part(..)) {
                             this.clear_reading_selection();
@@ -423,6 +431,12 @@ impl Plait {
                         this.workspace.history.cache = cache;
                         this.workspace.history.revision += 1;
                         this.prepare_conversation(window, cx);
+                    }
+                    Err(_)
+                        if this.workspace.agents.reveal.is_some()
+                            && matches!(load, Load::Older | Load::Restore(Some(_))) =>
+                    {
+                        this.resume_card_reveal(window, cx);
                     }
                     Err(error) => {
                         this.workspace.history.error =
@@ -627,7 +641,8 @@ impl Plait {
                             Some(transcript::Row::Reasoning(m)) if m.id == id
                         )
                     }
-                    plait_client::folding::DisplayRow::FoldedTurn { .. } => false,
+                    plait_client::folding::DisplayRow::Agent { .. }
+                    | plait_client::folding::DisplayRow::FoldedTurn { .. } => false,
                 })
         {
             self.workspace.live_scroll.remeasure_items(index..index + 1);

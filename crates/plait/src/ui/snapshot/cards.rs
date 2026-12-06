@@ -230,7 +230,7 @@ fn hover(h: &mut Harness, position: Point<Pixels>) {
     }));
 }
 
-fn click(h: &mut Harness, position: Point<Pixels>, button: MouseButton) {
+pub(super) fn click(h: &mut Harness, position: Point<Pixels>, button: MouseButton) {
     h.pointer(PlatformInput::MouseDown(MouseDownEvent {
         button,
         position,

@@ -230,7 +230,7 @@ impl Plait {
         // Asking the host again would only delay the tab, and a newer tab
         // request meanwhile would drop it.
         if self.tabs.identity.verified && target.checkout().directory.is_some() {
-            self.request_tab(Intent::Open(target), window, cx);
+            self.request_tab(Intent::Open(target, None), window, cx);
         } else {
             self.open_tab_target(target, window, cx);
         }

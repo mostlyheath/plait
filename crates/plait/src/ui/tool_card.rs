@@ -73,7 +73,7 @@ fn frame() -> Div {
 }
 
 impl Plait {
-    fn group_open(&self, key: &str) -> bool {
+    pub(super) fn group_open(&self, key: &str) -> bool {
         let thread = self
             .host
             .thread
@@ -86,20 +86,31 @@ impl Plait {
 
     /// Whether a tool's details are on screen: opened, and not folded into a closed group.
     pub(super) fn tool_details_shown(&self, id: &str) -> bool {
-        let hidden = self
-            .workspace
+        let layout = &self.workspace.live_layout;
+        if !self.workspace.expanded_live_tools.contains(id) {
+            return false;
+        }
+        if let Some(&row) = layout.row_of_tool.get(id) {
+            if matches!(
+                layout.rows[row],
+                plait_client::folding::DisplayRow::Agent { .. }
+            ) || self.work_open_at(row) == Some(false)
+            {
+                return false;
+            }
+            if layout.agent_work.contains(&row) {
+                return layout
+                    .agent_folded
+                    .get(&row)
+                    .is_none_or(|key| self.group_open(key));
+            }
+        }
+        // Selection can span a folded turn. Its raw tool keeps its disclosure.
+        self.workspace
             .formatted
             .runs
             .place(id)
-            .is_some_and(|place| place.folded() && !self.group_open(place.run.key()));
-        let hidden_work = self
-            .workspace
-            .live_layout
-            .row_of_tool
-            .get(id)
-            .and_then(|&row| self.work_open_at(row))
-            == Some(false);
-        self.workspace.expanded_live_tools.contains(id) && !hidden && !hidden_work
+            .is_none_or(|place| !place.folded() || self.group_open(place.run.key()))
     }
 
     pub(super) fn toggle_live_tool(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -133,6 +144,11 @@ impl Plait {
         }
         // The next frame remeasures the rows this shows or hides.
         self.workspace.reading.planned.set(0);
+        for (&i, group) in &self.workspace.live_layout.agent_folded {
+            if group == key {
+                self.workspace.live_scroll.remeasure_items(i..i + 1);
+            }
+        }
         cx.notify();
     }
 
@@ -173,7 +189,9 @@ impl Plait {
         row: usize,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let place = self.workspace.formatted.runs.place(&tool.id);
+        let place = (!self.workspace.live_layout.agent_work.contains(&row))
+            .then(|| self.workspace.formatted.runs.place(&tool.id))
+            .flatten();
         let open = place.is_some_and(|place| self.group_open(place.run.key()));
         let folded = place.is_some_and(|place| place.folded());
         let summary = place

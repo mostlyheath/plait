@@ -119,6 +119,7 @@ impl Plait {
                     this.admission.queue = queue;
                     this.navigation.loading = false;
                     this.host.connection.set_threads(all);
+                    this.sync_agent_cards(cx);
                     this.apply_thread_activity(true, window, cx);
                     this.reconcile_checkout_waits(window, cx);
                     this.rebuild_projects(cx);
@@ -197,6 +198,7 @@ impl Plait {
                                 if graph_changed {
                                     this.refresh_graph_after_summaries(cx);
                                 }
+                                this.sync_agent_cards(cx);
                                 this.apply_thread_activity(false, window, cx);
                                 this.reconcile_checkout_waits(window, cx);
                                 this.rebuild_projects(cx);
@@ -393,7 +395,7 @@ impl Plait {
                 .checkout_queue
                 .clone_from(&self.host.connection.threads()[index].checkout_queue);
         }
-        navigation::merge_threads(self.host.connection.threads_mut(), vec![summary])?;
+        self.host.connection.merge_threads(vec![summary])?;
         self.rebuild_projects(cx);
         self.capture_session(cx);
         cx.notify();

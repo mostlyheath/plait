@@ -3,6 +3,9 @@
 //! No GPUI, no colours, and no sizes live here. Only fields the host reported
 //! are presented; states, models, and elapsed times are never inferred.
 
+mod reads;
+pub use reads::{AgentDetails, CardRead, CardReads, OpenDetail};
+
 use crate::{
     display_text,
     host::{
@@ -218,7 +221,8 @@ pub fn order_run(agents: &[Agent], run: &str) -> Vec<PlacedAgent> {
     order_agent_refs(&refs)
 }
 
-fn order_agent_refs(refs: &[&Agent]) -> Vec<PlacedAgent> {
+/// Preserve nesting and host order within a previously selected group of agents.
+pub fn order_agent_refs(refs: &[&Agent]) -> Vec<PlacedAgent> {
     let (roots, children) = build_forest(refs);
     let mut out = Vec::with_capacity(refs.len());
     for root in roots {
@@ -586,6 +590,8 @@ pub fn card_count(summary: &ThreadAgents) -> Option<String> {
 /// One compact line drawn under an opened sidebar thread card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardLine {
+    pub state_word: Option<&'static str>,
+    pub depth: usize,
     pub id: String,
     pub kind: AgentKind,
     pub mark: AgentMark,
@@ -599,6 +605,8 @@ impl CardLine {
     pub fn from_agent(agent: &Agent, thread_harness: HarnessId) -> Self {
         let row = AgentRow::new(agent, thread_harness);
         Self {
+            depth: 0,
+            state_word: row.state_word,
             id: row.id,
             kind: row.kind,
             mark: row.mark,
@@ -635,7 +643,9 @@ pub struct OpenedCard {
     agents: AgentStore,
     pending_detail: HashSet<String>,
     generation: u64,
-    revision: u64,
+    latest_revision: u64,
+    page_revision: u64,
+    row_revisions: HashMap<String, u64>,
     dropped: u64,
 }
 
@@ -675,6 +685,9 @@ impl OpenedCard {
     fn clear_lines(&mut self) {
         self.agents.clear();
         self.pending_detail.clear();
+        self.row_revisions.clear();
+        self.latest_revision = 0;
+        self.page_revision = 0;
         self.dropped = 0;
     }
 
@@ -685,19 +698,49 @@ impl OpenedCard {
 
     /// Merge rows for the latest run, earlier running agents, and retained lines.
     pub fn update(&mut self, incoming: &[Agent], latest_run: &str, dropped: u64) {
-        if !self.open {
-            return;
+        if self.open {
+            self.dropped = self.dropped.max(dropped);
+            self.update_lines(incoming, Some(latest_run), None, false);
         }
-        let rows = incoming.iter().filter(|agent| {
-            agent.run == latest_run
-                || agent.state.is_running()
-                || self.agents.get(&agent.id).is_some()
-        });
-        self.agents.merge(rows.cloned().collect());
+    }
+
+    fn update_lines(
+        &mut self,
+        incoming: &[Agent],
+        latest_run: Option<&str>,
+        revision: Option<u64>,
+        stale_scope: bool,
+    ) {
+        let mut rows = Vec::new();
         for agent in incoming {
-            self.pending_detail.remove(&agent.id);
+            if latest_run.is_some_and(|run| agent.run != run)
+                && !agent.state.is_running()
+                && self.agents.get(&agent.id).is_none()
+            {
+                continue;
+            }
+            if let Some(revision) = revision {
+                if stale_scope && !agent.state.has_reported_end() {
+                    continue;
+                }
+                if revision >= self.latest_revision || agent.state.has_reported_end() {
+                    self.pending_detail.remove(&agent.id);
+                }
+                let last = self.row_revisions.entry(agent.id.clone()).or_default();
+                if revision < *last && !agent.state.has_reported_end() {
+                    // Keep the shared row as an anchor for latest-only rows around it.
+                    if let Some(current) = self.agents.get(&agent.id) {
+                        rows.push(current.clone());
+                    }
+                    continue;
+                }
+                *last = (*last).max(revision);
+            } else {
+                self.pending_detail.remove(&agent.id);
+            }
+            rows.push(agent.clone());
         }
-        self.dropped = self.dropped.max(dropped);
+        self.agents.merge(rows);
     }
 
     /// Apply a list issued with the given scope and generation.
@@ -708,12 +751,17 @@ impl OpenedCard {
         latest_run: &str,
         generation: u64,
     ) {
-        if !self.open || generation != self.generation || reply.revision < self.revision {
+        if !self.open || generation != self.generation {
             return;
         }
-        self.revision = reply.revision;
-        if scope == ReplyScope::Latest {
-            // update() clears these requests for every ID the reply actually names.
+        let revision = match scope {
+            ReplyScope::Latest => &mut self.latest_revision,
+            ReplyScope::Page => &mut self.page_revision,
+        };
+        let stale_scope = reply.revision < *revision;
+        *revision = (*revision).max(reply.revision);
+        if scope == ReplyScope::Latest && !stale_scope {
+            self.dropped = reply.dropped;
             self.pending_detail.extend(
                 self.agents
                     .agents()
@@ -722,7 +770,10 @@ impl OpenedCard {
                     .map(|agent| agent.id.clone()),
             );
         }
-        self.update(&reply.agents, latest_run, reply.dropped);
+        // A cold card may have no snapshot to name the latest run.
+        let known_run =
+            (scope != ReplyScope::Latest || !latest_run.is_empty()).then_some(latest_run);
+        self.update_lines(&reply.agents, known_run, Some(reply.revision), stale_scope);
     }
 
     /// Retained starting, running, or paused lines omitted from the latest list, in card order.
@@ -748,12 +799,14 @@ impl OpenedCard {
         if !self.open {
             return CardLines::default();
         }
-        let lines = self
-            .agents
-            .agents()
-            .iter()
-            .take(CARD_LINE_LIMIT)
-            .map(|agent| CardLine::from_agent(agent, thread_harness))
+        let visible = &self.agents.agents()[..self.agents.len().min(CARD_LINE_LIMIT)];
+        let lines = order_agents(visible)
+            .into_iter()
+            .filter_map(|placed| {
+                let mut line = CardLine::from_agent(self.agents.get(&placed.id)?, thread_harness);
+                line.depth = placed.depth;
+                Some(line)
+            })
             .collect();
         let hidden = self.agents.len().saturating_sub(CARD_LINE_LIMIT) as u64;
         let more = hidden.saturating_add(self.dropped);
@@ -1376,6 +1429,40 @@ pub(crate) mod tests {
             before: None,
             dropped: 0,
         }
+    }
+
+    #[test]
+    fn page_dropped_never_counts_toward_the_latest_run() {
+        let mut card = OpenedCard::opened();
+        let mut latest = list(vec![], 7);
+        latest.dropped = 1;
+        let mut page = list(vec![], 8);
+        page.dropped = 5;
+        card.update_from_reply(&latest, ReplyScope::Latest, "run", card.generation());
+        card.update_from_reply(&page, ReplyScope::Page, "run", card.generation());
+        assert_eq!(card.lines(HarnessId::Other).more, 1);
+    }
+
+    #[test]
+    fn later_page_revision_does_not_suppress_latest_only_rows_or_rewind_shared_rows() {
+        let mut card = OpenedCard::opened();
+        let page = list(vec![agent("shared", "run", AgentState::Paused)], 8);
+        let latest = list(
+            vec![
+                agent("latest", "run", AgentState::Starting),
+                agent("shared", "run", AgentState::Running),
+            ],
+            7,
+        );
+        card.update_from_reply(&page, ReplyScope::Page, "run", card.generation());
+        card.update_from_reply(&latest, ReplyScope::Latest, "run", card.generation());
+        assert_eq!(card.agents.get("latest"), Some(&latest.agents[0]));
+        assert_eq!(card.agents.get("shared"), Some(&page.agents[0]));
+        assert!(card.needs_detail().is_empty());
+        assert_eq!(card.agents.agents()[0].id, "latest");
+        let end = list(vec![agent("shared", "run", AgentState::Stopped)], 6);
+        card.update_from_reply(&end, ReplyScope::Latest, "run", card.generation());
+        assert_eq!(card.agents.get("shared"), Some(&end.agents[0]));
     }
 
     #[test]

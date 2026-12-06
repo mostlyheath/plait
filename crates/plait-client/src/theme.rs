@@ -535,6 +535,14 @@ pub fn derive(scheme: &Scheme) -> Palette {
     }
 }
 
+impl Palette {
+    /// Keep small hint text readable on its actual surface.
+    pub fn hint_on(&self, surface: u32) -> u32 {
+        let minimum = if surface == self.raised { 3.5 } else { 4.5 };
+        floor(self.subtle, &[surface], self.muted, minimum)
+    }
+}
+
 /// `color` moved toward `toward` until it has `ratio` contrast with every
 /// surface in `surfaces`; toward black or white when `toward` itself falls short.
 fn floor(color: u32, surfaces: &[u32], toward: u32, ratio: f64) -> u32 {

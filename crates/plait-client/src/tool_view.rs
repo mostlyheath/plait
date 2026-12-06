@@ -13,7 +13,7 @@ use crate::{
 use std::collections::HashMap;
 
 /// Opening a group reveals its older calls without moving the newest into it.
-const VISIBLE_CALLS: usize = 5;
+pub(crate) const VISIBLE_CALLS: usize = 5;
 /// Lines of a file shown for `read`.
 const PREVIEW_LINES: usize = 12;
 /// UTF-16 units of each tool string that the host keeps, from its end.
@@ -440,7 +440,7 @@ impl Runs {
 /// The count and the kinds of call, in the order each kind first appears.
 pub(crate) fn summary(tools: &[&Tool], earlier: bool) -> String {
     if tools.is_empty() {
-        return "0 steps".into();
+        return "Work".into();
     }
     let mut kinds: Vec<(&str, usize)> = Vec::new();
     for tool in tools {

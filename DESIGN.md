@@ -1208,7 +1208,8 @@ the count and the list are also one step from where the eye already is.
 - **The lines.** One line per agent of the thread's latest turn, and per
   agent still running from an earlier one, 11-point hint text, indented 15
   under the title: the mark, the harness mark if
-  any, the name, and the task, truncated. Activating a line opens the
+  any, the name, and the task, truncated. The row’s state word, when present,
+  appears at the right. Activating a line opens the
   thread and shows that agent.
 - **Calm.** Opening the list is the person's action, so the card may grow
   then. While it is open:
@@ -3201,6 +3202,15 @@ cards.
   running agents show one running mark for agents in the conversation and
   one on the card, beside any a tool call has; a closed card never grows by itself; and a host without the report
   draws nothing new.
+
+**Built.**
+
+- Each reported agent has a 26-point conversation row that opens to its
+  reported detail. Nested agents sit under their parent and running agents
+  stay visible through the earlier-steps fold.
+- The turn state and the header’s Working pill open the agent list. A
+  thread card’s count opens up to six lines and an overflow count. The
+  desktop remembers the open cards for each machine on this device.
 
 ### 60. The Agents tab
 

@@ -12,7 +12,7 @@ static RECORD: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 pub(super) enum Intent {
-    Open(TabTarget),
+    Open(TabTarget, Option<super::agents::CardSelection>),
     Activate(TabId),
     Close(TabId),
     Navigate(TabNavigation),
@@ -54,7 +54,7 @@ impl Lifecycle {
             update(target);
         }
         for intent in &mut self.pending {
-            if let Intent::Open(target) = intent {
+            if let Intent::Open(target, _) = intent {
                 update(target);
             }
         }
@@ -67,7 +67,7 @@ impl Lifecycle {
         checkouts: &[plait_client::tabs::CheckoutKey],
     ) {
         for intent in &mut self.pending {
-            if let Intent::Open(target) = intent {
+            if let Intent::Open(target, _) = intent {
                 let checkout = match target {
                     TabTarget::Existing { checkout, .. }
                     | TabTarget::Draft { checkout, .. }
@@ -94,6 +94,16 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_agent_reveal();
+        self.continue_tab(intent, window, cx);
+    }
+
+    pub(super) fn continue_tab(
+        &mut self,
+        intent: Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tabs.persistence.edited = true;
         self.tabs.identity.opening += 1;
         if self.tabs.lifecycle.busy {
@@ -102,7 +112,7 @@ impl Plait {
         }
         if self.host.creation.creating || self.host.creation.pending_create.is_some() {
             let same_checkout = match &intent {
-                Intent::Open(target) => target.checkout().root == self.host.creation.checkout,
+                Intent::Open(target, _) => target.checkout().root == self.host.creation.checkout,
                 Intent::Activate(id) => self.tabs.model.get(*id).is_some_and(|t| {
                     t.session().target().checkout().root == self.host.creation.checkout
                 }),
@@ -129,7 +139,7 @@ impl Plait {
         let unchanged = match &intent {
             Intent::Close(id) => self.tabs.model.active() != Some(*id),
             Intent::Activate(id) => self.tabs.model.active() == Some(*id),
-            Intent::Open(target) => self
+            Intent::Open(target, _) => self
                 .tabs
                 .model
                 .active()
@@ -227,6 +237,7 @@ impl Plait {
                 this.tabs.lifecycle.busy = false;
                 match result {
                     Err(error) => {
+                        this.cancel_agent_reveal();
                         this.tabs.lifecycle.pending.clear();
                         this.apply_pending_tab_identity(window, cx);
                         this.notice = Some(format!(
@@ -242,7 +253,7 @@ impl Plait {
                             return;
                         }
                         if this.capture_tab_bookmark(Some(window), cx) != bookmark {
-                            this.request_tab(intent, window, cx);
+                            this.continue_tab(intent, window, cx);
                             return;
                         }
                         if let Some(editor) = editor {
@@ -322,8 +333,14 @@ impl Plait {
             .map(|(id, tab)| (id, tab.checkout.clone()))
             .collect();
         let graph_supported = self.graph_supported();
+        let mut reveal = None;
         let result = match intent {
-            Intent::Open(target) => self.tabs.model.open(target, connection).map(|_| ()),
+            Intent::Open(target, agent) => {
+                if let (Some(agent), TabTarget::Existing { id, .. }) = (agent, &target) {
+                    reveal = Some((agent, id.clone()));
+                }
+                self.tabs.model.open(target, connection).map(|_| ())
+            }
             Intent::Activate(id) => self.tabs.model.activate(id),
             Intent::Close(id) => {
                 let nonempty = self.tabs.model.get(id).is_some_and(|tab| {
@@ -411,6 +428,9 @@ impl Plait {
                 self.present_tab(window, cx);
                 self.tabs.lifecycle.presenting = false;
             }
+            if let Some((agent, thread)) = reveal {
+                self.finish_card_selection(agent, &thread, window, cx);
+            }
             self.keep_beneath_settings(covered, window, cx);
             if !covered
                 && self.workspace.tab == super::Workspace::Conversation
@@ -430,7 +450,7 @@ impl Plait {
         }
         self.apply_pending_tab_identity(window, cx);
         if let Some(intent) = self.tabs.lifecycle.pending.pop_front() {
-            self.request_tab(intent, window, cx);
+            self.continue_tab(intent, window, cx);
         }
     }
 
@@ -549,6 +569,7 @@ impl Plait {
                         .get(lifetime.tab)
                         .is_none_or(|tab| tab.lifetime() != lifetime)
                 {
+                    this.resume_card_reveal(window, cx);
                     this.apply_pending_tab_identity(window, cx);
                     return;
                 }
@@ -569,6 +590,7 @@ impl Plait {
                         this.restore_tab_bookmark(ThreadBookmark::default(), window, cx);
                     }
                 }
+                this.resume_card_reveal(window, cx);
                 this.apply_pending_tab_identity(window, cx);
                 cx.notify();
             });

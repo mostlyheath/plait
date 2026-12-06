@@ -209,6 +209,16 @@ impl Preferences {
     }
 }
 
+pub(crate) fn latest_agent_counts(
+    previous: Option<crate::host::agents::ThreadAgents>,
+    incoming: Option<crate::host::agents::ThreadAgents>,
+) -> Option<crate::host::agents::ThreadAgents> {
+    [previous, incoming]
+        .into_iter()
+        .flatten()
+        .max_by_key(|a| a.revision)
+}
+
 /// Overlay a bounded live listing on older loaded history. The protocol has
 /// no delete operation, so leaving its newest-200 window is not deletion.
 /// Validate the whole frame before mutating and ignore older pagination races.
@@ -243,10 +253,7 @@ pub fn merge_threads(
         if let Some(old) = threads.iter_mut().find(|old| old.id == next.id) {
             // Agent revisions advance independently of thread activity. Write replies
             // carry no counts, and a list watch can race an already loaded page.
-            let counts = [old.agents, next.agents]
-                .into_iter()
-                .flatten()
-                .max_by_key(|a| a.revision);
+            let counts = latest_agent_counts(old.agents, next.agents);
             old.agents = counts;
             if next.updated_at >= old.updated_at {
                 next.agents = counts;

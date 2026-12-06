@@ -311,6 +311,20 @@ impl Client {
     }
 
     fn exchange<T: DeserializeOwned>(&self, request: &Request) -> Result<T, Error> {
+        #[cfg(feature = "test-host")]
+        if let Transport::TestReads(handler) = &self.transport
+            && matches!(
+                request,
+                Request::ThreadAgents { .. }
+                    | Request::ThreadAgent { .. }
+                    | Request::History { .. }
+            )
+        {
+            let bytes = self.encode_request(request)?;
+            let request = serde_json::from_slice(&bytes)
+                .map_err(|_| Error::Protocol("Invalid test request.".into()))?;
+            return decode(handler(request).to_string().as_bytes());
+        }
         let mut frames = self.connect(request)?;
         let line = frames.next(Some(Instant::now() + Duration::from_secs(15)))?;
         if let Request::CreateThread { checkout, .. } = request {

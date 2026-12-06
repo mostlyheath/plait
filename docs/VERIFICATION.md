@@ -329,3 +329,9 @@ that the application's frame or latency goals are met.
   separate validation. The desktop is not validated as a native Linux app.
 
 Panel interaction checks cover opening each view, switching focus for Find, resizing and resetting the divider, reopening a tab, and returning to the conversation on narrow sheets. Check the saved width again after restarting the native app.
+
+Step 59 has in-process conversation, floating list, and sidebar card scenes.
+Set `PLAIT_SNAPSHOT_AGENTS_ONLY=1` for those scenes and
+`PLAIT_BENCH_AGENTS_ONLY=1` for the twenty-thread and thirty-row frame
+cases. Native interaction with a Claude Code thread that starts agents
+still needs inspection on macOS.

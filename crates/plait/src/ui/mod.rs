@@ -1,6 +1,7 @@
 pub(crate) mod a11y;
 mod actions;
 mod admission;
+mod agents;
 mod anchors;
 mod appearance;
 mod automation_form;
@@ -176,6 +177,7 @@ pub struct Plait {
     host_client: plait_client::host::Client,
     host_local: bool,
     navigation: navigation::Navigation,
+    agent_cards: agents::Cards,
     automation_timer: Option<Task<()>>,
     automations: plait_client::automations::AutomationsState,
     automation_form: Option<automation_form::AutomationForm>,
@@ -291,7 +293,7 @@ impl Plait {
         self.host_client
             .clone()
             .with_pin_fields(self.host.connection.has_thread_pins)
-            .with_agent_fields(self.host.connection.has_thread_agents)
+            .with_agent_fields(self.host.connection.has_thread_agents())
     }
     fn host_is_local(&self) -> bool {
         self.host_local
@@ -335,6 +337,7 @@ impl Plait {
         // A new link to the same machine keeps what is on screen; another
         // machine starts empty, so nothing of the previous one shows as its.
         if another {
+            self.cancel_agent_reveal();
             self.machines.active = machine;
             self.host.connection.threads_mut().clear();
             self.navigation.available.clear();
@@ -429,6 +432,7 @@ impl Plait {
             host_client,
             host_local: true,
             navigation: navigation::Navigation::new(),
+            agent_cards: Default::default(),
             automation_timer: None,
             automations: Default::default(),
             automation_form: None,
@@ -920,6 +924,9 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.agents.menu.is_some() {
+            self.close_agent_menu(window, cx);
+        }
         self.close_overlay(true, window, cx);
         self.cancel_harness_path();
         if page.is_some() {
@@ -1064,6 +1071,9 @@ impl Plait {
             && let Some(id) = self.host.thread.selected.clone()
         {
             self.watch_thread(id, window, cx);
+        }
+        if tab == conversation && previous != conversation {
+            self.refresh_agent_details(cx);
         }
         self.queue_tab_save(cx);
         self.load_workspace_locations(cx);
@@ -1213,6 +1223,17 @@ impl Plait {
             .when_some(
                 self.header_state().filter(|_| current_thread),
                 |el, (word, tint, mark)| {
+                    if word == "Working"
+                        && let Some(run) = self.header_agent_run()
+                    {
+                        return el.child(self.agent_list_control(
+                            "header-agents",
+                            run,
+                            self.agent_words(run).unwrap_or(word),
+                            tint,
+                            cx,
+                        ));
+                    }
                     el.child(
                         row()
                             .id("header-state")
@@ -1381,6 +1402,19 @@ impl Plait {
             // The running mark at the end of the conversation says it while that
             // end is on screen; the pill takes over when it is not.
             Working if !self.conversation_end_hidden() => None,
+            Other | FinishedUnread
+                if self.conversation_end_hidden()
+                    && self
+                        .header_agent_run()
+                        .and_then(|run| self.agent_words(run))
+                        .is_some() =>
+            {
+                Some((
+                    "Working",
+                    colors().blue,
+                    dot(colors().blue).into_any_element(),
+                ))
+            }
             Working | Approval | Failed | Interrupted => {
                 let tint = thread_row_colors(state, true).0;
                 let mark = if state == Working && self.host.connection.connected {
@@ -1537,6 +1571,7 @@ impl Render for Plait {
         {
             self.changes_hint.set(self.changes_hint.get().left());
         }
+        self.dismiss_unfocused_agent_menu(window, cx);
         self.cover_workspace(window, cx);
         self.panels.viewport = f32::from(window.viewport_size().width);
         self.advance_reveals(window);

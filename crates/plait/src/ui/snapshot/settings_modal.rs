@@ -256,6 +256,7 @@ fn preserves_reading_find_draft_and_accepts_a_reply() {
         assert!(plait.host.apply_snapshot(
             plait.host.connection.epoch,
             plait.host.thread.watch_epoch,
+            0,
             reply
         ));
         plait.conversation_changed(window, cx);

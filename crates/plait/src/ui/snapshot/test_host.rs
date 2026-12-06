@@ -43,14 +43,23 @@ pub(super) struct TestHost {
 
 impl TestHost {
     pub(super) fn read_client(store: PathBuf) -> Client {
+        Self::read_client_with(store, |_| None)
+    }
+
+    pub(super) fn read_client_with(
+        store: PathBuf,
+        extra: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static,
+    ) -> Client {
         let pages = Mutex::new(Pages::default());
-        Client::with_test_reads(move |request| match request["op"].as_str() {
-            Some("git_read") => handle_git_read(&request, &pages, &store),
-            Some("git_read_page") => handle_git_read_page(&request, &pages),
-            _ => err(
-                "invalid_request",
-                "The document scene only serves repository reads.",
-            ),
+        Client::with_test_reads(move |request| {
+            extra(&request).unwrap_or_else(|| match request["op"].as_str() {
+                Some("git_read") => handle_git_read(&request, &pages, &store),
+                Some("git_read_page") => handle_git_read_page(&request, &pages),
+                _ => err(
+                    "invalid_request",
+                    "The document scene only serves repository reads.",
+                ),
+            })
         })
     }
     pub(super) fn start() -> Self {
