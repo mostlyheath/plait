@@ -1056,12 +1056,7 @@ impl Plait {
             self.return_conversation_focus(window, cx);
         } else {
             self.panels.focused = Some(self.panel_focus_kind());
-            let focus = if kind == Some(PanelKind::Agents) {
-                &self.agent_list_focus
-            } else {
-                &self.panel_focus[self.panel_focus_kind() as usize]
-            };
-            window.focus(focus, cx);
+            window.focus(self.panel_entry_focus(), cx);
         }
     }
 

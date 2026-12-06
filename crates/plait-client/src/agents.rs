@@ -27,6 +27,8 @@ pub struct AgentStore {
     /// Counts from the thread list, including agents omitted from individual reads.
     pub summary: Option<ThreadAgents>,
     pub snapshot_truncated: bool,
+    /// A newest panel read must catch up with the catalog.
+    pub missed_by_watch: bool,
     /// Whether the most recently applied history page omitted agent records.
     pub history_truncated: bool,
     agents: Vec<Agent>,
@@ -41,7 +43,27 @@ impl AgentStore {
     /// Snapshots cover a selection of the thread, even when complete.
     pub fn apply(&mut self, incoming: Vec<Agent>, truncated: bool) {
         self.snapshot_truncated = truncated;
+        self.missed_by_watch |= truncated;
         self.merge(incoming);
+    }
+
+    pub(crate) fn check_summary_counts(&mut self) {
+        let Some(summary) = self.summary else {
+            return;
+        };
+        if self.missed_by_watch || (summary.running == 0 && summary.commands == 0) {
+            return;
+        }
+        let mut running = 0;
+        let mut commands = 0;
+        for agent in self.agents.iter().filter(|a| a.state.is_running()) {
+            if agent.counts_as_agent() {
+                running += 1;
+            } else {
+                commands += 1;
+            }
+        }
+        self.missed_by_watch = summary.running > running || summary.commands > commands;
     }
 
     /// Merge a host-ordered list by ID. Shared IDs anchor it among retained rows.

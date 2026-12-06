@@ -267,6 +267,7 @@ fn panel_list_owns_one_tab_stop_and_its_offscreen_selection() {
     assert!(
         offscreen.has_node(Role::ListBoxOption, |n| n.selected == Some(true)
             && n.label.as_ref() == Some(&second)
+            && !n.supports_focus
             && n.bounds.size.height == px(0.))
     );
     h.keystroke("shift-tab");
@@ -274,6 +275,12 @@ fn panel_list_owns_one_tab_stop_and_its_offscreen_selection() {
         assert!(!p.agent_list_focus.is_focused(w));
         assert!(p.panel_focus[p.panel_focus_kind() as usize].contains_focused(w, cx));
     });
+    assert!(
+        h.draw_a11y()
+            .has_node(Role::ListBoxOption, |n| n.bounds.size.height == px(0.)
+                && n.selected == Some(true)
+                && n.supports_focus)
+    );
     h.keystroke("down");
     assert_eq!(selected(h), Some(second));
     h.keystroke("tab");
@@ -325,9 +332,9 @@ fn panel_pages_only_when_visible_and_recovers_truncated_updates() {
     scene.h.update(|p, w, cx| {
         p.close_overview(w, cx);
         p.sync_agents_panel(w, cx);
-        // Publish a newer summary before the first page can be applied.
+        // Initial pagination agrees with the catalog.
         let mut threads = p.host.connection.threads().to_vec();
-        threads[0].agents.as_mut().unwrap().revision = 101;
+        threads[0].agents.as_mut().unwrap().revision = 100;
         p.host.connection.set_threads(threads);
     });
     assert_eq!(
@@ -342,6 +349,9 @@ fn panel_pages_only_when_visible_and_recovers_truncated_updates() {
             .any(|n| n.path.contains("agent-list-dropped")
                 && n.label.as_deref().or(n.value.as_deref()) == Some("3 more"))
     );
+    scene
+        .list_revision
+        .store(102, std::sync::atomic::Ordering::Relaxed);
     scene.h.update(|p, _, _| {
         let mut threads = p.host.connection.threads().to_vec();
         threads[0].agents.as_mut().unwrap().revision = 102;
@@ -351,19 +361,93 @@ fn panel_pages_only_when_visible_and_recovers_truncated_updates() {
     scene
         .h
         .update(|p, w, cx| p.show_tab(Workspace::Conversation, w, cx));
+    let mut missed = agent(5);
+    missed["state"] = json!("completed");
+    scene.rows.lock().unwrap().push(missed);
     scene.h.update(|p, _, _| {
         let mut s = (**p.host.thread.snapshot.as_ref().unwrap()).clone();
         s.agents_truncated = true;
-        assert!(
-            p.host
-                .apply_snapshot(p.host.connection.epoch, p.host.thread.watch_epoch, 0, s)
-        );
+        let epoch = p.host.connection.epoch;
+        let watch = p.host.thread.watch_epoch;
+        assert!(p.host.apply_snapshot(epoch, watch, 0, s.clone()));
+        s.agents_truncated = false;
+        assert!(p.host.apply_snapshot(epoch, watch, 0, s));
     });
     assert_eq!(scene.pages.lock().unwrap().len(), 3);
     scene.h.update(|p, w, cx| p.open_agents(None, w, cx));
     assert_eq!(
         *scene.pages.lock().unwrap(),
         [None, Some("3".into()), Some("1".into()), None]
+    );
+
+    scene.h.update(|p, _, _| {
+        assert!(
+            p.host
+                .connection
+                .agents(THREAD)
+                .unwrap()
+                .get("agent-5")
+                .is_some()
+        )
+    });
+
+    // An older history read and a transient count deficit are independent
+    // signals. Both survive a subsequent complete frame before panel sync.
+    for revision in [103, 105] {
+        let previous = scene.pages.lock().unwrap().len();
+        scene
+            .list_revision
+            .store(revision, std::sync::atomic::Ordering::Relaxed);
+        scene.h.update(|p, _, _| {
+            let mut threads = p.host.connection.threads().to_vec();
+            if revision == 103 {
+                for truncated in [true, false] {
+                    p.host.apply_history_agents(
+                        p.host.connection.epoch,
+                        p.host.thread.watch_epoch,
+                        THREAD,
+                        0,
+                        plait_client::history::PageAgents {
+                            agents: vec![],
+                            truncated,
+                            older: true,
+                        },
+                    );
+                }
+            } else {
+                let summary = threads[0].agents.as_mut().unwrap();
+                summary.commands = 1;
+                summary.revision = revision - 1;
+                p.host.connection.set_threads(threads.clone());
+                threads[0].agents.as_mut().unwrap().commands = 0;
+            }
+            threads[0].agents.as_mut().unwrap().revision = revision;
+            p.host.connection.set_threads(threads);
+        });
+        assert_eq!(scene.pages.lock().unwrap().len(), previous + 1);
+    }
+
+    // The 65th agent is counted but has no row and does not truncate the snapshot.
+    scene.many(64);
+    let previous = scene.pages.lock().unwrap().len();
+    scene.dropped.store(4, std::sync::atomic::Ordering::Relaxed);
+    scene
+        .list_revision
+        .store(106, std::sync::atomic::Ordering::Relaxed);
+    scene.h.update(|p, _, _| {
+        let mut threads = p.host.connection.threads().to_vec();
+        threads[0].agents.as_mut().unwrap().revision = 106;
+        p.host.connection.set_threads(threads);
+    });
+    assert_eq!(scene.pages.lock().unwrap().len(), previous + 1);
+    assert!(
+        scene
+            .h
+            .draw_a11y()
+            .nodes
+            .iter()
+            .any(|n| n.path.contains("agent-list-dropped")
+                && n.label.as_deref().or(n.value.as_deref()) == Some("4 more"))
     );
 }
 
@@ -382,7 +466,9 @@ fn reconnect_waits_for_a_fresh_catalog_and_selects_from_a_summary_only() {
     let h = &mut scene.h;
     h.update(|p, w, cx| p.open_agents(Some("agent-1"), w, cx));
     let mut threads = Vec::new();
+    let mut empty_snapshot = None;
     h.update(|p, w, cx| {
+        empty_snapshot = p.host.thread.snapshot.as_deref().cloned();
         threads = p.host.connection.threads().to_vec();
         p.workspace.reset_for_reconnect();
         p.host.reconnect();
@@ -392,12 +478,15 @@ fn reconnect_waits_for_a_fresh_catalog_and_selects_from_a_summary_only() {
         p.host.connection.connected = true;
         p.host.connection.set_thread_agents_capability(true);
     });
-    h.update(|p, w, cx| {
-        assert_eq!(p.panel_kind(), Some(PanelKind::Agents));
-        p.host.connection.set_threads(threads.clone());
-        assert!(p.host.connection.agents(THREAD).unwrap().is_empty());
-        p.open_agents(None, w, cx);
-    });
+    h.window
+        .update(&mut h.cx, |p, w, cx| {
+            assert_eq!(p.panel_kind(), Some(PanelKind::Agents));
+            p.preferences.loaded = false;
+            p.initial_thread_list(threads.clone(), w, cx);
+            assert!(p.host.connection.agents(THREAD).unwrap().is_empty());
+        })
+        .unwrap();
+    h.settle();
     assert!(
         selected(h)
             .unwrap()
@@ -409,19 +498,29 @@ fn reconnect_waits_for_a_fresh_catalog_and_selects_from_a_summary_only() {
         p.host.connection.connecting = false;
         p.host.connection.connected = true;
         p.host.connection.set_thread_agents_capability(true);
-        for summary in &mut threads {
-            summary.agents = None;
-        }
-        p.host.connection.set_threads(threads);
+        let mut snapshot = empty_snapshot.take().unwrap();
+        snapshot.agents.clear();
+        assert!(p.host.apply_snapshot(
+            p.host.connection.epoch,
+            p.host.thread.watch_epoch,
+            0,
+            snapshot
+        ));
         p.tabs
             .model
             .panel_mut()
             .unwrap()
             .select_scope(plait_client::panel::Scope::Uncommitted);
         p.workspace.panel_change_total = Some("previous counts".into());
-        p.sync_agents_panel(w, cx);
+        p.watch_all_threads(w, cx);
+    });
+    h.update(|p, _, _| {
+        assert!(p.navigation.error.is_some());
         assert_eq!(p.panel_kind(), Some(PanelKind::Changes));
-        assert!(p.workspace.panel_change_total.is_none());
+        assert_ne!(
+            p.workspace.panel_change_total.as_deref(),
+            Some("previous counts")
+        );
     });
 }
 
@@ -607,4 +706,167 @@ fn reselecting_and_redisclosing_retry_only_recoverable_detail_errors() {
             .any(|n| n.path.contains("panel-agent-detail")
                 && n.label.as_deref().or(n.value.as_deref()) == Some("not_found: Read refused"))
     );
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn offline_agents_select_and_show_cached_detail_without_reads() {
+    if !isolated("agents::panel::offline_agents_select_and_show_cached_detail_without_reads") {
+        return;
+    }
+    let dir = plait_test_support::directory();
+    let mut scene = Scene::new(&fixture_repository(dir.path()), None, 1380., 860.);
+    scene.many(2);
+    scene
+        .h
+        .update(|p, _, cx| p.toggle_agent_detail("agent-0", cx));
+    let reads = scene.reads();
+    scene.h.update(|p, w, cx| {
+        p.host.connection.connected = false;
+        p.open_agents(None, w, cx);
+    });
+    assert!(
+        selected(&mut scene.h)
+            .unwrap()
+            .contains("Find where frames are dropped")
+    );
+    assert!(
+        scene
+            .h
+            .draw_a11y()
+            .nodes
+            .iter()
+            .any(|n| n.path.contains("panel-agent-detail")
+                && n.label.as_deref().or(n.value.as_deref())
+                    == Some("Track the dropped frame to its caller."))
+    );
+    scene.h.keystroke("down");
+    assert!(
+        selected(&mut scene.h)
+            .unwrap()
+            .contains("Trace the redraw path")
+    );
+    assert_eq!(scene.reads(), reads);
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn pane_commands_focus_the_agent_list_for_arrow_navigation() {
+    if !isolated("agents::panel::pane_commands_focus_the_agent_list_for_arrow_navigation") {
+        return;
+    }
+    use crate::ui::{FillPanel, FocusNextPane, FocusPreviousPane};
+    let dir = plait_test_support::directory();
+    let mut scene = Scene::new(&fixture_repository(dir.path()), None, 1380., 860.);
+    scene.many(2);
+    let h = &mut scene.h;
+    h.update(|p, w, cx| p.open_agents(None, w, cx));
+    for action in [
+        Box::new(FocusNextPane) as Box<dyn Action>,
+        Box::new(FocusPreviousPane),
+        Box::new(FillPanel),
+    ] {
+        h.update(|p, w, cx| w.focus(&p.focus, cx));
+        h.draw();
+        h.update(|_, w, cx| w.dispatch_action(action, cx));
+        h.update(|p, w, _| assert!(p.agent_list_focus.is_focused(w)));
+        h.keystroke("down");
+        assert!(selected(h).unwrap().contains("Trace the redraw path"));
+        h.keystroke("up");
+    }
+    // The test platform does not dispatch AccessKit actions. Invoke the same
+    // focus listener that each list option registers with GPUI.
+    h.update(|p, w, cx| {
+        w.focus(&p.focus, cx);
+        p.agent_option_focus()(None, w, cx);
+        assert!(p.agent_list_focus.is_focused(w));
+    });
+    h.keystroke("down");
+    assert!(selected(h).unwrap().contains("Trace the redraw path"));
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn an_empty_agents_panel_has_no_list_or_list_tab_stop() {
+    if !isolated("agents::panel::an_empty_agents_panel_has_no_list_or_list_tab_stop") {
+        return;
+    }
+    let dir = plait_test_support::directory();
+    let mut scene = Scene::new(&fixture_repository(dir.path()), None, 900., 600.);
+    scene.many(0);
+    scene.h.update(|p, w, cx| {
+        let mut threads = p.host.connection.threads().to_vec();
+        threads[0].agents = Some(ThreadAgents {
+            running: 0,
+            commands: 0,
+            revision: 100,
+        });
+        p.host.connection.set_threads(threads);
+        p.open_agents(None, w, cx);
+    });
+    let frame = scene.h.draw_a11y();
+    assert!(
+        frame
+            .nodes
+            .iter()
+            .any(|n| n.path.contains("agent-list-status")
+                && n.label.as_deref().or(n.value.as_deref())
+                    == Some("No agent details were recorded."))
+    );
+    assert!(
+        !frame
+            .nodes
+            .iter()
+            .any(|n| n.path.contains("panel-agent-list"))
+    );
+    scene.h.keystroke("tab");
+    scene
+        .h
+        .update(|p, w, _| assert!(!p.agent_list_focus.is_focused(w)));
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn refresh_pages_back_to_the_previous_list_head() {
+    if !isolated("agents::panel::refresh_pages_back_to_the_previous_list_head") {
+        return;
+    }
+    let dir = plait_test_support::directory();
+    let mut scene = Scene::new(&fixture_repository(dir.path()), None, 1380., 860.);
+    scene.many(6);
+    scene.h.update(|p, w, cx| p.open_agents(None, w, cx));
+    scene.pages.lock().unwrap().clear();
+    scene.rows.lock().unwrap().extend((6..11).map(agent));
+    scene
+        .list_revision
+        .store(101, std::sync::atomic::Ordering::Relaxed);
+    scene.h.update(|p, _, _| {
+        let mut snapshot = (**p.host.thread.snapshot.as_ref().unwrap()).clone();
+        snapshot.agents = vec![serde_json::from_value(agent(10)).unwrap()];
+        snapshot.agents_truncated = true;
+        assert!(p.host.apply_snapshot(
+            p.host.connection.epoch,
+            p.host.thread.watch_epoch,
+            0,
+            snapshot
+        ));
+        let mut threads = p.host.connection.threads().to_vec();
+        threads[0].agents = Some(ThreadAgents {
+            running: 11,
+            commands: 0,
+            revision: 101,
+        });
+        p.host.connection.set_threads(threads);
+    });
+    assert_eq!(
+        *scene.pages.lock().unwrap(),
+        [None, Some("9".into()), Some("7".into())]
+    );
+    scene.h.update(|p, _, _| {
+        let store = p.host.connection.agents(THREAD).unwrap();
+        assert_eq!(store.len(), 11);
+        for (i, row) in store.agents().iter().enumerate() {
+            assert_eq!(row.id, format!("agent-{i}"));
+        }
+    });
 }

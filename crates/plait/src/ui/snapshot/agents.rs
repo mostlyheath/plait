@@ -29,6 +29,8 @@ pub(super) struct Scene {
     details: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     revision: u64,
     #[cfg(debug_assertions)]
+    list_revision: Arc<std::sync::atomic::AtomicU64>,
+    #[cfg(debug_assertions)]
     pages: Arc<Mutex<Vec<Option<String>>>>,
     dropped: Arc<std::sync::atomic::AtomicU64>,
     reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -48,6 +50,8 @@ impl Scene {
         let page_requests = pages.clone();
         let dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let dropped_count = dropped.clone();
+        let list_revision = Arc::new(std::sync::atomic::AtomicU64::new(100));
+        let reply_revision = list_revision.clone();
         let client = test_host::TestHost::read_client_with(std::env::temp_dir(), move |request| {
             if matches!(
                 request["op"].as_str(),
@@ -76,7 +80,7 @@ impl Scene {
                     } else {
                         end.saturating_sub(2)
                     };
-                    json!({"schema":1,"agents":rows[start..end],"before":(start>0).then(||start.to_string()),"revision":100,"dropped":dropped_count.load(std::sync::atomic::Ordering::Relaxed)})
+                    json!({"schema":1,"agents":rows[start..end],"before":(start>0).then(||start.to_string()),"revision":reply_revision.load(std::sync::atomic::Ordering::Relaxed),"dropped":dropped_count.load(std::sync::atomic::Ordering::Relaxed)})
                 }
                 "thread_agent" => {
                     let agent = rows.iter().find(|a| a["id"] == request["agent_id"])?;
@@ -105,6 +109,8 @@ impl Scene {
             rows,
             details,
             revision: 0,
+            #[cfg(debug_assertions)]
+            list_revision,
             #[cfg(debug_assertions)]
             pages,
             dropped,
@@ -550,6 +556,8 @@ fn another_cards_agent_opens_after_the_journal_switch_and_snapshot() {
                     .is_none()
             );
             assert!(!p.workspace.restore_pending[0]);
+            // The watch is connected when its snapshot arrives.
+            p.host.connection.connected = true;
             // Deliver a snapshot while the stored bookmark is still being read.
             if stored {
                 p.hydrate_tab(w, cx);
@@ -565,7 +573,6 @@ fn another_cards_agent_opens_after_the_journal_switch_and_snapshot() {
                 let history = &mut p.workspace.history;
                 history.enabled = true;
                 Arc::make_mut(&mut history.cache).detached = true;
-                p.host.connection.connected = true;
             }
             p.resume_card_reveal(w, cx);
             if stored {

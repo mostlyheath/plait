@@ -420,6 +420,9 @@ impl Plait {
     }
 
     fn read_agent_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.host.connection.connected {
+            return;
+        }
         let Some(thread) = self.host.thread.selected.clone() else {
             return;
         };

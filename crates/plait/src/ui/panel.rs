@@ -81,7 +81,7 @@ impl Plait {
         }
         if self.panel_fills() {
             let kind = self.panel_focus_kind();
-            let focus = self.panel_focus[kind as usize].clone();
+            let focus = self.panel_entry_focus().clone();
             if !focus.contains_focused(window, cx) {
                 self.leave_conversation_focus(window, cx);
                 self.panels.focused = Some(kind);
@@ -429,7 +429,7 @@ impl Plait {
         if handle.contains_focused(window, cx) && !self.panel_fills() {
             window.focus(&self.focus, cx);
         } else {
-            window.focus(handle, cx);
+            window.focus(self.panel_entry_focus(), cx);
         }
         cx.notify();
     }

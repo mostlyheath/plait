@@ -37,6 +37,7 @@ mod collector {
         pub value: Option<String>,
         pub description: Option<String>,
         pub selected: Option<bool>,
+        pub supports_focus: bool,
     }
 
     impl A11yNode {
@@ -179,6 +180,7 @@ mod collector {
                 path: global_id.to_string(),
                 role,
                 selected: node.is_selected(),
+                supports_focus: node.supports_action(AccessibleAction::Focus),
                 label: node.label().map(str::to_owned),
                 value: node.value().map(str::to_owned),
                 description: node.description().map(str::to_owned),

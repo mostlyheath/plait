@@ -1,6 +1,9 @@
 //! The full thread list shares its rows and detail reads with the conversation.
 use super::*;
-use plait_client::{host::agents::AgentList, panel::PanelKind, panes::PaneKind, tabs::TabTarget};
+use plait_client::{
+    host::agents::AgentList, host_state::AgentPagePosition, panel::PanelKind, panes::PaneKind,
+    tabs::TabTarget,
+};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -8,6 +11,9 @@ pub(super) struct PanelList {
     watch: Option<PageStamp>,
     before: Option<String>,
     newer: Option<String>,
+    // The last fully paged head is the stopping point for the next refresh.
+    head: Option<String>,
+    stop_at: Option<String>,
     cursors: HashSet<String>,
     newest_revision: u64,
     dropped: u64,
@@ -41,6 +47,15 @@ impl PanelList {
 }
 
 impl Plait {
+    pub(in crate::ui) fn panel_entry_focus(&self) -> &FocusHandle {
+        let kind = self.panel_focus_kind();
+        if kind == PaneKind::Agents && self.workspace.agents.view.is_some() {
+            &self.agent_list_focus
+        } else {
+            &self.panel_focus[kind as usize]
+        }
+    }
+
     pub(in crate::ui) fn has_agents_target(&self) -> bool {
         let Some(store) = self.agent_store() else {
             return false;
@@ -123,29 +138,35 @@ impl Plait {
             }
             return;
         }
-        if !self.host.connection.connected {
-            self.workspace.agents.panel.pages = None;
-            return;
-        }
-        let stamp = PageStamp {
-            connection: self.host.connection.epoch,
-            watch: self.host.thread.watch_epoch,
-        };
-        let store = self.agent_store().unwrap();
-        let revision = store.summary.map_or(0, |s| s.revision);
-        let truncated = store.snapshot_truncated || store.history_truncated;
-        let panel = &mut self.workspace.agents.panel;
-        if panel.watch != Some(stamp) {
-            *panel = PanelList {
-                watch: Some(stamp),
-                ..Default::default()
+        if self.host.connection.connected {
+            let stamp = PageStamp {
+                connection: self.host.connection.epoch,
+                watch: self.host.thread.watch_epoch,
             };
-        }
-        if panel.pages.is_none()
-            && panel.error.is_none()
-            && (!panel.finished || truncated && revision > panel.newest_revision)
-        {
-            self.read_panel_page(stamp, revision, cx);
+            let store = self.agent_store().unwrap();
+            let revision = store.summary.map_or(0, |s| s.revision);
+            let missed = store.missed_by_watch
+                || self
+                    .workspace
+                    .agents
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.runs.values().any(|run| run.order.len() >= 64));
+            let panel = &mut self.workspace.agents.panel;
+            if panel.watch != Some(stamp) {
+                *panel = PanelList {
+                    watch: Some(stamp),
+                    ..Default::default()
+                };
+            }
+            if panel.pages.is_none()
+                && panel.error.is_none()
+                && (!panel.finished || missed && revision > panel.newest_revision)
+            {
+                self.read_panel_page(stamp, cx);
+            }
+        } else {
+            self.workspace.agents.panel.pages = None;
         }
         let agents = &self.workspace.agents;
         if !agents.details.selected().is_some_and(|id| {
@@ -157,6 +178,9 @@ impl Plait {
             if let Some(first) = agents.view.as_ref().and_then(|v| v.panel_order.first()) {
                 let id = first.id.clone();
                 self.select_panel_agent(&id, cx);
+                if self.panel_focus[PaneKind::Agents as usize].is_focused(window) {
+                    window.focus(&self.agent_list_focus, cx);
+                }
             } else {
                 self.workspace.agents.details.select(None);
             }
@@ -176,7 +200,13 @@ impl Plait {
             .active()
             .and_then(|id| self.tabs.model.get(id))
             .is_some_and(|tab| match tab.session().target() {
-                TabTarget::Existing { id, .. } => host.thread_known_without_agents(id),
+                TabTarget::Existing { id, .. } => {
+                    host.thread_known_without_agents(id)
+                        || self.navigation.error.is_some()
+                            && self.host.thread.snapshot.as_ref().is_some_and(|s| {
+                                s.id == *id && s.agents.is_empty() && !s.agents_truncated
+                            })
+                }
                 _ => true,
             })
     }
@@ -187,14 +217,13 @@ impl Plait {
             && self.panel_kind() == Some(PanelKind::Agents)
     }
 
-    fn read_panel_page(&mut self, stamp: PageStamp, revision: u64, cx: &mut Context<Self>) {
+    fn read_panel_page(&mut self, stamp: PageStamp, cx: &mut Context<Self>) {
         let Some(thread) = self.host.thread.selected.clone() else {
             return;
         };
         let issued = self.host.connection.agent_read_stamp(&thread);
         let client = self.host_client();
         let panel = &mut self.workspace.agents.panel;
-        let refresh = panel.finished;
         let before = panel.before.clone();
         let newest = before.is_none();
         let request = AgentList::Page {
@@ -222,29 +251,45 @@ impl Plait {
                 match result {
                     Ok(mut page) => {
                         let next = page.before.take();
-                        let first = page.agents.first().map(|a| a.id.clone());
                         let panel = &mut this.workspace.agents.panel;
                         if newest {
-                            panel.newest_revision = revision.max(page.revision);
+                            panel.stop_at = panel.head.take();
+                            panel.head = page.agents.last().map(|a| a.id.clone());
+                            panel.newer = None;
                         }
+                        let meets_previous = panel
+                            .stop_at
+                            .as_ref()
+                            .is_some_and(|id| page.agents.iter().any(|a| &a.id == id));
                         panel.dropped = panel.dropped.max(page.dropped);
-                        let newer = if newest { None } else { panel.newer.as_deref() };
-                        if !this.host.apply_agent_list_page(
+                        let position = if newest {
+                            AgentPagePosition::Newest
+                        } else {
+                            AgentPagePosition::Older {
+                                newer: panel.newer.as_deref(),
+                            }
+                        };
+                        let Some(applied) = this.host.apply_agent_list_page(
                             stamp.connection,
                             stamp.watch,
                             &thread,
                             issued,
-                            newer,
+                            position,
                             page,
-                        ) {
+                        ) else {
                             return;
+                        };
+                        if newest {
+                            panel.newest_revision = applied.revision;
                         }
-                        if !refresh {
-                            if first.is_some() {
-                                panel.newer = first;
-                            }
-                            panel.advance(next);
+                        if applied.skipped {
+                            // The next current read must also cover this hole.
+                            panel.head = None;
                         }
+                        if applied.first.is_some() {
+                            panel.newer = applied.first;
+                        }
+                        panel.advance(if meets_previous { None } else { next });
                         if this.workspace.history.display.is_some() {
                             this.reconcile_live_folding();
                         } else {
@@ -319,6 +364,13 @@ impl Plait {
         cx.stop_propagation();
     }
 
+    pub(in crate::ui) fn agent_option_focus(
+        &self,
+    ) -> impl Fn(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App) + use<> {
+        let focus = self.agent_list_focus.clone();
+        move |_, w, cx| w.focus(&focus, cx)
+    }
+
     fn panel_agent_row(
         &self,
         placed: &agents::PlacedAgent,
@@ -351,6 +403,7 @@ impl Plait {
         .when(selected, |el| {
             el.bg(rgb(colors().selected)).text_color(rgb(colors().text))
         })
+        .on_a11y_action(AccessibleAction::Focus, self.agent_option_focus())
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .on_activate(cx, move |this, w, cx| {
             w.focus(&this.agent_list_focus, cx);
@@ -362,26 +415,22 @@ impl Plait {
         let agents = &self.workspace.agents;
         let count = agents.view.as_ref().map_or(0, |v| v.panel_order.len());
         let mut body = column().p_2().gap_3().flex_1().min_h_0();
-        body = body.child(
-            column()
-                .id("panel-agent-list")
-                .role(Role::ListBox)
-                .aria_label("Thread agents")
-                .track_focus(&self.agent_list_focus)
-                .on_key_down(cx.listener(Self::move_panel_agent))
-                .focus_visible(focused_control)
-                .audited()
-                // Leave the inset focus outline clear of opaque selected rows.
-                .when(count > 0, |el| el.p(px(1.5)))
-                .h(px(if count > 0 {
-                    (count as f32 * 26.).min(260.) + 3.
-                } else {
-                    0.
-                }))
-                .max_h(relative(0.5))
-                .flex_shrink_0()
-                .when(count > 0, |el| {
-                    el.child(
+        if count > 0 {
+            body = body.child(
+                column()
+                    .id("panel-agent-list")
+                    .role(Role::ListBox)
+                    .aria_label("Thread agents")
+                    .track_focus(&self.agent_list_focus)
+                    .on_key_down(cx.listener(Self::move_panel_agent))
+                    .focus_visible(focused_control)
+                    .audited()
+                    // Leave the inset focus outline clear of opaque selected rows.
+                    .p(px(1.5))
+                    .h(px((count as f32 * 26.).min(260.) + 3.))
+                    .max_h(relative(0.5))
+                    .flex_shrink_0()
+                    .child(
                         uniform_list(
                             "panel-agent-rows",
                             count,
@@ -400,6 +449,7 @@ impl Plait {
                                 let view = agents.view.as_ref()?;
                                 let row = view.rows.get(id)?;
                                 Some(OffscreenSelection {
+                                    focus: self.agent_list_focus.clone(),
                                     order: view.panel_order.clone(),
                                     id: row.id.clone(),
                                     label: row.accessible.clone(),
@@ -409,17 +459,24 @@ impl Plait {
                         )
                         .track_scroll(&agents.panel.scroll)
                         .size_full(),
-                    )
-                }),
-        );
+                    ),
+            );
+        }
         if count == 0 && agents.panel.error.is_none() {
             body = body.child(a11y_text(
                 "agent-list-status",
                 if agents.panel.finished {
                     "No agent details were recorded."
+                } else if !self.host.connection.connected && !self.host.connection.connecting {
+                    "Disconnected"
+                } else if !self.has_agents_target()
+                    && let Some(error) = &self.navigation.error
+                {
+                    error.as_str()
                 } else {
                     "Loading agents…"
-                },
+                }
+                .to_owned(),
             ));
         }
         if agents.panel.dropped > 0 {
@@ -461,6 +518,7 @@ impl Plait {
 // Virtualization removes offscreen option nodes. Keep the accessible selection
 // under the focused list even when the person scrolls past its painted row.
 struct OffscreenSelection {
+    focus: FocusHandle,
     order: std::rc::Rc<[agents::PlacedAgent]>,
     id: SharedString,
     label: SharedString,
@@ -474,7 +532,7 @@ impl UniformListDecoration for OffscreenSelection {
         _: Point<Pixels>,
         _: Pixels,
         _: usize,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
         if self
@@ -484,15 +542,20 @@ impl UniformListDecoration for OffscreenSelection {
         {
             return div().into_any_element();
         }
-        div()
+        let option = div()
             .size(px(0.))
             .id((ElementId::from("panel-agent-row"), self.id.clone()))
             .role(Role::ListBoxOption)
             .aria_label(self.label.clone())
             .aria_selected(true)
-            .aria_active_descendant()
-            .audited()
-            .into_any_element()
+            .audited();
+        if self.focus.is_focused(window) {
+            option.aria_active_descendant()
+        } else {
+            let focus = self.focus.clone();
+            option.on_a11y_action(AccessibleAction::Focus, move |_, w, cx| w.focus(&focus, cx))
+        }
+        .into_any_element()
     }
 }
 
