@@ -36,6 +36,7 @@ mod collector {
         pub label: Option<String>,
         pub value: Option<String>,
         pub description: Option<String>,
+        pub selected: Option<bool>,
     }
 
     impl A11yNode {
@@ -177,6 +178,7 @@ mod collector {
                 bounds,
                 path: global_id.to_string(),
                 role,
+                selected: node.is_selected(),
                 label: node.label().map(str::to_owned),
                 value: node.value().map(str::to_owned),
                 description: node.description().map(str::to_owned),

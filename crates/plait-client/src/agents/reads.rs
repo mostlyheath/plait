@@ -1,6 +1,7 @@
 //! A card is addressed by its thread on one connection. Generations separate
 //! individual openings and revisions separate overlapping reads of that card.
 use super::*;
+use std::sync::Arc;
 
 #[derive(Debug, Default)]
 pub struct CardReads {
@@ -257,30 +258,31 @@ mod tests {
 #[derive(Default)]
 pub struct AgentDetails {
     reads: HashMap<String, OpenDetail>,
+    not_found: HashSet<String>,
     disclosed: HashSet<String>,
     selected: Option<String>,
     serial: u64,
 }
 
 pub struct DetailText {
-    pub command: Option<String>,
-    pub prompt: Option<String>,
-    pub ending: Option<String>,
-    pub earlier: Option<String>,
+    pub command: Option<Arc<str>>,
+    pub prompt: Option<Arc<str>>,
+    pub ending: Option<Arc<str>>,
+    pub earlier: Option<Arc<str>>,
     pub steps: Vec<StepText>,
     pub running_step: Option<usize>,
 }
 
 pub struct StepText {
-    pub name: String,
-    pub target: Option<String>,
+    pub name: Arc<str>,
+    pub target: Option<Arc<str>>,
     pub status: &'static str,
-    pub label: String,
+    pub label: Arc<str>,
 }
 
 impl From<&ThreadAgentReply> for DetailText {
     fn from(reply: &ThreadAgentReply) -> Self {
-        let escape = display_text::escape;
+        let escape = |text: &str| Arc::<str>::from(display_text::escape(text));
         let skip = reply.steps.len().saturating_sub(5);
         Self {
             command: (reply.agent.kind == AgentKind::Command).then(|| escape(&reply.agent.task)),
@@ -291,7 +293,7 @@ impl From<&ThreadAgentReply> for DetailText {
                 .or(reply.agent.note.as_deref())
                 .map(escape),
             earlier: (skip > 0)
-                .then(|| format!("{skip} earlier step{}", if skip == 1 { "" } else { "s" })),
+                .then(|| format!("{skip} earlier step{}", if skip == 1 { "" } else { "s" }).into()),
             running_step: reply
                 .steps
                 .iter()
@@ -311,7 +313,7 @@ impl From<&ThreadAgentReply> for DetailText {
                         name,
                         target,
                         status,
-                        label,
+                        label: label.into(),
                     }
                 })
                 .collect(),
@@ -326,13 +328,20 @@ pub struct OpenDetail {
     pub reply: Option<ThreadAgentReply>,
     pub text: Option<DetailText>,
     pub earlier: bool,
-    pub error: Option<String>,
+    pub error: Option<Arc<str>>,
 }
 
 impl AgentDetails {
     pub fn get(&self, id: &str) -> Option<&OpenDetail> {
         self.reads.get(id)
     }
+    pub fn needs_read(&self, id: &str) -> bool {
+        !self.not_found.contains(id)
+            && self
+                .get(id)
+                .is_none_or(|d| !d.pending && (d.requested.is_none() || d.error.is_some()))
+    }
+
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
     }
@@ -344,6 +353,7 @@ impl AgentDetails {
         }
         if let Some(previous) = self.selected.take()
             && !self.disclosed.contains(&previous)
+            && !self.not_found.contains(&previous)
         {
             self.reads.remove(&previous);
         }
@@ -357,7 +367,7 @@ impl AgentDetails {
     }
     pub fn close(&mut self, id: &str) -> bool {
         let was_open = self.disclosed.remove(id);
-        if self.selected() != Some(id) {
+        if self.selected() != Some(id) && !self.not_found.contains(id) {
             self.reads.remove(id);
         }
         was_open
@@ -397,7 +407,8 @@ impl AgentDetails {
         self.reads
             .iter()
             .filter(|(id, d)| {
-                !d.pending
+                !self.not_found.contains(*id)
+                    && !d.pending
                     && store
                         .get(id)
                         .is_some_and(|a| Some(a) != d.requested.as_ref())
@@ -409,7 +420,7 @@ impl AgentDetails {
         &mut self,
         id: &str,
         serial: u64,
-        result: Result<ThreadAgentReply, String>,
+        result: Result<ThreadAgentReply, crate::host::Error>,
     ) -> bool {
         let Some(detail) = self
             .reads
@@ -425,7 +436,12 @@ impl AgentDetails {
                 detail.reply = Some(reply);
             }
             Ok(_) => detail.error = Some("Host returned a different agent.".into()),
-            Err(error) => detail.error = Some(error),
+            Err(error) => {
+                if matches!(&error, crate::host::Error::Rejected(e) if e.code == "not_found") {
+                    self.not_found.insert(id.to_owned());
+                }
+                detail.error = Some(error.to_string().into());
+            }
         }
         true
     }
@@ -442,20 +458,62 @@ mod detail_tests {
         details.select(Some("a"));
         let first = details.begin(&a);
         details.select(Some("b"));
-        assert!(!details.complete("a", first, Err("old".into())));
+        assert!(!details.complete("a", first, Err(crate::host::Error::Transport("old".into()))));
         details.select(Some("a"));
         let second = details.begin(&a);
-        assert!(!details.complete("a", first, Err("old".into())));
+        assert!(!details.complete("a", first, Err(crate::host::Error::Transport("old".into()))));
         assert!(details.disclosure("a").is_none());
         details.open_disclosure("a");
         details.select(None);
-        assert!(details.complete("a", second, Err("current".into())));
+        assert!(details.complete(
+            "a",
+            second,
+            Err(crate::host::Error::Transport("current".into()))
+        ));
         assert!(details.disclosure("a").is_some());
         details.select(Some("a"));
         assert!(details.close("a"));
         assert!(details.get("a").is_some());
         details.select(None);
         assert!(details.get("a").is_none());
+    }
+
+    #[test]
+    fn shared_details_retry_on_activation_and_remember_not_found() {
+        use crate::host::{Error, HostError};
+        let mut a = agent("a", "run", AgentState::Running);
+        let mut details = AgentDetails::default();
+        details.open_disclosure("a");
+        details.select(Some("a"));
+        details.begin(&a);
+        assert!(!details.needs_read("a"));
+        details.pause();
+        assert!(details.needs_read("a"));
+        let read = details.begin(&a);
+        assert!(details.complete("a", read, Err(Error::Transport("disconnected".into()))));
+        details.close("a");
+        details.open_disclosure("a");
+        assert!(details.needs_read("a"));
+        let read = details.begin(&a);
+        let missing = HostError {
+            code: "not_found".into(),
+            message: "Missing agent".into(),
+            retry_after_seconds: None,
+            outcome: None,
+        };
+        assert!(details.complete("a", read, Err(Error::Rejected(missing))));
+        details.select(None);
+        details.close("a");
+        a.state = AgentState::Completed;
+        let mut store = AgentStore::default();
+        store.apply(vec![a], false);
+        assert!(details.changed(&store).is_empty());
+        details.select(Some("a"));
+        assert!(!details.needs_read("a"));
+        assert_eq!(
+            details.get("a").unwrap().error.as_deref(),
+            Some("not_found: Missing agent")
+        );
     }
 
     #[test]
@@ -468,8 +526,12 @@ mod detail_tests {
         details.pause();
         assert_eq!(details.changed(&store), ["a"]);
         let current = details.begin(&a);
-        assert!(!details.complete("a", stale, Err("old".into())));
-        assert!(details.complete("a", current, Err("current".into())));
+        assert!(!details.complete("a", stale, Err(crate::host::Error::Transport("old".into()))));
+        assert!(details.complete(
+            "a",
+            current,
+            Err(crate::host::Error::Transport("current".into()))
+        ));
         assert!(details.changed(&store).is_empty());
     }
 
@@ -480,8 +542,12 @@ mod detail_tests {
         let old = details.begin(&a);
         details.close("a");
         let new = details.begin(&a);
-        assert!(!details.complete("a", old, Err("stale".into())));
-        assert!(details.complete("a", new, Err("disconnected".into())));
+        assert!(!details.complete("a", old, Err(crate::host::Error::Transport("stale".into()))));
+        assert!(details.complete(
+            "a",
+            new,
+            Err(crate::host::Error::Transport("disconnected".into()))
+        ));
         assert_eq!(
             details.get("a").unwrap().error.as_deref(),
             Some("disconnected")

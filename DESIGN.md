@@ -1234,7 +1234,8 @@ the state line counts.
 
 - **The list** is at the top: every agent of the thread, newest turn first,
   drawn as above, nested ones indented. The selected row has the selection
-  fill and is the heading of what is under it.
+  fill and is the heading of what is under it. When the host counted agents it
+  could not record, the list ends with `N more` in hint text.
 - **Under it**, the selected agent: what it was asked, its latest steps as
   work rows, and its result or the harness's words about how it ended. For
   a command, only the command. While the selected agent runs, the one

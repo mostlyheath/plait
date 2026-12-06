@@ -262,6 +262,7 @@ pub struct Plait {
     panels: panels::Panels,
     focus: FocusHandle,
     /// The conversation field that gets focus back after changing views.
+    agent_list_focus: FocusHandle,
     panel_focus: [FocusHandle; 5],
     conversation_focus: Option<FocusHandle>,
     /// The window control that had focus before conversation find opened.
@@ -495,6 +496,7 @@ impl Plait {
             remote_listing: None,
             panels: Default::default(),
             focus,
+            agent_list_focus: cx.focus_handle().tab_stop(true),
             panel_focus: std::array::from_fn(|_| cx.focus_handle()),
             conversation_focus: None,
             conversation_find_focus: None,
@@ -564,6 +566,8 @@ impl Plait {
         let entity = cx.entity();
         cx.observe_in(&entity, window, |this, _, window, cx| {
             this.sync_graph_capability(window, cx);
+            this.sync_agents_panel(window, cx);
+            this.dismiss_unfocused_agent_menu(window, cx);
             this.restore_machine(window, cx)
         })
         .detach();
@@ -1052,7 +1056,12 @@ impl Plait {
             self.return_conversation_focus(window, cx);
         } else {
             self.panels.focused = Some(self.panel_focus_kind());
-            window.focus(&self.panel_focus[self.panel_focus_kind() as usize], cx);
+            let focus = if kind == Some(PanelKind::Agents) {
+                &self.agent_list_focus
+            } else {
+                &self.panel_focus[self.panel_focus_kind() as usize]
+            };
+            window.focus(focus, cx);
         }
     }
 
@@ -1586,8 +1595,6 @@ impl Render for Plait {
         {
             self.changes_hint.set(self.changes_hint.get().left());
         }
-        self.sync_agents_panel(window, cx);
-        self.dismiss_unfocused_agent_menu(window, cx);
         self.cover_workspace(window, cx);
         self.panels.viewport = f32::from(window.viewport_size().width);
         self.advance_reveals(window);

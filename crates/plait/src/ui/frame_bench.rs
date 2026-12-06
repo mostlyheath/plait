@@ -91,7 +91,7 @@ impl Harness {
     }
 
     /// Wheel scroll over `at`, delivered like the platform would.
-    fn wheel(&mut self, at: Point<Pixels>, dy: f32) {
+    pub(super) fn wheel(&mut self, at: Point<Pixels>, dy: f32) {
         let event = PlatformInput::Scroll(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(dy))),

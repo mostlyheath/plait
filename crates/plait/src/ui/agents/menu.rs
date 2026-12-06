@@ -153,7 +153,7 @@ impl Plait {
 
     pub(in crate::ui) fn dismiss_unfocused_agent_menu(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(menu) = &self.workspace.agents.menu else {
@@ -163,24 +163,19 @@ impl Plait {
             self.workspace.agents.menu = None;
             return;
         }
-        // Virtualized triggers and their runs can disappear during this draw.
-        let focus = menu.focus.clone();
-        cx.defer_in(window, move |this, window, cx| {
-            if this
+        if menu.trigger.get().is_some() && !menu.focus.is_rendered(window)
+            || menu.site == "header-agents" && !self.conversation_end_hidden()
+            || !self
                 .workspace
                 .agents
-                .menu
+                .view
                 .as_ref()
-                .is_some_and(|m| m.focus == focus)
-                && !focus.is_rendered(window)
-            {
-                this.workspace.agents.menu = None;
-                if focus.is_focused(window) {
-                    window.focus(&this.focus, cx);
-                }
-                cx.notify();
-            }
-        });
+                .is_some_and(|view| view.runs.contains_key(&menu.run))
+        {
+            self.workspace.agents.menu = None;
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
     }
 
     fn tab_from_agent_menu(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,7 +1,7 @@
 //! Agent rows share the same marks and wording across the conversation and lists.
 mod cards;
 mod menu;
-mod panel;
+pub(super) mod panel;
 mod presentation;
 pub(super) use cards::{CardSelection, Cards};
 use presentation::{AgentView, DisplayAgent};
@@ -267,13 +267,15 @@ impl Plait {
                 .aria_expanded(detail.is_some())
                 .on_activate(cx, move |this, _, cx| this.toggle_agent_detail(&key, cx)),
             )
-            .when_some(detail, |el, d| el.child(self.detail_body(id, d, false, cx)))
+            .when_some(detail, |el, d| {
+                el.child(self.detail_body(&row.id, d, false, cx))
+            })
             .into_any_element()
     }
 
     fn detail_body(
         &self,
-        id: &str,
+        id: &SharedString,
         detail: &OpenDetail,
         panel: bool,
         cx: &Context<Self>,
@@ -285,7 +287,7 @@ impl Plait {
                 } else {
                     "agent-detail"
                 }),
-                SharedString::from(id.to_owned()),
+                id.clone(),
             ))
             .role(Role::Group)
             .aria_label("Agent detail")
@@ -297,7 +299,11 @@ impl Plait {
         let Some(reply) = &detail.text else {
             return body.child(a11y_text(
                 "status",
-                detail.error.clone().unwrap_or_else(|| "Loading…".into()),
+                detail
+                    .error
+                    .as_ref()
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| "Loading…".into()),
             ));
         };
         if let Some(command) = &reply.command {
@@ -309,21 +315,15 @@ impl Plait {
         body = body.children(reply.prompt.clone().map(|s| a11y_text("prompt", s)));
         let skip = reply.steps.len().saturating_sub(5);
         if !panel && let Some(label) = reply.earlier.clone() {
-            let key = id.to_owned();
+            let key = id.clone();
             body = body.child(
-                button(
-                    (
-                        ElementId::from("agent-steps"),
-                        SharedString::from(key.clone()),
-                    ),
-                    label,
-                )
-                .aria_expanded(detail.earlier)
-                .on_activate(cx, move |this, _, cx| {
-                    this.workspace.agents.details.toggle_steps(&key);
-                    this.remeasure_agent(&key);
-                    cx.notify();
-                }),
+                button((ElementId::from("agent-steps"), key.clone()), label)
+                    .aria_expanded(detail.earlier)
+                    .on_activate(cx, move |this, _, cx| {
+                        this.workspace.agents.details.toggle_steps(&key);
+                        this.remeasure_agent(&key);
+                        cx.notify();
+                    }),
             );
         }
         let mut steps = column()
@@ -332,9 +332,7 @@ impl Plait {
             .aria_label("Steps")
             .audited()
             .when(panel, |el| el.ml(px(-17.)).pr(px(4.)));
-        let running_step = reply
-            .running_step
-            .filter(|_| panel && self.panel_agent_running(id));
+        let mark_position = panel.then(|| self.panel_running_mark()).flatten();
         for (index, step) in reply
             .steps
             .iter()
@@ -343,6 +341,8 @@ impl Plait {
         {
             steps = steps.child(
                 row()
+                    .w_full()
+                    .min_w_0()
                     .id(("agent-step", index))
                     .role(Role::ListItem)
                     .aria_label(step.label.clone())
@@ -350,16 +350,12 @@ impl Plait {
                     .h(px(26.))
                     .gap_1()
                     .when(panel, |el| {
-                        el.child(
-                            div()
-                                .w(px(13.))
-                                .flex_shrink_0()
-                                .when(running_step == Some(index), |slot| {
-                                    slot.child(running_mark(px(13.)))
-                                }),
-                        )
+                        el.child(div().w(px(13.)).flex_shrink_0().when(
+                            mark_position == Some(panel::RunningMark::Step(index)),
+                            |slot| slot.child(running_mark(px(13.))),
+                        ))
                     })
-                    .child(step.name.clone())
+                    .child(SharedString::from(&step.name))
                     .when_some(step.target.clone(), |el, t| {
                         el.child(
                             div()
@@ -367,7 +363,7 @@ impl Plait {
                                 .flex_1()
                                 .font_family(mono())
                                 .truncate()
-                                .child(t),
+                                .child(SharedString::from(t)),
                         )
                     })
                     .when(panel && step.target.is_none(), |el| {
@@ -396,10 +392,10 @@ impl Plait {
         }
     }
 
-    fn toggle_agent_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_agent_detail(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.workspace.agents.details.close(id) {
             self.workspace.agents.details.open_disclosure(id);
-            if self.workspace.agents.details.get(id).is_none() {
+            if self.workspace.agents.details.needs_read(id) {
                 self.read_agent_detail(id, cx);
             }
         }
@@ -408,11 +404,18 @@ impl Plait {
     }
 
     pub(super) fn refresh_agent_details(&mut self, cx: &mut Context<Self>) {
+        if self.overview.is_some() || !self.host.connection.connected {
+            return;
+        }
         let Some(store) = self.agent_store() else {
             return;
         };
         for id in self.workspace.agents.details.changed(store) {
-            self.read_agent_detail(&id, cx);
+            if self.agents_panel_visible()
+                || self.workspace.agents.details.disclosure(&id).is_some()
+            {
+                self.read_agent_detail(&id, cx);
+            }
         }
     }
 
@@ -441,11 +444,7 @@ impl Plait {
                 {
                     return;
                 }
-                if !this.workspace.agents.details.complete(
-                    &key,
-                    serial,
-                    result.map_err(|e| e.to_string()),
-                ) {
+                if !this.workspace.agents.details.complete(&key, serial, result) {
                     return;
                 }
                 this.refresh_agent_details(cx);

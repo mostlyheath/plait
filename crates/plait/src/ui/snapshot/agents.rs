@@ -28,6 +28,9 @@ pub(super) struct Scene {
     rows: Arc<Mutex<Vec<Value>>>,
     details: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     revision: u64,
+    #[cfg(debug_assertions)]
+    pages: Arc<Mutex<Vec<Option<String>>>>,
+    dropped: Arc<std::sync::atomic::AtomicU64>,
     reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -39,6 +42,12 @@ impl Scene {
         let details = Arc::new(Mutex::new(std::collections::HashMap::<String, Value>::new()));
         let detail_replies = details.clone();
         let requests = reads.clone();
+        #[cfg(debug_assertions)]
+        let pages = Arc::new(Mutex::new(Vec::new()));
+        #[cfg(debug_assertions)]
+        let page_requests = pages.clone();
+        let dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let dropped_count = dropped.clone();
         let client = test_host::TestHost::read_client_with(std::env::temp_dir(), move |request| {
             if matches!(
                 request["op"].as_str(),
@@ -50,6 +59,13 @@ impl Scene {
             let result = match request["op"].as_str()? {
                 "history" if request["before"].is_null() => json!({"items":[],"before":null}),
                 "thread_agents" => {
+                    #[cfg(debug_assertions)]
+                    if request["run"].is_null() {
+                        page_requests
+                            .lock()
+                            .unwrap()
+                            .push(request["before"].as_str().map(str::to_owned));
+                    }
                     let end = request["before"]
                         .as_str()
                         .and_then(|s| s.parse::<usize>().ok())
@@ -60,7 +76,7 @@ impl Scene {
                     } else {
                         end.saturating_sub(2)
                     };
-                    json!({"schema":1,"agents":rows[start..end],"before":(start>0).then(||start.to_string()),"revision":100,"dropped":0})
+                    json!({"schema":1,"agents":rows[start..end],"before":(start>0).then(||start.to_string()),"revision":100,"dropped":dropped_count.load(std::sync::atomic::Ordering::Relaxed)})
                 }
                 "thread_agent" => {
                     let agent = rows.iter().find(|a| a["id"] == request["agent_id"])?;
@@ -71,6 +87,9 @@ impl Scene {
                         .unwrap()
                         .get(request["agent_id"].as_str()?)
                     {
+                        if detail.get("error").is_some() {
+                            return Some(detail.clone());
+                        }
                         reply.as_object_mut()?.extend(detail.as_object()?.clone());
                     }
                     reply
@@ -86,6 +105,9 @@ impl Scene {
             rows,
             details,
             revision: 0,
+            #[cfg(debug_assertions)]
+            pages,
+            dropped,
             reads,
         }
     }

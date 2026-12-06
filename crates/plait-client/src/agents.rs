@@ -59,6 +59,41 @@ impl AgentStore {
         self.merge_through(incoming, through_anchor);
     }
 
+    /// Thread-list pages are contiguous. Replace their rows as a single block
+    /// immediately before the newer page, preserving unrelated watch rows.
+    pub(super) fn merge_list_page(&mut self, rows: Vec<Agent>, newer: Option<&str>) {
+        if rows.is_empty() {
+            return;
+        }
+        let batch = self.batch(rows);
+        let boundary = newer
+            .and_then(|id| self.index.get(id).copied())
+            .or_else(|| {
+                batch
+                    .agents
+                    .iter()
+                    .filter_map(|row| self.index.get(&row.id))
+                    .max()
+                    .map(|i| i + 1)
+            })
+            .unwrap_or(self.agents.len());
+        let mut retained = std::mem::take(&mut self.agents).into_iter();
+        self.index.clear();
+        for old in retained
+            .by_ref()
+            .take(boundary)
+            .filter(|a| !batch.index.contains_key(&a.id))
+        {
+            self.push(old);
+        }
+        for row in batch.agents {
+            self.push(row);
+        }
+        for old in retained.filter(|a| !batch.index.contains_key(&a.id)) {
+            self.push(old);
+        }
+    }
+
     fn merge_through(&mut self, incoming: Vec<Agent>, retained_count: usize) {
         if incoming.is_empty() {
             return;

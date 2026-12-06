@@ -133,7 +133,7 @@ impl Plait {
                 PaneKind::Agents,
             ),
         ] {
-            if k == PaneKind::Agents && !self.has_agents_target() {
+            if k == PaneKind::Agents && kind != k && !self.has_agents_target() {
                 continue;
             }
             tabs = tabs.child(
@@ -171,9 +171,6 @@ impl Plait {
             .audited()
             .tab_group()
             .track_focus(&self.panel_focus[kind as usize])
-            .when(kind == PaneKind::Agents, |el| {
-                el.on_key_down(cx.listener(Self::move_panel_agent))
-            })
             .relative()
             .w(px(width))
             .flex_shrink_0()
