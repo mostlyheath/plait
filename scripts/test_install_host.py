@@ -45,6 +45,11 @@ class HostInstallTests(unittest.TestCase):
         (source / 'bin').mkdir(parents=True)
         host = source / 'bin/plait-host'
         host.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/calls"\n'
+                        'if [ "$1" = install-service ]; then\n'
+                        '  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"\n'
+                        '  mkdir -p "$units"\n'
+                        '  echo "[Service]" > "$units/plait-host.service"\n'
+                        '  echo "ExecStart=\\"$0\\" run-user" >> "$units/plait-host.service"\nfi\n'
                         '[ "$1" = active-runs ] && echo "${TEST_ACTIVE_RUNS:-0}"\nexit 0\n')
         host.chmod(0o755)
         (source / 'bin/node').write_text('node')
@@ -63,6 +68,7 @@ class HostInstallTests(unittest.TestCase):
         self.script = ROOT / "scripts/install.sh"
         self.env = {**os.environ, 'HOME': str(self.home), 'USER': 'test',
                     'PATH': str(self.bin) + ':/usr/bin:/bin', 'TEST_ASSETS': str(self.assets)}
+        self.env.pop('XDG_CONFIG_HOME', None)
 
     def write_manifest(self):
         (self.release / 'update-host-linux-x86_64.json').write_text(json.dumps(self.manifest))
@@ -122,14 +128,75 @@ class HostInstallTests(unittest.TestCase):
         self.env['TEST_EXECSTART'] = str(source)
         tailnet = self.home / '.config/systemd/user/plait-host-tailnet.service'
         tailnet.parent.mkdir(parents=True)
-        tailnet.write_text('unit')
+        tailnet.write_text('[Service]\nExecStart="/source/plait-host" serve --tailnet\n')
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(link.resolve(), self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait-host')
         calls = (self.home / 'systemctl-calls').read_text()
         self.assertIn('--user restart plait-host.service', calls)
-        self.assertIn('--user restart plait-host-tailnet.service', calls)
+        self.assertIn('--user try-restart plait-host-tailnet.service', calls)
+        self.assertIn(str(link.resolve()), tailnet.read_text())
         self.assertIn('data in ~/.local/share/plait was kept', result.stdout)
+
+    def test_source_migration_leaves_disabled_listener_stopped(self):
+        link, _ = self.source_link()
+        config = self.root / 'custom config'
+        self.env['XDG_CONFIG_HOME'] = str(config)
+        tailnet = config / 'systemd/user/plait-host-tailnet.service'
+        tailnet.parent.mkdir(parents=True)
+        original = (b'[Service]\r\nExecStart=/unused\r\nExecStart=\r\n'
+                    b'  ExecStart = "/source host/plait-host" serve --store "/my store"\t--tailnet --port 8123\r\n'
+                    b'Restart=no\r\n')
+        tailnet.write_bytes(original)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(tailnet.read_bytes(), original.replace(b'/source host/plait-host', os.fsencode(link.resolve())))
+        self.assertNotIn('--tailnet', (self.home / 'calls').read_text())
+        self.assertEqual((self.home / 'systemctl-calls').read_text().splitlines(), [
+            '--user is-active --quiet plait-host.service',
+            '--user restart plait-host.service',
+            '--user daemon-reload',
+            '--user try-restart plait-host-tailnet.service',
+        ])
+
+    def test_source_migration_warns_and_skips_ambiguous_listener(self):
+        link, source = self.source_link()
+        listener = self.home / '.config/systemd/user/plait-host-tailnet.service'
+        listener.parent.mkdir(parents=True)
+        original = b'[Service]\nExecStart=/old/plait-host serve --tailnet\nExecStart=/custom\n'
+        listener.write_bytes(original)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Warning:', result.stderr)
+        self.assertNotEqual(link.resolve(), source)
+        self.assertEqual(listener.read_bytes(), original)
+        self.assertNotIn('try-restart', (self.home / 'systemctl-calls').read_text())
+
+    def test_source_migration_refuses_linked_listener(self):
+        self.source_link()
+        target = self.home / 'personal.service'
+        original = b'[Service]\nExecStart=/old/plait-host serve --tailnet\n'
+        target.write_bytes(original)
+        listener = self.home / '.config/systemd/user/plait-host-tailnet.service'
+        listener.parent.mkdir(parents=True)
+        listener.symlink_to(target)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Warning:', result.stderr)
+        self.assertEqual(listener.readlink(), target)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertNotIn('try-restart', (self.home / 'systemctl-calls').read_text())
+
+    def test_source_migration_preserves_mask(self):
+        self.source_link()
+        listener = self.home / '.config/systemd/user/plait-host-tailnet.service'
+        listener.parent.mkdir(parents=True)
+        listener.symlink_to('/dev/null')
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(listener), '/dev/null')
+        self.assertNotIn('--tailnet', (self.home / 'calls').read_text())
+        self.assertNotIn('plait-host-tailnet.service', (self.home / 'systemctl-calls').read_text())
 
     def test_source_migration_refuses_active_runs(self):
         link, source = self.source_link()

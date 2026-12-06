@@ -83,20 +83,6 @@ fn runner_argv(run_id: &str, command: &[String], systemd: bool) -> io::Result<Ve
     Ok(args)
 }
 
-fn unit_path_for(unit: &str) -> io::Result<PathBuf> {
-    let base = match env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => {
-            PathBuf::from(env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is not set"))?)
-                .join(".config")
-        }
-    };
-    if !base.is_absolute() {
-        return Err(io::Error::other("configuration directory must be absolute"));
-    }
-    Ok(base.join("systemd/user").join(unit))
-}
-
 /// Refuses a symlink at the unit file or the two folders this command
 /// creates under the configuration directory. Folders above those, such as
 /// a `/home` that links to `/var/home`, are the system's own layout.
@@ -174,7 +160,7 @@ pub fn install(tailnet: bool) -> io::Result<()> {
             )
             .replace(" run-user", " serve --tailnet");
     }
-    let path = unit_path_for(unit)?;
+    let path = plait_release::linux::systemd_user_directory()?.join(unit);
     reject_symlinks(&path)?;
     let parent = path
         .parent()
@@ -223,7 +209,7 @@ pub fn install(tailnet: bool) -> io::Result<()> {
 
 pub fn uninstall() -> io::Result<()> {
     systemctl(&["disable", "--now", UNIT])?;
-    let path = unit_path_for(UNIT)?;
+    let path = plait_release::linux::systemd_user_directory()?.join(UNIT);
     reject_symlinks(&path)?;
     match fs::read_to_string(&path) {
         Ok(text) if text.lines().any(|line| line == DESCRIPTION) => {

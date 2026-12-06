@@ -38,6 +38,101 @@ print(json.dumps(value) if isinstance(value, (dict, list)) else value)' "$1" "$2
     fi
 }
 
+refresh_linux_listener() {
+    local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    local listener="$units/plait-host-tailnet.service"
+    if [[ -L "$listener" && $(readlink -- "$listener") == /dev/null ]]; then return 0; fi
+    if [[ ! -e "$listener" && ! -L "$listener" ]]; then return 0; fi
+    if [[ -L "$units" || -L "${units%/*}" || -L "$listener" || ! -f "$listener" ]]; then
+        printf 'Expected a regular listener unit under systemd/user: %s\n' "$listener" >&2
+        return 1
+    fi
+    # Older packaged hosts only have install-service --tailnet, which enables the unit.
+    python3 - "$units" <<'PYTHON' || return 1
+import os, pathlib, re, sys, tempfile
+units = pathlib.Path(sys.argv[1])
+listener = units / 'plait-host-tailnet.service'
+
+def start_command(lines):
+    service = False
+    commands = []
+    for index, line in enumerate(lines):
+        line = line.strip(' \t\r')
+        if line.startswith(('#', ';')):
+            continue
+        if line.endswith('\\'):
+            sys.exit('Cannot interpret a continued service line.')
+        if line.startswith('['):
+            service = line == '[Service]'
+        elif service:
+            key, equals, value = line.partition('=')
+            if equals and key.rstrip(' \t') == 'ExecStart':
+                value = value.lstrip(' \t')
+                if value:
+                    commands.append((index, value))
+                else:
+                    commands.clear()
+    if len(commands) != 1:
+        sys.exit('Expected one effective service ExecStart.')
+    return commands[0]
+
+# Keep the spelling of each token, including systemd quoting and escapes.
+token = re.compile(r"""[ \t]*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^'" \t][^ \t]*)(?=[ \t]|$)""")
+def words(command):
+    offset = 0
+    while offset < len(command):
+        match = token.match(command, offset)
+        if not match:
+            sys.exit('Cannot interpret service command quoting.')
+        yield match[1]
+        offset = match.end()
+
+def unquote(word):
+    return word[1:-1] if word.startswith(('"', "'")) else word
+
+def host_command(command):
+    args = words(command)
+    path = next(args, '')
+    name = unquote(path)
+    if not (name == 'plait-host' or name.startswith('/') and name.endswith('/plait-host')):
+        sys.exit('Cannot identify the host executable.')
+    return path, args
+
+_, owner = start_command((units / 'plait-host.service').read_text(encoding='utf-8').split('\n'))
+executable, args = host_command(owner)
+if list(args) != ['run-user']:
+    sys.exit('Cannot identify the installed host command.')
+# Split only on LF and retain any CR so just the executable changes.
+lines = listener.read_bytes().decode('utf-8').split('\n')
+index, command = start_command(lines)
+path, args = host_command(command)
+if unquote(next(args, '')) != 'serve':
+    sys.exit('Cannot identify the listener command.')
+tailnet = False
+for arg in args:
+    option = unquote(arg)
+    if option == '--tailnet':
+        tailnet = True
+    elif option in ('--port', '--store'):
+        if next(args, None) is None:
+            sys.exit('Missing listener argument.')
+    else:
+        sys.exit('Unrecognized listener argument.')
+if not tailnet:
+    sys.exit('Cannot identify the Tailscale listener.')
+lines[index] = lines[index].replace(path, executable, 1)
+with tempfile.NamedTemporaryFile(mode='wb', dir=units, delete=False) as staged:
+    try:
+        os.fchmod(staged.fileno(), listener.stat().st_mode & 0o777)
+        staged.write('\n'.join(lines).encode('utf-8'))
+        staged.flush()
+        os.replace(staged.name, listener)
+    finally:
+        pathlib.Path(staged.name).unlink(missing_ok=True)
+PYTHON
+    systemctl --user daemon-reload && systemctl --user try-restart plait-host-tailnet.service
+}
+
 install_linux_host() {
     local version=$1 arch build_id base name expected actual archive releases_dir current running status migration=false count
     [[ $(uname -s) == Linux ]] || fail 'The host installer requires Linux.'
@@ -127,13 +222,8 @@ print(m.group(1))') || fail 'Could not inspect the running host service.'
     ln -sfn -- "$releases_dir/$build_id/bin/plait-host" "$HOME/.local/bin/plait-host"
     "$releases_dir/$build_id/bin/plait-host" install-service
     if "$migration"; then
-        if [[ -f "$HOME/.config/systemd/user/plait-host-tailnet.service" ]]; then
-            "$releases_dir/$build_id/bin/plait-host" install-service --tailnet
-        fi
         systemctl --user restart plait-host.service || fail 'Could not restart plait-host.service.'
-        if [[ -f "$HOME/.config/systemd/user/plait-host-tailnet.service" ]]; then
-            systemctl --user restart plait-host-tailnet.service || fail 'Could not restart plait-host-tailnet.service.'
-        fi
+        refresh_linux_listener || printf 'Warning: could not refresh plait-host-tailnet.service.\n' >&2
         printf 'Replaced the source-built host; data in ~/.local/share/plait was kept.\n'
     fi
     if [[ $(loginctl show-user "${USER:-}" -p Linger 2>/dev/null || true) != Linger=yes ]]; then

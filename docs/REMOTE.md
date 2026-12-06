@@ -117,6 +117,14 @@ plait-host tailnet allow --me
 plait-host install-service --tailnet
 ```
 
+If you turned the listener off, check that it is still off after updating to
+the release that first preserves this setting. The previously installed host
+runs that update and can turn the listener back on. Run
+`systemctl --user status plait-host-tailnet.service` on the Linux host and look
+for `inactive` and either `disabled` or `masked`. If needed, run
+`systemctl --user disable --now plait-host-tailnet.service` to turn it off again.
+Later updates keep the listener as you left it.
+
 The owner host service must also run. Alternatively start the listener with
 `plait-host serve --tailnet [--port 7419] [--store PATH]`. Use
 `plait-host tailnet allow <login>` for another login; tagged nodes also require
