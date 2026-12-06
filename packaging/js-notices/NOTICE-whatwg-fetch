@@ -1,0 +1,8 @@
+Fetch Standard — Copyright © 2018 WHATWG (Apple, Google, Mozilla, Microsoft).
+https://fetch.spec.whatwg.org/commit-snapshots/ae716822cb3a61843226cd090eefc6589446c1d2/
+
+node-fetch excerpts the fetch algorithm in source comments and adapts the Headers
+constructor example for Node.js. The source is licensed under Creative Commons
+Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/legalcode
+https://github.com/whatwg/fetch/blob/ae716822cb3a61843226cd090eefc6589446c1d2/LICENSE

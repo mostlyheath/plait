@@ -19,6 +19,42 @@
       ],
       "sha256": "328c22730dddb3750dc7eb47656dfaeeefc5da026fd0254318a2be081937e7de"
     },
+    "internal/shims.js": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "1852c67207215c1aebfa17f9765900c6dffb790612a150168b07b3d5942a21f8"
+    },
+    "internal/shims.mjs": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "cf14bc271b8a220b2edf02733ff9456aadf457b8c340b0ce3fb9529d81ecf5d9"
+    },
+    "internal/stream-utils.js": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "f32b3e74729fba6a9fd42e2148e0b093e7bff8d881b900a53083ce955b7b3146"
+    },
+    "internal/stream-utils.mjs": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "2903cf1502b57f77a39bbcefaca08dc8aa0b4922f4752b18485b73f3ce9a7c06"
+    },
+    "internal/utils/path.js": {
+      "packages": [
+        "RFC 3986 URI grammar"
+      ],
+      "sha256": "fb6e4860cab64da33dd1dd05785445ef769c40598fc9993a3b3be724becb592c"
+    },
+    "internal/utils/path.mjs": {
+      "packages": [
+        "RFC 3986 URI grammar"
+      ],
+      "sha256": "8d8555a8ec7a524f84593252a71707f94b97219abc50d5ddeb9a313e0ebcd851"
+    },
     "lib/credentials/credential-chain.js": {
       "packages": [
         "@anthropic-ai/sdk 0.129.0",
@@ -148,6 +184,7 @@
     "dist/bundle/chunks/chunk-36QC74V4.js": {
       "packages": [
         "@earendil-works/pi-coding-agent 1.5.2",
+        "Windows argument escaping (qntm)",
         "cross-spawn 7.0.6",
         "isexe 2.0.0",
         "path-key 3.1.1",
@@ -194,6 +231,7 @@
         "@anthropic-ai/sdk 0.129.0",
         "@earendil-works/pi-coding-agent 1.5.2",
         "@stablelib/base64 1.0.1",
+        "ReadableStream async iterator (Mattias Buelens)",
         "fast-sha256 1.3.0",
         "standardwebhooks 1.1.1",
         "typescript (emitted helpers)"
@@ -233,6 +271,7 @@
     "dist/bundle/chunks/chunk-CF5GWZHW.js": {
       "packages": [
         "@earendil-works/pi-coding-agent 1.5.2",
+        "ReadableStream async iterator (Mattias Buelens)",
         "openai 7.19.0"
       ],
       "sha256": "7f9318ab1ffb8790307f100b13710731d409147788ceca33f4a1eed223f17454"
@@ -316,6 +355,7 @@
     "dist/bundle/chunks/chunk-LVVZS2NO.js": {
       "packages": [
         "@earendil-works/pi-coding-agent 1.5.2",
+        "WHATWG Streams reference implementation",
         "fetch-blob 3.2.0",
         "formdata-polyfill 4.0.10",
         "node-domexception 1.0.0",
@@ -604,6 +644,7 @@
     "dist/bundle/chunks/lib-4AVRLBHM.js": {
       "packages": [
         "@earendil-works/pi-coding-agent 1.5.2",
+        "Community Scheme Wiki keyword list",
         "highlight.js 10.7.3"
       ],
       "sha256": "1ada30d2ddabb60ad5f86e95d7a13d7826ae737a81e8ad2da5efe90994f18c3a"
@@ -1133,6 +1174,14 @@
       "sha256": "7d76ae0f8ecc0a8c053de97b0f695f3fa3df33f692d1bd241307995304e5f63d"
     }
   },
+  "cross-spawn 7.0.6": {
+    "lib/util/escape.js": {
+      "packages": [
+        "Windows argument escaping (qntm)"
+      ],
+      "sha256": "5d61b2829e0e7912874e1e664146554d0cd02fd5524abf4ea59a879f0fc30675"
+    }
+  },
   "diff 8.0.4": {
     "dist/diff.js": {
       "packages": [
@@ -1327,6 +1376,198 @@
         "typescript (emitted helpers)"
       ],
       "sha256": "1295d208af97e5fbb2a1f38463afdfc27efc4c5178b1e22073d258f749b9bcea"
+    }
+  },
+  "highlight.js 10.7.3": {
+    "lib/languages/scheme.js": {
+      "packages": [
+        "Community Scheme Wiki keyword list"
+      ],
+      "sha256": "9d4043fb579d45f17353ccad9a6da5db6307e1f4585f0dc858ee4938cd693cd2"
+    },
+    "scss/a11y-dark.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "7dbbc0247e7937e130c7201d06da6f8736456ca0c793f59a27746d9dee2dd5a5"
+    },
+    "scss/a11y-light.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "ec28b8dfb369b6c276d0f603575c9081f25fe4cd66b4b44f25ed533d1623fcce"
+    },
+    "scss/an-old-hope.scss": {
+      "packages": [
+        "An Old Hope (Jesse Leite)",
+        "Base16 (Chris Kempson)"
+      ],
+      "sha256": "19f0a9f7777fdac4b68cdbb07b77adf05f3c6bcd81bd09da164115423ae73939"
+    },
+    "scss/codepen-embed.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)"
+      ],
+      "sha256": "8199bb05df3b3bf291949a63ac6941584ce173bed51ec6a540f5280b79d319a5"
+    },
+    "scss/monokai-sublime.scss": {
+      "packages": [
+        "Monokai Sublime (noformnocontent)"
+      ],
+      "sha256": "fe66aef28788cf660b2383fefb69c360a3c1262f17aee1d3aea7cde5bdc914c0"
+    },
+    "scss/ocean.scss": {
+      "packages": [
+        "Base16 (Chris Kempson)"
+      ],
+      "sha256": "fe4e3c43f7a5fde610f9de35db9774cd2072e8fe7a2d7f222a25059cfd43538d"
+    },
+    "scss/pojoaque.scss": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "3b94c40f4753a524df3212ff12396d4b77579333c1eae5feee5fcb3767119532"
+    },
+    "scss/solarized-dark.scss": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "6bf15b5934d83bcf1c6c0644c9131b7fcae72d4b772c88c7880594201ca034eb"
+    },
+    "scss/solarized-light.scss": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "4cf9bca5ec6db802f39a0e290a153ac1d578052ae4ba49d652f92b9bcb82c482"
+    },
+    "scss/tomorrow-night-blue.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "5edfa5e0cc7c14dd89d873bc648dbd0855cbf2b0e56a4ac4550a055806d26a52"
+    },
+    "scss/tomorrow-night-bright.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "c02d18f6d6125ea658a156eee4678f7eb978313b3bfbd09826b891833a85ed91"
+    },
+    "scss/tomorrow-night-eighties.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "8439371e88eda49361a18c040c735c2b68c63860cb08dc16f0176884df84447a"
+    },
+    "scss/tomorrow-night.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "a8b8b9bfbc1d29d9fd0182dc7140f730baa975f78cab2d99536bdc226392db15"
+    },
+    "scss/tomorrow.scss": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "d5bca51581e60d5580c7d315498bb02e8dfef593585cc3c8cd6e44312538cfae"
+    },
+    "styles/a11y-dark.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "7dbbc0247e7937e130c7201d06da6f8736456ca0c793f59a27746d9dee2dd5a5"
+    },
+    "styles/a11y-light.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "ec28b8dfb369b6c276d0f603575c9081f25fe4cd66b4b44f25ed533d1623fcce"
+    },
+    "styles/an-old-hope.css": {
+      "packages": [
+        "An Old Hope (Jesse Leite)",
+        "Base16 (Chris Kempson)"
+      ],
+      "sha256": "19f0a9f7777fdac4b68cdbb07b77adf05f3c6bcd81bd09da164115423ae73939"
+    },
+    "styles/codepen-embed.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)"
+      ],
+      "sha256": "8199bb05df3b3bf291949a63ac6941584ce173bed51ec6a540f5280b79d319a5"
+    },
+    "styles/monokai-sublime.css": {
+      "packages": [
+        "Monokai Sublime (noformnocontent)"
+      ],
+      "sha256": "fe66aef28788cf660b2383fefb69c360a3c1262f17aee1d3aea7cde5bdc914c0"
+    },
+    "styles/ocean.css": {
+      "packages": [
+        "Base16 (Chris Kempson)"
+      ],
+      "sha256": "fe4e3c43f7a5fde610f9de35db9774cd2072e8fe7a2d7f222a25059cfd43538d"
+    },
+    "styles/pojoaque.css": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "3b94c40f4753a524df3212ff12396d4b77579333c1eae5feee5fcb3767119532"
+    },
+    "styles/solarized-dark.css": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "6bf15b5934d83bcf1c6c0644c9131b7fcae72d4b772c88c7880594201ca034eb"
+    },
+    "styles/solarized-light.css": {
+      "packages": [
+        "Solarized (Ethan Schoonover)"
+      ],
+      "sha256": "4cf9bca5ec6db802f39a0e290a153ac1d578052ae4ba49d652f92b9bcb82c482"
+    },
+    "styles/tomorrow-night-blue.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "5edfa5e0cc7c14dd89d873bc648dbd0855cbf2b0e56a4ac4550a055806d26a52"
+    },
+    "styles/tomorrow-night-bright.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "c02d18f6d6125ea658a156eee4678f7eb978313b3bfbd09826b891833a85ed91"
+    },
+    "styles/tomorrow-night-eighties.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "8439371e88eda49361a18c040c735c2b68c63860cb08dc16f0176884df84447a"
+    },
+    "styles/tomorrow-night.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "a8b8b9bfbc1d29d9fd0182dc7140f730baa975f78cab2d99536bdc226392db15"
+    },
+    "styles/tomorrow.css": {
+      "packages": [
+        "Tomorrow Theme (Chris Kempson)",
+        "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)"
+      ],
+      "sha256": "d5bca51581e60d5580c7d315498bb02e8dfef593585cc3c8cd6e44312538cfae"
     }
   },
   "hono 4.13.19": {
@@ -1553,6 +1794,26 @@
       "sha256": "69451c8541c9c1e7a4bf3ffc6f73c4d89633de92bfbe3e484dfe182ef8091f88"
     }
   },
+  "node-fetch 3.3.2": {
+    "README.md": {
+      "packages": [
+        "WHATWG Fetch Standard"
+      ],
+      "sha256": "0bc959913d489fa7a74e9d2112c69efccf267a6c96fbf52f718e11a249e4189a"
+    },
+    "src/request.js": {
+      "packages": [
+        "WHATWG Fetch Standard"
+      ],
+      "sha256": "4a57dfc72f98d37646d7d0b464ad6157700fc875116618cb7af40238d0cbae4c"
+    },
+    "src/utils/referrer.js": {
+      "packages": [
+        "W3C Referrer Policy and Secure Contexts"
+      ],
+      "sha256": "faa38a719154c59db7689f51414a16e0ffc10cfe4a024a23a4a5cdcae88272b0"
+    }
+  },
   "openai 7.19.0": {
     "internal/decoders/line.js": {
       "packages": [
@@ -1565,6 +1826,42 @@
         "httpx line decoder"
       ],
       "sha256": "cc64f56402b80488c3478a9586d6239e3c42d289b496ea97ee79ff3f4abffa7f"
+    },
+    "internal/shims.js": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "86169eacb9025893f13eb27f36707aded024d72f537578de39adb6b081e251ac"
+    },
+    "internal/shims.mjs": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "c3efc6139ee455036b862c7f83c4d1194b122bd40130d2de90123476bcea0dbc"
+    },
+    "internal/stream-utils.js": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "1b9fff874830b1c99f68b043b965f962391d42e47fccc9f7c0dbfef1f366386a"
+    },
+    "internal/stream-utils.mjs": {
+      "packages": [
+        "ReadableStream async iterator (Mattias Buelens)"
+      ],
+      "sha256": "b809321f2c7fc12a0aee825b15df1e210ac84b6831bb74793d6e5b76d9f0840f"
+    },
+    "internal/utils/path.js": {
+      "packages": [
+        "RFC 3986 URI grammar"
+      ],
+      "sha256": "fad86745cddcf4e1fcf514dfd90d4d23afcf1fe52f2b8bb58f560adb0c260389"
+    },
+    "internal/utils/path.mjs": {
+      "packages": [
+        "RFC 3986 URI grammar"
+      ],
+      "sha256": "0cb99576a4421a2c1e5cac5ab3c063af1fe80fa75bd8bedd12c010787d34931f"
     }
   },
   "partial-json 0.1.7": {
@@ -1704,9 +2001,18 @@
       "sha256": "de5f29c4e6851cf54502f6597d2a939830e562a00edc58486b990ca2c2c8e4b3"
     }
   },
+  "undici 8.12.3": {
+    "lib/web/subresource-integrity/subresource-integrity.js": {
+      "packages": [
+        "W3C Subresource Integrity"
+      ],
+      "sha256": "ac59fabbef7d6ad839d723ba3ed1690953d0849ad231970a8bfdfbc0df6d1ae9"
+    }
+  },
   "web-streams-polyfill 3.3.3": {
     "dist/polyfill.es2018.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "web-streams-polyfill 3.3.3"
       ],
@@ -1714,13 +2020,21 @@
     },
     "dist/polyfill.es2018.min.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "web-streams-polyfill 3.3.3"
       ],
       "sha256": "4e59cc2239a43ece270b0819d801145905edac0a25649e3dcef8f0231a6e05b3"
     },
+    "dist/polyfill.es2018.mjs": {
+      "packages": [
+        "WHATWG Streams reference implementation"
+      ],
+      "sha256": "00c0f18748c240133a102fd82bd96edfeb03df8386dfd40a09787c96bef60041"
+    },
     "dist/polyfill.es6.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1729,6 +2043,7 @@
     },
     "dist/polyfill.es6.min.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1737,12 +2052,14 @@
     },
     "dist/polyfill.es6.mjs": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "tslib 2.6.2"
       ],
       "sha256": "8d98170adf433abbd775bb40749b4bd0f6689c22f4d74cf754d75cd816bb5ba4"
     },
     "dist/polyfill.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1751,6 +2068,7 @@
     },
     "dist/polyfill.min.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1759,19 +2077,28 @@
     },
     "dist/polyfill.mjs": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "tslib 2.6.2"
       ],
       "sha256": "8907cccf1dec3e222bb6a3d484ef7e50e8f47bea84b36f53896b88f4985e7c3b"
     },
     "dist/ponyfill.es2018.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "web-streams-polyfill 3.3.3"
       ],
       "sha256": "a08d04713a8bf455e3668dc8b65c370b8f45d8652246c6ceb9523aa5adac037f"
     },
+    "dist/ponyfill.es2018.mjs": {
+      "packages": [
+        "WHATWG Streams reference implementation"
+      ],
+      "sha256": "290a11115a4d89533d84841c0c0188ef683069696c2480143b60416a9d93e3bb"
+    },
     "dist/ponyfill.es6.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1780,12 +2107,14 @@
     },
     "dist/ponyfill.es6.mjs": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "tslib 2.6.2"
       ],
       "sha256": "613eb31956bf16ee182ff8876533a30e9bfa5f29c07659175641ca5f7189d448"
     },
     "dist/ponyfill.js": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "rollup (UMD wrapper)",
         "tslib 2.6.2",
         "web-streams-polyfill 3.3.3"
@@ -1794,6 +2123,7 @@
     },
     "dist/ponyfill.mjs": {
       "packages": [
+        "WHATWG Streams reference implementation",
         "tslib 2.6.2"
       ],
       "sha256": "e3dab07486b13ac13d3901dedfe66349e2ce0ff767996737d26d00e85483130a"
@@ -1863,6 +2193,18 @@
         "zod 4.6.7"
       ],
       "sha256": "80849f43fee80f567614da950ab7b1393bae87197a95c0298c55cb2fec765000"
+    },
+    "v3/types.cjs": {
+      "packages": [
+        "Stack Overflow datetime pattern (Brock Adams)"
+      ],
+      "sha256": "7a2f06d88e280bdd198c60e0d292ed7f1e3993e877be4415de07e6abc7746dd1"
+    },
+    "v3/types.js": {
+      "packages": [
+        "Stack Overflow datetime pattern (Brock Adams)"
+      ],
+      "sha256": "d7214e1dacf9e6e70c9ca80247717b4be13b240510428fef132b7da3260d1a32"
     },
     "v4-mini/index.cjs": {
       "packages": [
@@ -2006,10 +2348,19 @@
     },
     "v4/core/regexes.cjs": {
       "packages": [
+        "Stack Overflow datetime pattern (Brock Adams)",
+        "ajv-formats 3.0.1",
         "typescript (emitted helpers)",
         "zod 4.6.7"
       ],
       "sha256": "0f597e9323d68371224cf7080d31e87e8f420dae4629e044a88b921470cb03d2"
+    },
+    "v4/core/regexes.js": {
+      "packages": [
+        "Stack Overflow datetime pattern (Brock Adams)",
+        "ajv-formats 3.0.1"
+      ],
+      "sha256": "24fc98f6fc9175e50ff29d28b040e3b4ac5650de19914d45ee27b853d367ecc6"
     },
     "v4/core/schemas.cjs": {
       "packages": [

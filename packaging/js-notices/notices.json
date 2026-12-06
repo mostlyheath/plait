@@ -198,14 +198,61 @@
   "@smithy/types 4.18.0": [
     "js-notices/LICENSE-smithy-core"
   ],
+  "An Old Hope (Jesse Leite)": [
+    "js-notices/LICENSE-an-old-hope"
+  ],
+  "Base16 (Chris Kempson)": [
+    "js-notices/LICENSE-base16-ocean"
+  ],
+  "Community Scheme Wiki keyword list": [
+    "js-notices/NOTICE-scheme-keywords"
+  ],
   "Jaen's mapOnSchema (Apache-2.0)": [
     "js-notices/LICENSE-aws-sdk-core"
+  ],
+  "Monokai Sublime (noformnocontent)": [
+    "js-notices/LICENSE-monokai-sublime"
   ],
   "Node.js debuglog": [
     "js-notices/LICENSE-node"
   ],
   "OpenTUI": [
     "js-notices/LICENSE-opentui-adaptation"
+  ],
+  "RFC 3986 URI grammar": [
+    "js-notices/NOTICE-rfc3986"
+  ],
+  "ReadableStream async iterator (Mattias Buelens)": [
+    "js-notices/NOTICE-readable-stream-iterator"
+  ],
+  "Solarized (Ethan Schoonover)": [
+    "js-notices/LICENSE-solarized"
+  ],
+  "Stack Overflow datetime pattern (Brock Adams)": [
+    "js-notices/NOTICE-zod-datetime"
+  ],
+  "Tomorrow Theme (Chris Kempson)": [
+    "js-notices/LICENSE-tomorrow-theme"
+  ],
+  "Tomorrow Theme Highlight.js port (Yoshihide Jimbo)": [
+    "js-notices/LICENSE-tomorrow-highlightjs"
+  ],
+  "W3C Referrer Policy and Secure Contexts": [
+    "js-notices/NOTICE-w3c-referrer",
+    "js-notices/LICENSE-w3c-document-2015"
+  ],
+  "W3C Subresource Integrity": [
+    "js-notices/NOTICE-w3c-sri",
+    "js-notices/LICENSE-w3c-software-2023"
+  ],
+  "WHATWG Fetch Standard": [
+    "js-notices/NOTICE-whatwg-fetch"
+  ],
+  "WHATWG Streams reference implementation": [
+    "js-notices/LICENSE-whatwg-streams-reference"
+  ],
+  "Windows argument escaping (qntm)": [
+    "js-notices/NOTICE-qntm"
   ],
   "acorn 8.16.0": [
     "js-notices/LICENSE-acorn",

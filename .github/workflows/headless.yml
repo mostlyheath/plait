@@ -28,6 +28,15 @@ jobs:
         run: rustup toolchain install --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Check installer planning
         run: python3 -m unittest discover -s scripts -p 'test_release_*.py'
+      - name: Review staged npm provenance and notices
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet HEAD^1 HEAD -- runtime/package{,-lock}.json packaging/js-notices \
+               scripts/{runtime_payload,third_party_notices,scan_runtime_provenance}.py; then
+            exit 0
+          fi
+          python3 scripts/scan_runtime_provenance.py --release-targets "$RUNNER_TEMP/provenance"
+          cat "$RUNNER_TEMP/provenance/"*.jsonl
       - name: Check the Linux host installer
         run: python3 -m unittest discover -s scripts -p 'test_install_*.py'
       - name: Check Rust and runtime without Linux command execution

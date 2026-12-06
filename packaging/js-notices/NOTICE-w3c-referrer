@@ -1,0 +1,13 @@
+Copyright © 2015 W3C® (MIT, ERCIM, Keio, Beihang). This software includes
+material copied from or derived from the following W3C documents.
+
+Referrer Policy, W3C Candidate Recommendation, 26 January 2017.
+Jochen Eisinger and Emily Stark. Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang).
+https://www.w3.org/TR/2017/CR-referrer-policy-20170126/
+
+Secure Contexts, W3C Candidate Recommendation, 15 September 2016.
+Mike West. Copyright © 2016 W3C® (MIT, ERCIM, Keio, Beihang).
+https://www.w3.org/TR/2016/CR-secure-contexts-20160915/
+
+node-fetch quotes and adapts the algorithms for referrer policy and potentially
+trustworthy origins in its Node.js implementation.

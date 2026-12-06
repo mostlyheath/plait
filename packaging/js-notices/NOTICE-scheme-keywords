@@ -1,0 +1,12 @@
+scheme-keywords — Community Scheme Wiki
+http://community.schemewiki.org/?scheme-keywords
+https://web.archive.org/web/20140810122449/http://community.schemewiki.org/?scheme-keywords
+
+Highlight.js uses the Scheme names in a syntax-highlighting keyword table,
+omitting the wiki markup, commentary and documentation links. The wiki credits
+Emacs scheme-mode for its nonstandard names and R5RS for the standard vocabulary.
+
+The adapted keyword list is distributed under Creative Commons
+Attribution-ShareAlike 2.0 Generic.
+https://creativecommons.org/licenses/by-sa/2.0/legalcode
+https://web.archive.org/web/20140703194541/http://community.schemewiki.org/?wiki-license
