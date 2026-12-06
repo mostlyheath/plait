@@ -6,11 +6,14 @@
 use crate::{
     display_text,
     host::{
-        agents::{Agent, AgentDoing, AgentKind, AgentState, ThreadAgents, ThreadAgentsReply},
+        agents::{
+            Agent, AgentDoing, AgentKind, AgentState, ThreadAgentReply, ThreadAgents,
+            ThreadAgentsReply,
+        },
         harness::HarnessId,
     },
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Maximum agent lines drawn under an opened sidebar card before `N more`.
 pub const CARD_LINE_LIMIT: usize = 6;
@@ -27,30 +30,71 @@ impl AgentStore {
         Self::default()
     }
 
-    /// Apply a list from a snapshot or `thread_agents` reply.
-    ///
-    /// A repeated ID updates its existing entry rather than duplicating it.
-    /// When `truncated` is true, agents absent from `incoming` are kept as-is
-    /// because absence from a truncated list does not mean they ended.
-    pub fn apply(&mut self, incoming: Vec<Agent>, truncated: bool) {
-        if !truncated {
-            self.agents.clear();
-            self.index.clear();
-        }
+    /// Snapshots cover a selection of the thread, even when complete.
+    pub fn apply(&mut self, incoming: Vec<Agent>, _truncated: bool) {
         self.merge(incoming);
     }
 
-    /// Merge `incoming` by `id` without dropping already-stored agents.
+    /// Merge a host-ordered list by ID. Shared IDs anchor it among retained rows.
     pub fn merge(&mut self, incoming: Vec<Agent>) {
-        for agent in incoming {
-            if let Some(&slot) = self.index.get(&agent.id) {
-                self.agents[slot] = agent;
-            } else {
-                let slot = self.agents.len();
-                self.index.insert(agent.id.clone(), slot);
-                self.agents.push(agent);
+        if incoming.is_empty() {
+            return;
+        }
+        let batch = self.batch(incoming);
+        let mut pending = batch.agents.into_iter();
+        let previous = std::mem::take(self);
+        for old in previous.agents {
+            if !batch.index.contains_key(&old.id) {
+                self.push(old);
+            } else if !self.index.contains_key(&old.id) {
+                // Emit the incoming list through this shared ID in its own order.
+                for next in pending.by_ref() {
+                    let at_anchor = next.id == old.id;
+                    self.push(next);
+                    if at_anchor {
+                        break;
+                    }
+                }
             }
         }
+        for next in pending {
+            self.push(next);
+        }
+    }
+
+    /// An older page precedes the retained suffix, including when the two overlap.
+    pub fn prepend_page(&mut self, incoming: Vec<Agent>) {
+        let page = self.batch(incoming);
+        let previous = std::mem::replace(self, page);
+        for old in previous.agents {
+            if !self.index.contains_key(&old.id) {
+                self.push(old);
+            }
+        }
+    }
+
+    fn batch(&self, incoming: Vec<Agent>) -> Self {
+        let mut batch = Self::new();
+        for agent in incoming {
+            let old = batch.get(&agent.id).or_else(|| self.get(&agent.id));
+            let next = match old {
+                Some(old) if old.state.has_reported_end() && !agent.state.has_reported_end() => {
+                    old.clone()
+                }
+                _ => agent,
+            };
+            if let Some(&slot) = batch.index.get(&next.id) {
+                batch.agents[slot] = next;
+            } else {
+                batch.push(next);
+            }
+        }
+        batch
+    }
+
+    fn push(&mut self, agent: Agent) {
+        self.index.insert(agent.id.clone(), self.agents.len());
+        self.agents.push(agent);
     }
 
     pub fn clear(&mut self) {
@@ -388,16 +432,17 @@ pub struct AgentRow {
 impl AgentRow {
     pub fn new(agent: &Agent, thread_harness: HarnessId) -> Self {
         let mark = AgentMark::for_state(agent.state);
-        let harness = agent
-            .harness
-            .filter(|&harness| harness != HarnessId::Other && harness != thread_harness);
-        let name = agent
-            .name
-            .as_deref()
+        let harness = agent.harness.filter(|&harness| {
+            agent.kind == AgentKind::Command
+                && harness != HarnessId::Other
+                && harness != thread_harness
+        });
+        let name = harness
+            .map(HarnessId::label)
+            .or(agent.name.as_deref())
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .map(display_text::escape)
-            .or_else(|| harness.map(|harness| harness.label().to_owned()));
+            .map(display_text::escape);
         let task = display_text::escape(&agent.task);
         let state_word = state_word(agent.state);
         let doing = if agent.state.is_running() {
@@ -405,7 +450,7 @@ impl AgentRow {
         } else {
             None
         };
-        let elapsed = if agent.state.is_ended() {
+        let elapsed = if agent.state.has_reported_end() {
             agent.elapsed_ms.map(format_elapsed)
         } else {
             None
@@ -472,29 +517,41 @@ fn accessible_description(
 ///
 /// A command with a `harness` counts as an agent. Plain commands are worded
 /// only when no agent is running.
-pub fn state_line_words<'a>(agents: impl IntoIterator<Item = &'a Agent>) -> Option<String> {
-    let mut running_agents: u64 = 0;
-    let mut running_commands: u64 = 0;
-    for agent in agents {
-        if !agent.state.is_running() {
-            continue;
-        }
+/// Supply host counts only when they cover this turn.
+pub fn state_line_words<'a>(
+    agents: impl IntoIterator<Item = &'a Agent>,
+    turn_counts: Option<&ThreadAgents>,
+    dropped: u64,
+) -> Option<String> {
+    if let Some(counts) = turn_counts {
+        return running_words(counts.running, counts.commands, true);
+    }
+    let mut running = 0;
+    let mut commands = 0;
+    for agent in agents.into_iter().filter(|agent| agent.state.is_running()) {
         if agent.counts_as_agent() {
-            running_agents += 1;
+            running += 1;
         } else {
-            running_commands += 1;
+            commands += 1;
         }
     }
-    if running_agents == 1 {
-        Some("1 agent working".into())
-    } else if running_agents > 1 {
-        Some(format!("{running_agents} agents working"))
-    } else if running_commands == 1 {
-        Some("1 command running".into())
-    } else if running_commands > 1 {
-        Some(format!("{running_commands} commands running"))
+    running_words(running, commands, dropped == 0)
+}
+
+fn running_words(running: u64, commands: u64, exact: bool) -> Option<String> {
+    let (count, singular, plural) = if running > 0 {
+        (running, "agent working", "agents working")
+    } else if commands > 0 {
+        (commands, "command running", "commands running")
     } else {
-        None
+        return None;
+    };
+    if !exact {
+        Some(plural.into())
+    } else if count == 1 {
+        Some(format!("1 {singular}"))
+    } else {
+        Some(format!("{count} {plural}"))
     }
 }
 
@@ -555,8 +612,10 @@ pub struct CardLines {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenedCard {
     open: bool,
-    agents: Vec<Agent>,
-    index: HashMap<String, usize>,
+    agents: AgentStore,
+    pending_detail: HashSet<String>,
+    generation: u64,
+    revision: u64,
     dropped: u64,
 }
 
@@ -566,10 +625,9 @@ impl OpenedCard {
     }
 
     pub fn opened() -> Self {
-        Self {
-            open: true,
-            ..Self::default()
-        }
+        let mut card = Self::new();
+        card.open();
+        card
     }
 
     pub fn is_open(&self) -> bool {
@@ -577,50 +635,91 @@ impl OpenedCard {
     }
 
     pub fn open(&mut self) {
-        self.open = true;
+        if !self.open {
+            self.generation += 1;
+            self.open = true;
+        }
     }
 
     pub fn close(&mut self) {
         self.open = false;
-        self.agents.clear();
-        self.index.clear();
-        self.dropped = 0;
+        self.clear_lines();
     }
 
     /// Clear retained lines when a new turn starts, without closing the card.
     pub fn new_turn(&mut self) {
+        self.generation += 1;
+        self.clear_lines();
+    }
+
+    fn clear_lines(&mut self) {
         self.agents.clear();
-        self.index.clear();
+        self.pending_detail.clear();
         self.dropped = 0;
     }
 
-    /// Merge the latest agents while the card is open.
-    ///
-    /// When `latest_run` is `Some(run)`, only agents of `run` and earlier
-    /// agents still running are added. Agents already shown are updated in
-    /// place and never removed while the card stays open.
-    pub fn update(&mut self, incoming: &[Agent], latest_run: Option<&str>, dropped: u64) {
+    /// Capture this when issuing a list or detail request.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Merge rows for the latest run, earlier running agents, and retained lines.
+    pub fn update(&mut self, incoming: &[Agent], latest_run: &str, dropped: u64) {
         if !self.open {
             return;
         }
+        let rows = incoming.iter().filter(|agent| {
+            agent.run == latest_run
+                || agent.state.is_running()
+                || self.agents.get(&agent.id).is_some()
+        });
+        self.agents.merge(rows.cloned().collect());
         for agent in incoming {
-            if let Some(&slot) = self.index.get(&agent.id) {
-                self.agents[slot] = agent.clone();
-                continue;
-            }
-            let in_latest = latest_run.is_none_or(|run| agent.run == run);
-            if in_latest || agent.state.is_running() {
-                let slot = self.agents.len();
-                self.index.insert(agent.id.clone(), slot);
-                self.agents.push(agent.clone());
-            }
+            self.pending_detail.remove(&agent.id);
         }
         self.dropped = self.dropped.max(dropped);
     }
 
-    /// Merge a `thread_agents` (`run: "latest"`) reply while the card is open.
-    pub fn update_from_reply(&mut self, reply: &ThreadAgentsReply, latest_run: Option<&str>) {
+    /// Apply a latest-run list issued under the given generation.
+    pub fn update_from_reply(
+        &mut self,
+        reply: &ThreadAgentsReply,
+        latest_run: &str,
+        generation: u64,
+    ) {
+        if !self.open || generation != self.generation || reply.revision < self.revision {
+            return;
+        }
+        self.revision = reply.revision;
+        if reply.before.is_none() {
+            // update() clears these requests for every ID the reply actually names.
+            self.pending_detail.extend(
+                self.agents
+                    .agents()
+                    .iter()
+                    .filter(|agent| agent.state.is_running())
+                    .map(|agent| agent.id.clone()),
+            );
+        }
         self.update(&reply.agents, latest_run, reply.dropped);
+    }
+
+    /// Retained running lines omitted from a complete latest-run reply, in card order.
+    pub fn needs_detail(&self) -> Vec<String> {
+        self.agents
+            .agents()
+            .iter()
+            .filter(|agent| self.pending_detail.contains(&agent.id))
+            .map(|agent| agent.id.clone())
+            .collect()
+    }
+
+    /// Refresh an omitted line from the detail the caller requested for it.
+    pub fn apply_detail(&mut self, reply: &ThreadAgentReply, generation: u64) {
+        if self.open && generation == self.generation && self.pending_detail.remove(&reply.agent.id)
+        {
+            self.agents.merge(vec![reply.agent.clone()]);
+        }
     }
 
     /// Up to six visible lines plus `N more` when recorded or dropped agents overflow.
@@ -630,6 +729,7 @@ impl OpenedCard {
         }
         let lines = self
             .agents
+            .agents()
             .iter()
             .take(CARD_LINE_LIMIT)
             .map(|agent| CardLine::from_agent(agent, thread_harness))
@@ -751,13 +851,13 @@ mod tests {
         let ids: Vec<&str> = store.agents().iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["a1", "a2", "a3"]);
 
-        // Non-truncated full list replaces the stored list.
-        let a3_done = agent("a3", "r1", AgentState::Completed);
-        store.apply(vec![a3_done], false);
-        assert_eq!(store.len(), 1);
+        // A complete snapshot for a newer run also preserves unrelated history.
+        let a4 = agent("a4", "r2", AgentState::Running);
+        store.apply(vec![a4], false);
+        assert_eq!(store.len(), 4);
         assert!(!store.is_empty());
-        assert_eq!(store.get("a3").unwrap().state, AgentState::Completed);
-        assert_eq!(store.for_run("r1").count(), 1);
+        assert_eq!(store.get("a1").unwrap().state, AgentState::Completed);
+        assert_eq!(store.for_run("r1").count(), 3);
         store.clear();
         assert!(store.is_empty());
     }
@@ -812,6 +912,94 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn placed_ids(rows: &[PlacedAgent]) -> Vec<(&str, usize)> {
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect()
+    }
+
+    #[test]
+    fn reparenting_moves_the_whole_subtree_between_calls() {
+        let mut p = agent("P", "r", AgentState::Running);
+        p.call = Some("call_p".into());
+        let mut q = agent("Q", "r", AgentState::Running);
+        q.call = Some("call_q".into());
+        let mut child = agent("C", "r", AgentState::Running);
+        child.parent = Some("P".into());
+        let mut grandchild = agent("G", "r", AgentState::Running);
+        grandchild.parent = Some("C".into());
+        let mut store = AgentStore::new();
+        store.merge(vec![p, q, child.clone(), grandchild]);
+        let placement = store.placement();
+        assert_eq!(
+            placed_ids(placement.for_call("call_p")),
+            [("P", 0), ("C", 1), ("G", 2)]
+        );
+        assert_eq!(placed_ids(placement.for_call("call_q")), [("Q", 0)]);
+
+        child.parent = Some("Q".into());
+        store.merge(vec![child]);
+        let placement = store.placement();
+        assert_eq!(placed_ids(placement.for_call("call_p")), [("P", 0)]);
+        assert_eq!(
+            placed_ids(placement.for_call("call_q")),
+            [("Q", 0), ("C", 1), ("G", 2)]
+        );
+    }
+
+    #[test]
+    fn overlapping_lists_and_older_pages_use_host_order_with_equal_timestamps() {
+        let for_call = |id| {
+            let mut entry = agent(id, "run", AgentState::Running);
+            entry.call = Some("call".into());
+            entry
+        };
+        let mut store = AgentStore::new();
+        store.apply(vec![for_call("B"), for_call("D")], true);
+        store.merge(vec![
+            for_call("A"),
+            for_call("B"),
+            for_call("C"),
+            for_call("D"),
+        ]);
+        assert_eq!(
+            placed_ids(store.placement().for_call("call")),
+            [("A", 0), ("B", 0), ("C", 0), ("D", 0)]
+        );
+
+        store.merge(vec![for_call("C"), for_call("B")]);
+        store.prepend_page(vec![for_call("Y"), for_call("Z"), for_call("A")]);
+        store.prepend_page(vec![for_call("X")]);
+        assert_eq!(
+            placed_ids(store.placement().for_call("call")),
+            [
+                ("X", 0),
+                ("Y", 0),
+                ("Z", 0),
+                ("A", 0),
+                ("C", 0),
+                ("B", 0),
+                ("D", 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reported_end_survives_late_progress_in_any_list() {
+        for end in [
+            AgentState::Completed,
+            AgentState::Failed,
+            AgentState::Stopped,
+        ] {
+            let ended = agent("a", "r", end);
+            let mut store = AgentStore::new();
+            store.merge(vec![ended.clone()]);
+            store.apply(vec![agent("a", "r", AgentState::Running)], false);
+            store.prepend_page(vec![agent("a", "r", AgentState::Starting)]);
+            assert_eq!(store.get("a"), Some(&ended));
+        }
     }
 
     #[test]
@@ -889,7 +1077,7 @@ mod tests {
             target: Some("src/lib.rs".into()),
         });
         a.ended_at = None;
-        a.elapsed_ms = None;
+        a.elapsed_ms = Some(22_000);
 
         let row = AgentRow::new(&a, HarnessId::Claude);
         assert_eq!(row.mark, AgentMark::Ended);
@@ -958,12 +1146,14 @@ mod tests {
 
     #[test]
     fn harness_is_shown_only_when_it_differs_from_the_threads_harness() {
-        let same = command("c1", "r1", AgentState::Running, Some(HarnessId::Claude));
+        let mut same = command("c1", "r1", AgentState::Running, Some(HarnessId::Claude));
+        same.name = Some("Shell".into());
         let same_row = AgentRow::new(&same, HarnessId::Claude);
         assert_eq!(same_row.harness, None);
-        assert_eq!(same_row.name, None);
+        assert_eq!(same_row.name.as_deref(), Some("Shell"));
 
-        let different = command("c2", "r1", AgentState::Running, Some(HarnessId::Codex));
+        let mut different = command("c2", "r1", AgentState::Running, Some(HarnessId::Codex));
+        different.name = Some("Shell".into());
         let diff_row = AgentRow::new(&different, HarnessId::Claude);
         assert_eq!(diff_row.harness, Some(HarnessId::Codex));
         assert_eq!(diff_row.name.as_deref(), Some("Codex"));
@@ -979,16 +1169,16 @@ mod tests {
     fn state_line_words_and_card_counts_for_agents_commands_and_both() {
         // Empty / non-running.
         let empty: [Agent; 0] = [];
-        assert_eq!(state_line_words(&empty), None);
+        assert_eq!(state_line_words(&empty, None, 0), None);
         let ended = [
             agent("a1", "r1", AgentState::Completed),
             agent("a2", "r1", AgentState::Paused),
             command("c1", "r1", AgentState::Unknown, None),
         ];
-        assert_eq!(state_line_words(&ended), None);
+        assert_eq!(state_line_words(&ended, None, 0), None);
 
         // Agents only.
-        let words = |list: &[Agent]| state_line_words(list);
+        let words = |list: &[Agent]| state_line_words(list, None, 0);
         let one_agent = [agent("a1", "r1", AgentState::Running)];
         assert_eq!(words(&one_agent).as_deref(), Some("1 agent working"));
         let three_agents = [
@@ -1077,10 +1267,124 @@ mod tests {
     }
 
     #[test]
+    fn state_line_uses_turn_counts_and_omits_uncertain_numbers() {
+        let agents: Vec<_> = (0..64)
+            .map(|id| agent(&id.to_string(), "r", AgentState::Running))
+            .collect();
+        let counts = ThreadAgents {
+            running: 65,
+            commands: 1,
+            revision: 8,
+        };
+        assert_eq!(
+            state_line_words(&agents, Some(&counts), 1).as_deref(),
+            Some("65 agents working")
+        );
+        assert_eq!(
+            state_line_words(&agents, None, 1).as_deref(),
+            Some("agents working")
+        );
+        let commands = [command("c", "r", AgentState::Running, None)];
+        assert_eq!(
+            state_line_words(&commands, None, 1).as_deref(),
+            Some("commands running")
+        );
+        assert_eq!(state_line_words([], None, 1), None);
+        assert_eq!(
+            state_line_words(&agents, Some(&ThreadAgents::default()), 1),
+            None
+        );
+    }
+
+    fn list(agents: Vec<Agent>, revision: u64) -> ThreadAgentsReply {
+        ThreadAgentsReply {
+            schema: 1,
+            agents,
+            revision,
+            before: None,
+            dropped: 0,
+        }
+    }
+
+    #[test]
+    fn omitted_running_line_waits_for_detail_to_show_its_end() {
+        let mut card = OpenedCard::opened();
+        let generation = card.generation();
+        let start = list(vec![agent("old", "r1", AgentState::Running)], 7);
+        card.update_from_reply(&start, "r2", generation);
+        let before = card.lines(HarnessId::Claude);
+        let mut partial = list(vec![], 8);
+        partial.before = Some("cursor".into());
+        card.update_from_reply(&partial, "r2", generation);
+        assert!(card.needs_detail().is_empty());
+
+        card.update_from_reply(&list(vec![], 9), "r2", generation);
+        assert_eq!(card.lines(HarnessId::Claude), before);
+        assert_eq!(card.needs_detail(), ["old"]);
+        let detail = ThreadAgentReply {
+            schema: 1,
+            agent: agent("old", "r1", AgentState::Failed),
+            prompt: None,
+            result: None,
+            steps: vec![],
+            steps_total: None,
+        };
+        card.apply_detail(&detail, generation);
+        let lines = card.lines(HarnessId::Claude).lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].id, "old");
+        assert_eq!(lines[0].mark, AgentMark::Failed);
+        assert!(lines[0].accessible.contains("Failed"));
+        assert!(card.needs_detail().is_empty());
+    }
+
+    #[test]
+    fn stale_list_cannot_revert_an_end_or_populate_a_reset_card() {
+        let mut card = OpenedCard::opened();
+        let first = card.generation();
+        let failed = list(vec![agent("a", "r1", AgentState::Failed)], 8);
+        let mut stale = list(vec![agent("a", "r1", AgentState::Running)], 7);
+        stale.dropped = 4;
+        card.update_from_reply(&failed, "r1", first);
+        let before = card.lines(HarnessId::Claude);
+        card.update_from_reply(&stale, "r1", first);
+        assert_eq!(card.lines(HarnessId::Claude), before);
+        card.update(&stale.agents, "r1", 0);
+        assert_eq!(card.lines(HarnessId::Claude), before);
+
+        card.new_turn();
+        card.update_from_reply(&failed, "r1", first);
+        assert!(card.lines(HarnessId::Claude).lines.is_empty());
+        let second = card.generation();
+        card.close();
+        card.open();
+        card.update_from_reply(&failed, "r1", second);
+        assert!(card.lines(HarnessId::Claude).lines.is_empty());
+        card.update_from_reply(&failed, "r1", card.generation());
+        assert_eq!(card.lines(HarnessId::Claude), before);
+    }
+
+    #[test]
+    fn empty_latest_turn_only_adds_running_agents_from_previous_turns() {
+        let mut card = OpenedCard::opened();
+        card.update(
+            &[
+                agent("paused", "old", AgentState::Paused),
+                agent("running", "old", AgentState::Running),
+            ],
+            "empty",
+            0,
+        );
+        let lines = card.lines(HarnessId::Claude).lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].id, "running");
+    }
+
+    #[test]
     fn opened_card_keeps_ended_lines_until_new_turn_or_close() {
         let mut card = OpenedCard::new();
         // Closed card ignores updates and shows no lines.
-        card.update(&[agent("a1", "r1", AgentState::Running)], Some("r1"), 0);
+        card.update(&[agent("a1", "r1", AgentState::Running)], "r1", 0);
         assert!(!card.is_open());
         assert!(card.lines(HarnessId::Claude).lines.is_empty());
 
@@ -1092,7 +1396,7 @@ mod tests {
             agent("old_live", "r1", AgentState::Running),
             agent("cur_live", "r2", AgentState::Running),
         ];
-        card.update(&initial, Some("r2"), 0);
+        card.update(&initial, "r2", 0);
         let view = card.lines(HarnessId::Claude);
         let ids: Vec<&str> = view.lines.iter().map(|line| line.id.as_str()).collect();
         assert_eq!(ids, ["old_live", "cur_live"]);
@@ -1106,7 +1410,7 @@ mod tests {
             agent("cur_live", "r2", AgentState::Failed),
             agent("cur_new", "r2", AgentState::Running),
         ];
-        card.update(&after_end, Some("r2"), 0);
+        card.update(&after_end, "r2", 0);
         let view = card.lines(HarnessId::Claude);
         let summary: Vec<(&str, AgentMark)> = view
             .lines
@@ -1128,7 +1432,7 @@ mod tests {
                 agent("cur_live", "r2", AgentState::Failed),
                 agent("cur_new", "r2", AgentState::Running),
             ],
-            Some("r2"),
+            "r2",
             0,
         );
         assert_eq!(card.lines(HarnessId::Claude).lines.len(), 3);
@@ -1144,7 +1448,7 @@ mod tests {
                 agent("cur_new", "r2", AgentState::Running),
                 agent("r3_agent", "r3", AgentState::Starting),
             ],
-            Some("r3"),
+            "r3",
             0,
         );
         let lines = card.lines(HarnessId::Claude);
@@ -1169,7 +1473,7 @@ mod tests {
             revision: 8,
             dropped: 3,
         };
-        card.update_from_reply(&reply, Some("r1"));
+        card.update_from_reply(&reply, "r1", card.generation());
         let view = card.lines(HarnessId::Claude);
         assert_eq!(view.lines.len(), CARD_LINE_LIMIT);
         let ids: Vec<&str> = view.lines.iter().map(|line| line.id.as_str()).collect();
@@ -1187,7 +1491,7 @@ mod tests {
             revision: 9,
             dropped: 2,
         };
-        card.update_from_reply(&small, Some("r2"));
+        card.update_from_reply(&small, "r2", card.generation());
         let view = card.lines(HarnessId::Claude);
         assert_eq!(view.lines.len(), 1);
         assert_eq!(view.more, 2);

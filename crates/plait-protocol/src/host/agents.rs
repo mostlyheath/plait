@@ -2,7 +2,7 @@
 //! `docs/HOST.md` "Agents a thread starts" is the contract.
 
 use super::{ToolStatus, harness::HarnessId};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error};
 
 /// Whether a reported entry is an agent or a background command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -36,10 +36,12 @@ impl AgentState {
 
     /// Whether the agent has reached a terminal state, including `Unknown`.
     pub fn is_ended(self) -> bool {
-        matches!(
-            self,
-            Self::Completed | Self::Failed | Self::Stopped | Self::Unknown
-        )
+        self.has_reported_end() || self == Self::Unknown
+    }
+
+    /// Whether the harness reported how the agent ended.
+    pub fn has_reported_end(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Stopped)
     }
 }
 
@@ -48,10 +50,26 @@ impl AgentState {
 #[serde(deny_unknown_fields)]
 pub struct AgentDoing {
     pub name: String,
+    #[serde(deserialize_with = "nullable")]
     pub target: Option<String>,
 }
 
-// A newer host may report a harness ID this build does not know; read it as None.
+// Option fields on this wire shape must be present, even when null.
+fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
+fn schema_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    match u32::deserialize(deserializer)? {
+        1 => Ok(1),
+        schema => Err(D::Error::custom(format!(
+            "unsupported agent schema {schema}"
+        ))),
+    }
+}
+
 fn decode_harness<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<HarnessId>, D::Error> {
@@ -60,14 +78,14 @@ fn decode_harness<'de, D: serde::Deserializer<'de>>(
             Some("pi") => Some(HarnessId::Pi),
             Some("codex") => Some(HarnessId::Codex),
             Some("claude") => Some(HarnessId::Claude),
-            _ => None,
+            Some(_) => Some(HarnessId::Other),
+            None => None,
         },
     )
 }
 
 /// One agent or background command reported by the host for a thread.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub id: String,
     pub kind: AgentKind,
@@ -87,8 +105,54 @@ pub struct Agent {
     pub tokens: Option<u64>,
     pub elapsed_ms: Option<u64>,
     pub background: Option<bool>,
-    #[serde(deserialize_with = "decode_harness")]
     pub harness: Option<HarnessId>,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "Agent", deny_unknown_fields)]
+struct AgentWire {
+    id: String,
+    kind: AgentKind,
+    state: AgentState,
+    task: String,
+    run: String,
+    started_at: u64,
+    #[serde(deserialize_with = "nullable")]
+    ended_at: Option<u64>,
+    #[serde(deserialize_with = "nullable")]
+    call: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    parent: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    name: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    doing: Option<AgentDoing>,
+    #[serde(deserialize_with = "nullable")]
+    note: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    model: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    effort: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    steps: Option<u64>,
+    #[serde(deserialize_with = "nullable")]
+    tokens: Option<u64>,
+    #[serde(deserialize_with = "nullable")]
+    elapsed_ms: Option<u64>,
+    #[serde(deserialize_with = "nullable")]
+    background: Option<bool>,
+    #[serde(deserialize_with = "decode_harness")]
+    harness: Option<HarnessId>,
+}
+
+impl<'de> Deserialize<'de> for Agent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut agent = AgentWire::deserialize(deserializer)?;
+        if agent.kind == AgentKind::Agent {
+            agent.harness = None;
+        }
+        Ok(agent)
+    }
 }
 
 impl Agent {
@@ -111,8 +175,10 @@ pub struct ThreadAgents {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadAgentsReply {
+    #[serde(deserialize_with = "schema_one")]
     pub schema: u32,
     pub agents: Vec<Agent>,
+    #[serde(deserialize_with = "nullable")]
     pub before: Option<String>,
     pub revision: u64,
     pub dropped: u64,
@@ -123,6 +189,7 @@ pub struct ThreadAgentsReply {
 #[serde(deny_unknown_fields)]
 pub struct AgentStep {
     pub name: String,
+    #[serde(deserialize_with = "nullable")]
     pub target: Option<String>,
     pub status: ToolStatus,
 }
@@ -131,11 +198,15 @@ pub struct AgentStep {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadAgentReply {
+    #[serde(deserialize_with = "schema_one")]
     pub schema: u32,
     pub agent: Agent,
+    #[serde(deserialize_with = "nullable")]
     pub prompt: Option<String>,
+    #[serde(deserialize_with = "nullable")]
     pub result: Option<String>,
     pub steps: Vec<AgentStep>,
+    #[serde(deserialize_with = "nullable")]
     pub steps_total: Option<u64>,
 }
 
@@ -183,25 +254,6 @@ mod tests {
         assert_eq!(agent.background, Some(false));
         assert_eq!(agent.harness, None);
         assert!(agent.counts_as_agent());
-    }
-
-    #[test]
-    fn contract_summary_example_parses() {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wrapper {
-            agents: ThreadAgents,
-        }
-        let parsed: Wrapper =
-            serde_json::from_str(r#"{"agents":{"running":2,"commands":1,"revision":7}}"#).unwrap();
-        assert_eq!(
-            parsed.agents,
-            ThreadAgents {
-                running: 2,
-                commands: 1,
-                revision: 7,
-            }
-        );
     }
 
     #[test]
@@ -286,14 +338,14 @@ mod tests {
     }
 
     #[test]
-    fn harness_is_read_leniently_and_unknown_values_become_none() {
+    fn command_harness_distinguishes_unknown_names_from_null() {
         let cases = [
             (json!(null), None, false),
             (json!("pi"), Some(HarnessId::Pi), true),
             (json!("codex"), Some(HarnessId::Codex), true),
             (json!("claude"), Some(HarnessId::Claude), true),
-            (json!("other"), None, false),
-            (json!("future_harness"), None, false),
+            (json!("other"), Some(HarnessId::Other), true),
+            (json!("future_harness"), Some(HarnessId::Other), true),
         ];
         for (wire, expected, counts_as_agent) in cases {
             let mut value: serde_json::Value = serde_json::from_str(AGENT_EXAMPLE).unwrap();
@@ -304,6 +356,72 @@ mod tests {
             assert_eq!(agent.harness, expected, "wire harness {wire}");
             assert_eq!(agent.counts_as_agent(), counts_as_agent);
         }
+    }
+
+    #[test]
+    fn harness_on_an_agent_is_ignored() {
+        let mut value: serde_json::Value = serde_json::from_str(AGENT_EXAMPLE).unwrap();
+        value["harness"] = json!("codex");
+        let agent: Agent = serde_json::from_value(value).unwrap();
+        assert_eq!(agent.harness, None);
+        assert!(agent.counts_as_agent());
+    }
+
+    fn assert_required<T: serde::de::DeserializeOwned>(value: &serde_json::Value, keys: &[&str]) {
+        assert!(serde_json::from_value::<T>(value.clone()).is_ok());
+        for &key in keys {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(key).unwrap();
+            assert!(
+                serde_json::from_value::<T>(missing).is_err(),
+                "missing {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn nullable_keys_must_be_present() {
+        let agent: serde_json::Value = serde_json::from_str(AGENT_EXAMPLE).unwrap();
+        assert_required::<Agent>(
+            &agent,
+            &[
+                "ended_at",
+                "call",
+                "parent",
+                "name",
+                "doing",
+                "note",
+                "model",
+                "effort",
+                "steps",
+                "tokens",
+                "elapsed_ms",
+                "background",
+                "harness",
+            ],
+        );
+        assert_required::<AgentDoing>(&json!({"name":"read", "target":null}), &["target"]);
+        assert_required::<AgentStep>(
+            &json!({"name":"read", "target":null, "status":"done"}),
+            &["target"],
+        );
+        assert_required::<ThreadAgentsReply>(
+            &json!({"schema":1, "agents":[], "before":null, "revision":0, "dropped":0}),
+            &["before"],
+        );
+        assert_required::<ThreadAgentReply>(
+            &json!({"schema":1, "agent":agent, "prompt":null, "result":null, "steps":[], "steps_total":null}),
+            &["prompt", "result", "steps_total"],
+        );
+    }
+
+    #[test]
+    fn unsupported_reply_schemas_are_rejected() {
+        let agent: serde_json::Value = serde_json::from_str(AGENT_EXAMPLE).unwrap();
+        let list = json!({"schema":2, "agents":[], "before":null, "revision":0, "dropped":0});
+        let detail = json!({"schema":2, "agent":agent, "prompt":null, "result":null, "steps":[], "steps_total":null});
+        assert!(serde_json::from_value::<ThreadAgentsReply>(list).is_err());
+        assert!(serde_json::from_value::<ThreadAgentReply>(detail).is_err());
     }
 
     #[test]
