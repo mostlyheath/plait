@@ -1,8 +1,9 @@
 # Working on Plait
 
 - Read README.md and docs/ARCHITECTURE.md. Stay inside the current milestone.
-- The desktop is Rust + GPUI. TypeScript is for the runtime sidecar and probes.
-  No web UI, embedded terminal, or mandatory worktrees.
+- The desktop is Rust + GPUI. The iPhone and iPad app is Swift + SwiftUI, under
+  `apple/`, with no Rust (see docs/IOS.md). TypeScript is for the runtime
+  sidecar and probes. No web UI, embedded terminal, or mandatory worktrees.
 - Keep models and Git free of GPUI. State owns transitions; UI owns presentation.
 - Run all filesystem and Git work on the background executor, never in render.
 - Git reads through the host stay hardened: disable optional locks, external diff,

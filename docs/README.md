@@ -57,6 +57,8 @@
   into linked threads.
 - [Documents](DOCUMENTS.md): reading, asking about, and editing documents
   natively.
+- [Plait for iPhone and iPad](IOS.md): the planned Swift client and its
+  first version.
 - [The craft lane and the chore lane](CRAFT.md): host primitives, the
   features built on them, and the hardware and docs extension.
 - [Linux sandbox](LINUX-SANDBOX.md): the open command-containment decision.
