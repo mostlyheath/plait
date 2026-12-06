@@ -239,9 +239,17 @@ pub fn merge_threads(
             );
         }
     }
-    for next in incoming {
+    for mut next in incoming {
         if let Some(old) = threads.iter_mut().find(|old| old.id == next.id) {
+            // Agent revisions advance independently of thread activity. Write replies
+            // carry no counts, and a list watch can race an already loaded page.
+            let counts = [old.agents, next.agents]
+                .into_iter()
+                .flatten()
+                .max_by_key(|a| a.revision);
+            old.agents = counts;
             if next.updated_at >= old.updated_at {
+                next.agents = counts;
                 *old = next;
             }
         } else {

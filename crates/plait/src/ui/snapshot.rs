@@ -5148,6 +5148,8 @@ fn stored_page(
 ) -> plait_client::history::Page {
     plait_client::history::prepare_page(
         plait_client::host::HistoryPage {
+            agents: Vec::new(),
+            agents_truncated: false,
             items,
             before: before.map(str::to_owned),
         },
@@ -5275,7 +5277,7 @@ fn history_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         let item = HistoryItem::Message {
  images: Vec::new(), id: "h-answer".into(), role: MessageRole::Assistant, text: text.into(), reasoning: String::new(), more: vec![plait_client::host::More { field: plait_client::host::HistoryField::Text, reference: "fixture-part".into(), offset: text.len() as u64, length: 500_000 }] };
         let entry = plait_client::history::Entry::from_inline(item, None).unwrap();
-        let mut cache = History::default(); cache.latest(plait_client::history::Page { entries: vec![Arc::new(entry)], before: None });
+        let mut cache = History::default(); cache.latest(plait_client::history::Page { agents: Default::default(), entries: vec![Arc::new(entry)], before: None });
         install_history(plait, cache);
     });
     harness.capture(&format!("history-text-parts-{suffix}"));

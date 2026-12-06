@@ -32,6 +32,12 @@ pub struct CancelReply {
     pub draining: bool,
 }
 impl HostInfo {
+    pub fn thread_agents(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|cap| cap == "thread_agents_v1")
+    }
+
     pub fn thread_pins(&self) -> bool {
         self.capabilities.iter().any(|cap| cap == "thread_pins_v1")
     }

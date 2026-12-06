@@ -76,6 +76,7 @@ fn validate_created_checkout(line: &[u8], expected: &std::path::Path) -> Result<
 pub struct Client {
     transport: Transport,
     include_pins: bool,
+    include_agents: bool,
 }
 #[derive(Clone)]
 enum Transport {
@@ -96,6 +97,30 @@ enum Transport {
     Unavailable(String),
 }
 impl Client {
+    pub fn with_agent_fields(mut self, supported: bool) -> Self {
+        self.include_agents = supported;
+        self
+    }
+
+    pub fn thread_agents(
+        &self,
+        thread_id: String,
+        query: agents::AgentList,
+    ) -> Result<agents::ThreadAgentsReply, Error> {
+        self.request(&Request::ThreadAgents { thread_id, query })
+    }
+
+    pub fn thread_agent(
+        &self,
+        thread_id: String,
+        agent_id: String,
+    ) -> Result<agents::ThreadAgentReply, Error> {
+        self.request(&Request::ThreadAgent {
+            thread_id,
+            agent_id,
+        })
+    }
+
     pub fn with_pin_fields(mut self, supported: bool) -> Self {
         self.include_pins = supported;
         self
@@ -118,6 +143,7 @@ impl Client {
         }
         Ok(Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path),
         })
     }
@@ -129,6 +155,7 @@ impl Client {
     pub fn local_or_unavailable() -> Self {
         Self::from_environment().unwrap_or_else(|error| Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::Unavailable(error.to_string()),
         })
     }
@@ -138,6 +165,7 @@ impl Client {
     pub(crate) fn at_socket(path: PathBuf) -> Self {
         Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path),
         }
     }
@@ -149,6 +177,7 @@ impl Client {
     ) -> Self {
         Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::TestReads(std::sync::Arc::new(handler)),
         }
     }
@@ -159,6 +188,7 @@ impl Client {
     pub fn with_test_git_host(host: Option<PathBuf>, git: PathBuf) -> Self {
         Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::TestHost { host, git },
         }
     }
@@ -166,6 +196,7 @@ impl Client {
     pub fn over_link(link: std::sync::Arc<crate::remote::link::Link>) -> Self {
         Self {
             include_pins: false,
+            include_agents: false,
             transport: Transport::Link(link),
         }
     }
@@ -221,14 +252,30 @@ impl Client {
         }
     }
 
-    fn connect(&self, request: &Request) -> Result<Frames, Error> {
-        let bytes = serde_json::to_vec(&request.with_pin_fields(self.include_pins))
-            .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
+    fn encode_request(&self, request: &Request) -> Result<Vec<u8>, Error> {
+        if !self.include_agents
+            && matches!(
+                request,
+                Request::ThreadAgents { .. } | Request::ThreadAgent { .. }
+            )
+        {
+            return Err(Error::Protocol(
+                "The host does not advertise thread_agents_v1.".into(),
+            ));
+        }
+        let bytes =
+            serde_json::to_vec(&request.with_thread_fields(self.include_pins, self.include_agents))
+                .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
         if bytes.len() + 1 > REQUEST_LIMIT {
             return Err(Error::Protocol(
                 "Message exceeds the host's 64 KiB request limit.".into(),
             ));
         }
+        Ok(bytes)
+    }
+
+    fn connect(&self, request: &Request) -> Result<Frames, Error> {
+        let bytes = self.encode_request(request)?;
         let mut socket = self.socket()?;
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         socket.write_all(&bytes)?;
@@ -541,6 +588,7 @@ mod tests {
         });
         let client = Client {
             include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path.clone()),
         };
         let reply: Status = client
@@ -594,11 +642,51 @@ mod tests {
         (
             Client {
                 include_pins: false,
+                include_agents: false,
                 transport: Transport::Local(path),
             },
             server,
             directory,
         )
+    }
+
+    #[test]
+    fn agent_operations_use_the_advertised_capability() {
+        let negotiated = |capability| {
+            let info: release::HostInfo = serde_json::from_value(serde_json::json!({
+                "schema":1, "release":null, "build_id":null, "protocol_min":1, "protocol_max":7,
+                "capabilities":[capability], "storage_schema":1
+            }))
+            .unwrap();
+            Client::at_socket(PathBuf::new()).with_agent_fields(info.thread_agents())
+        };
+        let older = negotiated("thread_pins_v1");
+        assert!(matches!(
+            older.thread_agents("t".into(), agents::AgentList::Latest),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            older.thread_agent("t".into(), "a".into()),
+            Err(Error::Protocol(_))
+        ));
+        let history = Request::history("t".into(), None, None);
+        assert_eq!(
+            older.encode_request(&history).unwrap(),
+            br#"{"op":"history","thread_id":"t","protocol_version":3}"#
+        );
+        let capable = negotiated("thread_agents_v1");
+        assert_eq!(
+            capable.encode_request(&history).unwrap(),
+            br#"{"op":"history","thread_id":"t","protocol_version":3,"include_agents":true}"#
+        );
+        let request = Request::ThreadAgents {
+            thread_id: "t".into(),
+            query: agents::AgentList::Latest,
+        };
+        assert_eq!(
+            capable.encode_request(&request).unwrap(),
+            br#"{"op":"thread_agents","thread_id":"t","run":"latest"}"#
+        );
     }
 
     #[test]

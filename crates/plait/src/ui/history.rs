@@ -374,22 +374,23 @@ impl Plait {
         let client = self.host_client();
         let task = cx.background_executor().spawn(async move {
             let mut cache = (*cache).clone();
-            match operation {
+            let agents = match operation {
                 Load::Restore(before) => {
-                    cache.latest(history::read_page_version(
+                    let agents = cache.latest(history::read_page_version(
                         &client,
                         &thread,
                         before.clone(),
                         protocol,
                     )?);
                     cache.detached = before.is_some();
+                    Some(agents)
                 }
-                Load::Latest => cache.latest(history::read_page_version(
+                Load::Latest => Some(cache.latest(history::read_page_version(
                     &client, &thread, None, protocol,
-                )?),
-                Load::Older => cache.prepend(history::read_page_version(
+                )?)),
+                Load::Older => Some(cache.prepend(history::read_page_version(
                     &client, &thread, before, protocol,
-                )?),
+                )?)),
                 Load::Part(key, field, restart) => {
                     let entry = cache.get(&key).ok_or_else(|| {
                         plait_client::host::Error::Protocol(
@@ -398,9 +399,10 @@ impl Plait {
                     })?;
                     let entry = history::read_part(&client, &thread, entry, field, restart)?;
                     cache.replace(entry);
+                    None
                 }
-            }
-            Ok::<_, plait_client::host::Error>(Arc::new(cache))
+            };
+            Ok::<_, plait_client::host::Error>((Arc::new(cache), agents))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -410,7 +412,11 @@ impl Plait {
                 }
                 this.workspace.history.loading = None;
                 match result {
-                    Ok(cache) => {
+                    Ok((cache, agents)) => {
+                        if let Some(agents) = agents {
+                            this.host
+                                .apply_history_agents(epoch, watch_epoch, &id, agents);
+                        }
                         if matches!(load, Load::Part(..)) {
                             this.clear_reading_selection();
                         }

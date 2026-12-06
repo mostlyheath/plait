@@ -291,6 +291,7 @@ impl Plait {
         self.host_client
             .clone()
             .with_pin_fields(self.host.connection.has_thread_pins)
+            .with_agent_fields(self.host.connection.has_thread_agents)
     }
     fn host_is_local(&self) -> bool {
         self.host_local
