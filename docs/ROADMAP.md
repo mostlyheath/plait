@@ -116,6 +116,8 @@ for evidence and limits.
 - Explore Linux command containment; trusted execution is built. See
   [Linux sandbox](LINUX-SANDBOX.md).
 - Complete installed first-launch and live remote and Linear verification.
+- Build the iPhone and iPad app, a Swift client of the host over Tailscale.
+  See [Plait for iPhone and iPad](IOS.md); its open points are agreed first.
 
 ## Milestones
 

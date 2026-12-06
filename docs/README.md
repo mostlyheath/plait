@@ -57,5 +57,7 @@
   into linked threads.
 - [Documents](DOCUMENTS.md): reading, asking about, and editing documents
   natively.
+- [Plait for iPhone and iPad](IOS.md): the planned Swift client and its
+  first version.
 - [Linux sandbox](LINUX-SANDBOX.md): the open command-containment decision.
 - [ADEMark plan](ADEMARK.md): what a published measurement would require.
