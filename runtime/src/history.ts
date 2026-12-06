@@ -1,3 +1,4 @@
+import type { OrderedAgent } from './thread-agents.ts';
 import type { ImageRef } from './images.ts';
 import type { EntryRecord } from '@earendil-works/pi-durable';
 import type { Placed } from './store.ts';
@@ -133,14 +134,17 @@ async function lookAhead(source: HistorySource, after: number, open: Map<string,
   }
 }
 /** Keeps a reply inside the frame even when many items are at their inline bound. */
-function shrink(items: HistoryItem[]) {
-  while (bytes(items) > HARD_BYTES) {
+function shrink(items: HistoryItem[], reserved = 0) {
+  while (bytes(items) + reserved > HARD_BYTES) {
     let largest: { item: HistoryItem; field: Field; value: string } | undefined;
     for (const item of items) for (const field of FIELDS) {
       const value = (item as unknown as Partial<Record<Field, string>>)[field] ?? '';
       if (value.length > (largest?.value.length ?? 0)) largest = { item, field, value };
     }
-    if (!largest) throw new Error('History page exceeds bound');
+    if (!largest) {
+      if (reserved) return; // Keep the entry; its remaining agents can be read separately.
+      throw new Error('History page exceeds bound');
+    }
     // Only the inline share shrinks; `history_text` still serves the whole field.
     setInline(largest.item, largest.field, clipHead(largest.value, Math.floor(largest.value.length / 2)));
   }
@@ -149,10 +153,16 @@ function shrink(items: HistoryItem[]) {
  * One page of the complete conversation, older than `before`, in conversation order.
  * A page ends on a transcript entry boundary, so it can hold a few more items than `limit`.
  */
-export async function historyPage(source: HistorySource, before: string | undefined, limit: number) {
+export async function historyPage(source: HistorySource, before: string | undefined, limit: number,
+  forCalls?: (calls: string[]) => OrderedAgent[], format?: (item: HistoryItem) => void) {
+  const agents = new Map<number, OrderedAgent>();
   const units: Unit[] = []; let count = 0; let size = 0; let older: string | null = null;
   for await (const unit of unitsBefore(source, before)) {
+    const family = forCalls?.(unit.items.flatMap(item => item.type === 'tool' ? [item.id] : [])) ?? [];
+    const additions = family.filter(row => !agents.has(row.order));
+    unit.bytes += additions.reduce((sum, row) => sum + bytes(row.agent) + 1, 0);
     if (units.length && (count + unit.items.length > limit || size + unit.bytes > PAGE_BYTES)) { older = units.at(-1)!.key; break; }
+    for (const row of additions) agents.set(row.order, row);
     units.push(unit); count += unit.items.length; size += unit.bytes;
   }
   units.reverse();
@@ -166,8 +176,20 @@ export async function historyPage(source: HistorySource, before: string | undefi
   if (newest !== undefined) await lookAhead(source, newest, open);
   for (const tool of open.values()) tool.status = source.active ? 'running' : 'interrupted';
   const items = units.flatMap(unit => unit.items);
-  shrink(items);
-  return { items, before: older };
+  const ordered = [...agents.values()].sort((a, b) => a.order - b.order);
+  const agentBytes = ordered.reduce((sum, row) => sum + bytes(row.agent) + 1, 0);
+  shrink(items, agentBytes);
+  if (format) items.forEach(format);
+  const page = { items, before: older };
+  if (!forCalls) return page;
+  const selected = [];
+  let used = 1 + bytes({ ok: true, result: { ...page, agents: [], agents_truncated: false } });
+  for (const { agent } of ordered) {
+    used += bytes(agent) + (selected.length ? 1 : 0);
+    if (used > 1048576) break;
+    selected.push(agent);
+  }
+  return { ...page, agents: selected, agents_truncated: selected.length < agents.size };
 }
 async function resolve(source: HistorySource, ref: string): Promise<string | undefined> {
   if (ref.startsWith('q')) {

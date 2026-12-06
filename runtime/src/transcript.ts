@@ -11,7 +11,7 @@ export type Message = {
 /** Tool rounds one run may take before it pauses with `turn_limit`. */
 export const MAX_TURNS = 300;
 const LEGACY_BOUND = 524288;
-const FULL_BOUND = 786432;
+export const FULL_BOUND = 786432;
 export function messageText(message: Message | undefined): string {
   const content = message?.content;
   return typeof content === 'string' ? content : (content ?? []).filter(part => part.type === 'text').map(part => part.text ?? '').join('');
@@ -44,9 +44,9 @@ export function pushMessage(snapshot: Snapshot, message: SnapshotMessage) {
   if (result.clipped) snapshot.truncated = true;
   pruneOrder(snapshot);
 }
-function boundExtras(snapshot: Snapshot) {
+export function boundExtras(snapshot: Snapshot, measure: (value: Snapshot) => number = bytes, limit = FULL_BOUND) {
   // Version 3 additions share what is left of the frame; the oldest reasoning goes first.
-  while (bytes(snapshot) > FULL_BOUND) {
+  while (measure(snapshot) > limit) {
     const message = snapshot.messages.find(item => item.reasoning);
     const queued = snapshot.queued?.find(item => item.text.length);
     if (message?.text) delete message.reasoning;
@@ -55,6 +55,7 @@ function boundExtras(snapshot: Snapshot) {
     else if (queued) queued.text = clipTail(queued.text, Math.floor(queued.text.length / 2));
     else throw new Error('Non-transcript snapshot exceeds bound');
   }
+  pruneOrder(snapshot);
 }
 export function boundSnapshot(snapshot: Snapshot) {
   // The version 2 shape is a subset, so a small snapshot needs no second measurement.
@@ -71,7 +72,6 @@ export function boundSnapshot(snapshot: Snapshot) {
     else throw new Error('Non-transcript snapshot exceeds bound');
   }
   boundExtras(snapshot);
-  pruneOrder(snapshot);
   return snapshot;
 }
 function usageOf(message: Message, contextWindow: number | null): Snapshot['usage'] {

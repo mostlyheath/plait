@@ -71,7 +71,9 @@ export type Snapshot = PinFields & {
   records_revision?: number;
   image_input?: 'yes' | 'no' | 'unknown';
 };
+export type AgentSummary = { running: number; commands: number; revision: number };
 export type Summary = PinFields & {
+  agents?: AgentSummary | null;
   id: string; checkout: string; model: ModelChoice; status: string;
   title: string; created_at: number; updated_at: number; archived: boolean; pending_approval: boolean;
   /** Version 4 only. */
@@ -135,10 +137,11 @@ function pinFields(thread: PinFields): PinFields {
   return { pinned: thread.pinned ?? false, ...(thread.pinned_at !== undefined ? { pinned_at: thread.pinned_at } : {}) };
 }
 /** A thread summary in the negotiated shape: the harness is a version 4 field. */
-export function summaryView(summary: Summary, protocol: Protocol, includePins = false): Summary {
-  const { harness, pinned, pinned_at, ...base } = summary;
-  const rest = includePins ? { ...base, ...pinFields({ pinned, pinned_at }) } : base;
-  return protocol >= 4 ? { ...rest, harness: harness ?? 'pi' } : rest;
+export function summaryView(summary: Summary, protocol: Protocol, includePins = false, includeAgents = false): Summary {
+  const { id, checkout, model, status, title, created_at, updated_at, archived, pending_approval } = summary;
+  return { id, checkout, model, status, title, created_at, updated_at, archived, pending_approval,
+    ...(includePins ? pinFields(summary) : {}), ...(includeAgents ? { agents: summary.agents ?? null } : {}),
+    ...(protocol >= 4 ? { harness: summary.harness ?? 'pi' } : {}) };
 }
 export const queuedView = (input: InputRecord): Queued => ({
   id: `request-${input.request_id}`, request_id: input.request_id, text: inputMessage(input).text,
@@ -162,7 +165,7 @@ export function validIdentity(value: unknown): boolean {
   const identity = value as Record<string, unknown>;
   return Object.keys(identity).length === 2 && ['dev', 'ino'].every(key => typeof identity[key] === 'string' && /^[0-9]{1,20}$/.test(identity[key] as string));
 }
-const fields: Record<string, string[]> = { pin_thread: ['thread_id', 'pinned'], install_harness: ['harness'], start_harness_sign_in: ['harness'],
+const fields: Record<string, string[]> = { thread_agents: ['thread_id'], thread_agent: ['thread_id', 'agent_id'], pin_thread: ['thread_id', 'pinned'], install_harness: ['harness'], start_harness_sign_in: ['harness'],
   status: [], set_default_model: ['provider', 'model_id'], list_threads: ['checkout'],
   create_thread: ['checkout', 'provider', 'model_id', 'request_id'],
   submit: ['thread_id', 'request_id', 'text'], stop: ['thread_id'],
@@ -179,16 +182,17 @@ const fields3: Record<string, string[]> = {
 // Version 4 adds harnesses: an operation to list them and a choice when a thread starts.
 const fields4: Record<string, string[]> = { harnesses: [], set_harness_path: ['harness'], set_harness_mode: ['harness', 'mode'], set_up_harness: ['harness'] };
 const fields6: Record<string, string[]> = { image_put: ['thread_id', 'image_id', 'offset', 'total', 'data'], image_read: ['thread_id', 'image_id', 'offset'] };
+const versionless: Record<string, string[]> = { pin_thread: [], thread_agent: [], thread_agents: ['run', 'limit', 'before'] };
 const optional6: Record<string, string[]> = { submit: ['images'] };
 const fields5: Record<string, string[]> = { turn_records: ['thread_id'], undo_turn: ['thread_id', 'record_id', 'request_id'] };
 const optional5: Record<string, string[]> = { turn_records: ['before', 'limit'], undo_turn: ['leave_changed'] };
 export const RECORD_CURSOR = /^\d{1,16}:\d{1,16}:\d{1,16}:\d{1,16}$/;
 const optional4: Record<string, string[]> = { create_thread: ['harness', 'mode'], set_harness_path: ['path'], configure_thread: ['mode'] };
 const optional3: Record<string, string[]> = {
-  watch: ['include_pins'], rename_thread: ['include_pins'], archive_thread: ['include_pins'],
+  watch: ['include_pins', 'include_agents'], rename_thread: ['include_pins'], archive_thread: ['include_pins'],
   set_mcp_server: ['definition'],
-  submit: ['when_busy'], list_threads: ['checkout', 'limit', 'cursor', 'archived', 'include_pins', 'pinned_only'], history: ['before', 'limit'],
-  watch_threads: ['archived', 'include_pins'], configure_thread: ['provider', 'model_id', 'thinking'],
+  submit: ['when_busy'], list_threads: ['checkout', 'limit', 'cursor', 'archived', 'include_pins', 'pinned_only', 'include_agents'], history: ['before', 'limit', 'include_agents'],
+  watch_threads: ['archived', 'include_pins', 'include_agents'], configure_thread: ['provider', 'model_id', 'thinking'],
   create_thread: ['thinking'],
 };
 const limits: Record<string, number> = { list_threads: 200, history: 500, turn_records: 50 };
@@ -208,6 +212,7 @@ function validate3(request: Request) {
   if (request.op === 'turn_records' && request.before !== undefined && !(request.before as string).split(':').every(part => Number.isSafeInteger(Number(part)))) invalid('Invalid before cursor.');
   if (request.ref !== undefined && !HISTORY_REF.test(request.ref as string)) invalid('Invalid ref.');
   if (request.pinned_only !== undefined && (typeof request.pinned_only !== 'boolean' || request.include_pins !== true)) invalid('pinned_only requires include_pins.');
+  if (request.include_agents !== undefined && typeof request.include_agents !== 'boolean') invalid('include_agents must be boolean.');
   if (request.include_pins !== undefined && typeof request.include_pins !== 'boolean') invalid('include_pins must be boolean.');
   if (request.archived !== undefined && typeof request.archived !== 'boolean') invalid('archived must be boolean.');
   if (request.when_busy !== undefined && request.when_busy !== 'follow_up' && request.when_busy !== 'steer') invalid('when_busy must be follow_up or steer.');
@@ -228,9 +233,17 @@ export function validate(value: unknown): Request {
   const expected = sixth && Object.hasOwn(fields6, known) ? fields6[known] : fifth && Object.hasOwn(fields5, known) ? fields5[known] : fourth && Object.hasOwn(fields4, known) ? fields4[known]
     : third && Object.hasOwn(fields3, known) ? fields3[known] : Object.hasOwn(fields, known) ? fields[known] : undefined;
   // `approval` stays allowed on every version so version 1 keeps its specific error.
-  const allowed = expected && [...expected, ...(known === 'pin_thread' ? [] : ['protocol_version']), ...(['list_threads', 'create_thread', 'command_policy', 'agent_resources', 'submit'].includes(known) ? ['identity'] : []), ...(known === 'submit' ? ['approval'] : []), ...(third ? optional3[known] ?? [] : []),
+  const allowed = expected && [...expected, ...(versionless[known] ?? ['protocol_version']), ...(['list_threads', 'create_thread', 'command_policy', 'agent_resources', 'submit'].includes(known) ? ['identity'] : []), ...(known === 'submit' ? ['approval'] : []), ...(third ? optional3[known] ?? [] : []),
     ...(fourth ? optional4[known] ?? [] : []), ...(fifth ? optional5[known] ?? [] : []), ...(sixth ? optional6[known] ?? [] : [])];
   if (!allowed || Object.keys(request).some(key => key !== 'op' && !allowed.includes(key))) fail('invalid_request', 'Unknown operation or field.');
+  if (known === 'thread_agents') {
+    if (request.run !== undefined && (request.run !== 'latest' || request.limit !== undefined || request.before !== undefined))
+      fail('invalid_request', 'run must be latest and cannot be paged.');
+    if (request.limit !== undefined && (!Number.isSafeInteger(request.limit) || Number(request.limit) < 1 || Number(request.limit) > 100))
+      fail('invalid_request', 'limit must be an integer from 1 to 100.');
+    if (request.before !== undefined && (typeof request.before !== 'string' || !/^[1-9]\d{0,15}$/.test(request.before) || !Number.isSafeInteger(Number(request.before))))
+      fail('invalid_request', 'Invalid before cursor.');
+  }
   if (request.identity !== undefined && !validIdentity(request.identity)) fail('invalid_request', 'Invalid checkout identity.');
   if (request.identity !== undefined && request.checkout === undefined && known !== 'submit') fail('invalid_request', 'Identity requires a checkout.');
   if (request.protocol_version !== undefined && !PROTOCOL_VERSIONS.includes(request.protocol_version as Protocol)) {
@@ -257,7 +270,7 @@ export function validate(value: unknown): Request {
     fail('invalid_request', 'path must be an absolute path.');
   }
   if (request.leave_changed !== undefined && typeof request.leave_changed !== 'boolean') fail('invalid_request', 'leave_changed must be boolean.');
-  for (const key of ['request_id', 'thread_id', 'approval_id', 'record_id']) {
+  for (const key of ['request_id', 'thread_id', 'approval_id', 'record_id', 'agent_id']) {
     if (request[key] !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(request[key] as string)) fail('invalid_request', `Invalid ${key}.`);
   }
   if (Buffer.byteLength(JSON.stringify(request)) > 65000) fail('invalid_request', 'Request is too large.');
