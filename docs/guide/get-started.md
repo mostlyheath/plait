@@ -77,4 +77,5 @@ More in [Changes, History, Files, and Worktrees](changes-and-worktrees.md).
 - [Add a machine](machines.md) to run threads on another Mac or a Linux host.
 - [Use worktrees](changes-and-worktrees.md#worktrees) so threads do not write to the same checkout.
 - [Use Codex and Claude Code](models-and-approvals.md#agents-pi-codex-claude-code) as well as Pi.
+- [See the agents](threads.md#agents-started-by-claude-code) and background commands a Claude Code thread starts.
 - [Make an automation](automations.md) from a thread that the host runs on a schedule.
