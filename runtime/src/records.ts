@@ -7,9 +7,10 @@ import { CleanupProof, RESTART_REASON, cleanupHelper, guardianProof, resolveProv
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { isUndoOutcome, type UndoOutcome } from './undo-outcome.ts';
 import { recordsPage, undoReply } from './record-views.ts';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { HostError, fail } from './protocol.ts';
 import type { Snapshot } from './protocol.ts';
 import type { Store } from './store.ts';
@@ -79,7 +80,7 @@ export function capture(directory: string, checkout: string, id: string, before:
   return helper<Made>('record', { checkout, store: directory, id, ...(before ? { before } : {}), ...(undo ? { undo: true } : {}) }, lease);
 }
 
-type UndoOutcome = { state: 'blocked' | 'applying' | 'undone' | 'incomplete'; applied: number; changed_since: string[]; not_covered: Uncovered[]; before: Made; after: Made | null };
+type UndoJournal = UndoOutcome | 'absent' | 'unreadable';
 
 export class Records {
   private store: Store;
@@ -90,6 +91,7 @@ export class Records {
   /** Records being made now; a prune waits for them and holds new ones back. */
   private running = new Set<Promise<unknown>>();
   private pruning?: Promise<void>;
+  private startupSkips?: Set<string>;
   private pending = new Set<Promise<unknown>>();
   private timer?: NodeJS.Timeout;
   private closing = false;
@@ -100,15 +102,19 @@ export class Records {
   }
   /** Takes any record a host stop left unmade, then prunes now and once a day. */
   start(skipCheckouts: ReadonlySet<string> = new Set()) {
+    const skips = this.startupSkips = new Set(skipCheckouts);
     const recovery = this.recoverUndos();
     for (const row of this.store.db.prepare('SELECT DISTINCT r.checkout FROM undo_operations u JOIN records r ON r.id=u.before_id WHERE u.result IS NULL').all()) {
       const checkout = String(row.checkout);
-      if (skipCheckouts.has(checkout)) continue;
       const tail = recovery.catch(() => {});
       this.tails.set(checkout, tail);
       void tail.then(() => { if (this.tails.get(checkout) === tail) this.tails.delete(checkout); });
     }
-    this.track(recovery.then(() => { this.recover(undefined, skipCheckouts); return this.prune(); }).catch(() => {}));
+    this.track((async () => {
+      try { await recovery; } finally { this.startupSkips = undefined; }
+      this.recover(undefined, skips);
+      await this.prune();
+    })().catch(() => {}));
     this.timer = setInterval(() => void this.prune().catch(() => {}), PRUNE_INTERVAL_MS);
     this.timer.unref();
   }
@@ -163,7 +169,11 @@ export class Records {
    * now, before anything else in that checkout, and marked as taken after a
    * restart: it may include changes made while the host was down.
    */
-  recoverCheckout(checkout: string) { this.recover(checkout); }
+  recoverCheckout(checkout: string) {
+    // A cleanup confirmation during startup joins the scan after the journals are checked.
+    if (this.startupSkips) this.startupSkips.delete(checkout);
+    else this.recover(checkout);
+  }
   private recover(checkout?: string, skipCheckouts?: ReadonlySet<string>) {
     const db = this.store.db;
     const open = db.prepare(`SELECT b.id, b.checkout FROM records b WHERE b.kind='before' AND b.state='ready'
@@ -297,35 +307,38 @@ export class Records {
       try {
         await cleanupHelper('begin', snapshot.checkout, id, RESTART_REASON, lease);
         marked = true;
-        this.transaction(() => {
+        this.store.transaction(() => {
           this.insert(before, thread, requestId, 'before', snapshot.checkout);
           this.insert(id, thread, requestId, 'undo', snapshot.checkout, before);
           this.store.db.prepare('UPDATE records SET undoes=? WHERE id=?').run(target, id);
           this.store.db.prepare('INSERT INTO undo_operations VALUES (?,?,?,?,?,?,NULL)').run(thread, requestId, target, Number(leaveChanged), before, id);
         });
-        const paths = this.store.db.prepare('SELECT path,before_mode,before_oid,after_mode,after_oid,added,removed FROM record_paths WHERE record=? ORDER BY path').all(target);
-        let outcome: UndoOutcome | undefined;
-        try {
-          await writeFile(this.undoPath(id).replace(/\.json$/, '.paths'), JSON.stringify({ paths, not_covered: JSON.parse(String(row.not_covered ?? '[]')) }), { mode: 0o600, flag: 'wx' });
-          outcome = await helper<UndoOutcome>('undo', { checkout: snapshot.checkout, store: this.directory, before: row.before_commit,
-            after: row.commit_id, before_id: before, id, identity: this.store.rootIdentity(thread), leave_changed: leaveChanged, paths_file: true }, lease, Math.max(1, 10_000 - (Date.now() - started)));
-        } catch { outcome = await this.readUndo(id); }
-        if (!outcome) {
-          // No journal means no working-file writes were admitted.
-          this.forget([before, id]);
-          this.store.db.prepare('DELETE FROM undo_operations WHERE thread=? AND request_id=?').run(thread, requestId);
+        const preflightFailed = (): never => {
+          this.forgetUndo(thread, requestId, before, id);
           fail('undo_failed', 'Undo could not finish its checks within the budget; no files were changed.');
+        };
+        try {
+          const paths = this.store.db.prepare('SELECT path,before_mode,before_oid,after_mode,after_oid,added,removed FROM record_paths WHERE record=? ORDER BY path').all(target);
+          await writeFile(this.undoPath(id).replace(/\.json$/, '.paths'), JSON.stringify({ paths, not_covered: JSON.parse(String(row.not_covered ?? '[]')) }), { mode: 0o600, flag: 'wx' });
+        } catch { return preflightFailed(); } // The helper has not started.
+        const reply = await helper<unknown>('undo', { checkout: snapshot.checkout, store: this.directory, before: row.before_commit,
+          after: row.commit_id, before_id: before, id, identity: this.store.rootIdentity(thread), leave_changed: leaveChanged, paths_file: true }, lease,
+          Math.max(1, 10_000 - (Date.now() - started))).catch(() => undefined);
+        const outcome = isUndoOutcome(reply) ? reply : await this.readUndo(id);
+        if (outcome === 'absent') return preflightFailed();
+        if (outcome === 'unreadable') {
+          this.deferUndo(thread, before, id);
+          fail('undo_incomplete', 'Undo may have changed files. Its recovery record could not be read. Inspect the checkout before another undo.');
         }
-        this.acceptUndo(thread, requestId, target, before, id, outcome, row.after_restart === 1);
         if (outcome.state === 'blocked') {
-          this.forget([before, id]);
-          this.store.db.prepare('DELETE FROM undo_operations WHERE thread=? AND request_id=?').run(thread, requestId);
-          await rm(this.undoPath(id), { force: true });
+          this.forgetUndo(thread, requestId, before, id);
+          await this.removeUndoFile(this.undoPath(id));
           return undoReply('blocked', outcome.changed_since, outcome.not_covered, target, row.after_restart === 1);
         }
+        this.acceptUndo(thread, requestId, target, before, id, outcome, row.after_restart === 1);
         if (outcome.state === 'incomplete' && outcome.applied === 0) fail('undo_no_effect', 'Undo could not restore any files. No files were changed; a new request may retry the original run.');
         if (outcome.state !== 'undone') fail('undo_incomplete', 'Undo stopped after it may have changed files. Refresh the records and inspect the checkout; this request will not be repeated.');
-        await rm(this.undoPath(id), { force: true });
+        await this.removeUndoFile(this.undoPath(id));
         return undoReply('undone', outcome.changed_since, outcome.not_covered, id, row.after_restart === 1);
       } finally {
         try {
@@ -333,13 +346,42 @@ export class Records {
           const reason = lease.cleanup.reason();
           if (marked) await cleanupHelper(reason ? 'mark' : 'finish', snapshot.checkout, id, reason, lease);
           if (reason) void resolveProvedCleanup(lease.cleanup, snapshot.checkout, id).catch(() => {});
-        } finally { await lease.close(); await rm(this.undoPath(id).replace(/\.json$/, '.paths'), { force: true }); }
+        } finally { await lease.close(); await this.removeUndoFile(this.undoPath(id).replace(/\.json$/, '.paths')); }
       }
     });
   }
   private undoPath(id: string) { return join(this.directory, 'records', `undo-${id}.json`); }
-  private async readUndo(id: string): Promise<UndoOutcome | undefined> {
-    try { return JSON.parse(await readFile(this.undoPath(id), 'utf8')); } catch { return undefined; }
+  private removeUndoFile(path: string) {
+    // Pruning retries these unlinks. Cleanup must not mask the result or stop other recovery.
+    return rm(path, { force: true }).catch(() => {});
+  }
+  private async readUndo(id: string): Promise<UndoJournal> {
+    const path = this.undoPath(id);
+    try {
+      if (!(await lstat(path)).isFile()) return 'unreadable';
+    } catch (error) {
+      // Missing storage cannot prove the helper stopped before its first write.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT'
+          && (await stat(dirname(path)).catch(() => undefined))?.isDirectory()) return 'absent';
+      return 'unreadable';
+    }
+    try {
+      const bytes = await readFile(path);
+      const outcome: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      return isUndoOutcome(outcome) ? outcome : 'unreadable';
+    } catch { return 'unreadable'; }
+  }
+  private forgetUndo(thread: string, request: string, before: string, id: string) {
+    this.store.transaction(() => {
+      this.forget([before, id]);
+      this.store.db.prepare('DELETE FROM undo_operations WHERE thread=? AND request_id=?').run(thread, request);
+    });
+  }
+  private deferUndo(thread: string, before: string, id: string) {
+    // Keep the request reserved. Ordinary after-record recovery needs a verified U0 and path list.
+    const changed = this.store.db.prepare(`UPDATE records SET state='failed',after_restart=0 WHERE id IN (?,?)
+      AND (state='recording' OR (state='failed' AND after_restart=1))`).run(before, id);
+    if (changed.changes) this.bump(thread);
   }
   private acceptUndo(thread: string, request: string, target: string, before: string, id: string, outcome: UndoOutcome, restart: boolean) {
     this.ready(before, outcome.before);
@@ -353,7 +395,7 @@ export class Records {
     else this.store.db.prepare("UPDATE records SET state='failed',after_restart=1 WHERE id=?").run(id);
     if (outcome.state === 'undone') {
       const reply = undoReply('undone', outcome.changed_since, outcome.not_covered, id, restart);
-      this.transaction(() => {
+      this.store.transaction(() => {
         this.store.db.prepare('UPDATE undo_operations SET result=? WHERE thread=? AND request_id=?').run(JSON.stringify(reply), thread, request);
         this.store.db.prepare("UPDATE records SET state='undone' WHERE id=?").run(target);
       });
@@ -365,15 +407,22 @@ export class Records {
     for (const row of this.store.db.prepare('SELECT * FROM undo_operations WHERE result IS NULL AND EXISTS (SELECT 1 FROM records WHERE id=undo_operations.before_id)').all()) {
       const id = String(row.record_id), before = String(row.before_id);
       const outcome = await this.readUndo(id);
-      if (!outcome || outcome.state === 'blocked') {
-        this.forget([before, id]);
-        this.store.db.prepare('DELETE FROM undo_operations WHERE thread=? AND request_id=?').run(row.thread, row.request_id);
+      const pair = this.store.db.prepare(`SELECT b.state AS before_state, a.state AS undo_state FROM records b
+        JOIN records a ON a.before=b.id WHERE b.id=? AND a.id=?`).get(before, id);
+      // Once either row advanced, a missing journal cannot erase its evidence.
+      const pristine = pair?.before_state === 'recording' && pair.undo_state === 'recording';
+      if (outcome === 'unreadable' || (outcome === 'absent' && !pristine)) {
+        this.deferUndo(String(row.thread), before, id);
+        continue;
+      }
+      if (outcome !== 'absent' && outcome.state !== 'undone'
+          && ['ready', 'undone', 'no_effect'].includes(String(pair?.undo_state))) continue;
+      if (outcome === 'absent' || outcome.state === 'blocked') {
+        this.forgetUndo(String(row.thread), String(row.request_id), before, id);
       } else {
-        const saved = this.store.db.prepare('SELECT state FROM records WHERE id=?').get(id);
-        if (outcome.state !== 'undone' && (saved?.state === 'ready' || saved?.state === 'undone' || saved?.state === 'no_effect')) continue;
         const target = this.store.db.prepare('SELECT after_restart FROM records WHERE id=?').get(row.target);
         this.acceptUndo(String(row.thread), String(row.request_id), String(row.target), before, id, outcome, target?.after_restart === 1);
-        if (outcome.state === 'undone') await rm(this.undoPath(id), { force: true });
+        if (outcome.state === 'undone') await this.removeUndoFile(this.undoPath(id));
       }
     }
   }
@@ -419,7 +468,7 @@ export class Records {
   }
   /** Saves a made record and, for a run's later record, every path the run changed. */
   private ready(id: string, made: Made) {
-    this.transaction(() => {
+    this.store.transaction(() => {
       this.store.db.prepare("UPDATE records SET state='ready',commit_id=?,tree=?,head=?,head_ref=?,not_covered=?,not_covered_total=? WHERE id=?")
         .run(made.commit, made.tree, made.head, made.head_ref, JSON.stringify(made.not_covered), made.not_covered_total, id);
       this.store.db.prepare('DELETE FROM record_paths WHERE record=?').run(id);
@@ -434,11 +483,7 @@ export class Records {
     const paths = this.store.db.prepare('DELETE FROM record_paths WHERE record=?');
     const record = this.store.db.prepare('DELETE FROM records WHERE id=?');
     const threads = new Set(ids.map(id => this.store.db.prepare('SELECT thread FROM records WHERE id=?').get(id)?.thread).filter(Boolean));
-    this.transaction(() => { for (const id of ids) { paths.run(id); record.run(id); this.store.db.prepare('INSERT OR IGNORE INTO record_garbage VALUES (?)').run(id); } });
+    this.store.transaction(() => { for (const id of ids) { paths.run(id); record.run(id); this.store.db.prepare('INSERT OR IGNORE INTO record_garbage VALUES (?)').run(id); } });
     for (const thread of threads) this.bump(String(thread));
-  }
-  private transaction(work: () => void) {
-    this.store.db.exec('BEGIN IMMEDIATE');
-    try { work(); this.store.db.exec('COMMIT'); } catch (error) { this.store.db.exec('ROLLBACK'); throw error; }
   }
 }
