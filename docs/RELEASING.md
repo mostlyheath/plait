@@ -14,7 +14,7 @@ the selected preview or final release. Nobody tags by hand.
    runtime half that run side by side) and the Linux check. For runtime or
    runtime-packaging changes, Linux also copies the runtime and dependencies
    into a temporary install layout. It runs the host read and restart tests
-   against that copy using the same fixture rewrite as the installer test.
+   and the thread agents tests against that copy using the same fixture rewrite as the installer test.
    A prose-only request skips the macOS check. The request can merge when both
    pass. It need not be up to date with `main`. A change that writes a
    person's files, or a file an older build reads, is also read by someone who
