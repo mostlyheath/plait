@@ -23,6 +23,18 @@ fn generate(root: &Path) {
         .update_thread(THREAD.into(), saved_thread())
         .unwrap();
     session.set_draft_tab("ideas".into(), tab("Unsent first message"));
+    use plait_client::linear_issues::{IssueRef, reference};
+    let issue = IssueRef {
+        workspace_id: Some("workspace-1".into()),
+        issue_id: "issue-1".into(),
+        identifier: "PL-1".into(),
+        title: "Original".into(),
+        url: "https://linear.example/PL-1".into(),
+    };
+    session.set_draft_tab(
+        "linear".into(),
+        tab(&reference(&issue, Some("Original body"))),
+    );
     let mut work = MachineWork::default();
     work.import_legacy(&session.draft_tabs, &session.threads);
     work.drafts
@@ -36,7 +48,7 @@ fn generate(root: &Path) {
 
     let mut prefs = preferences::Preferences {
         device_id: "fixture-device".into(),
-        sidebar_width: Some(284),
+        sidebar_width: Some(ORIGINAL.width),
         ask_before_actions: true,
         thread_tabs: Some(ThreadTabs::Show),
         ..Default::default()
@@ -81,7 +93,10 @@ fn main() {
     let root = Path::new(&args[2]);
     match args[1].as_str() {
         "generate" => generate(root),
-        "rollback" => check(root, true),
+        "rollback" => {
+            check(root, &UPGRADED, Some(&ROLLED_BACK));
+            check_tabs(root, UPGRADED.active, None, Some(ROLLED_BACK.active));
+        }
         _ => panic!("expected generate or rollback"),
     }
 }

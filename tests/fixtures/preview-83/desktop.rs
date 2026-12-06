@@ -3,7 +3,7 @@ use plait_client::{
     host::{ApprovalMode, ModelChoice, ThreadSummary},
     host_state::PendingSubmit,
     linear_drafts::{self, Drafts, SavedForm, SavedKind},
-    machines::MachineId,
+    machines::{MachineId, Transport},
     preferences::{self, ThreadTabs},
     session::{Draft, DraftTab, Journal, MachineWork, Session, Thread},
     tabs::{CheckoutKey, HostKey, TabTarget, WindowId, persistence, storage},
@@ -74,18 +74,30 @@ fn bookmark() -> plait_client::tabs::bookmark::ThreadBookmark {
 
 fn forms() -> Drafts {
     Drafts {
-        forms: vec![SavedForm {
-            checkout: PROJECT.into(),
-            kind: SavedKind::Edit {
-                issue_id: "issue-1".into(),
-                expected_updated_at: "2026-01-02T12:00:00Z".into(),
-                base_title: "Original".into(),
-                base_description: "Original body".into(),
+        forms: vec![
+            SavedForm {
+                checkout: PROJECT.into(),
+                kind: SavedKind::Edit {
+                    issue_id: "issue-1".into(),
+                    expected_updated_at: "2026-01-02T12:00:00Z".into(),
+                    base_title: "Original".into(),
+                    base_description: "Original body".into(),
+                },
+                title: "Edited issue".into(),
+                description: "Unsent issue text".into(),
+                request_id: "edit-1".into(),
             },
-            title: "Edited issue".into(),
-            description: "Unsent issue text".into(),
-            request_id: "edit-1".into(),
-        }],
+            SavedForm {
+                checkout: PROJECT.into(),
+                kind: SavedKind::New {
+                    team_id: "team-1".into(),
+                    team_name: Some("Build".into()),
+                },
+                title: "Add a second check".into(),
+                description: "Keep the index intact".into(),
+                request_id: "create-issue-1".into(),
+            },
+        ],
     }
 }
 
@@ -121,15 +133,48 @@ fn with_catalog(f: impl FnOnce(&persistence::RestoreContext<'_>, TabTarget, TabT
     f(&ctx, thread, draft.clone());
 }
 
-// All reads go through the same bounded readers used at startup. Each rewritten file
-// gets an observable edit so a writer that stops saving cannot pass the rollback check.
-fn check(root: &Path, edited: bool) {
+// Each writer leaves a different edit in every shared file.
+struct DesktopState {
+    width: u16,
+    journal_text: &'static str,
+    local_text: &'static str,
+    remote_text: &'static str,
+    issue_title: &'static str,
+    active: usize,
+}
+
+const ORIGINAL: DesktopState = DesktopState {
+    width: 284,
+    journal_text: "Unsent first message",
+    local_text: "Machine's newer text",
+    remote_text: "Separate remote draft",
+    issue_title: "Edited issue",
+    active: 1,
+};
+const UPGRADED: DesktopState = DesktopState {
+    width: 300,
+    journal_text: "Revised first message",
+    local_text: "Revised machine text",
+    remote_text: "Revised remote draft",
+    issue_title: "Revised issue",
+    active: 0,
+};
+const ROLLED_BACK: DesktopState = DesktopState {
+    width: 312,
+    journal_text: "Reply from preview.83",
+    local_text: "Local rollback draft",
+    remote_text: "Remote rollback draft",
+    issue_title: "Issue from preview.83",
+    active: 1,
+};
+
+fn check(root: &Path, state: &DesktopState, write: Option<&DesktopState>) {
     let path = root.join("desktop.json");
     let mut prefs = preferences::load(&path).unwrap();
     assert_eq!(prefs.device_id, "fixture-device");
     assert_eq!(prefs.thread_tabs, Some(ThreadTabs::Show));
     assert!(prefs.ask_before_actions);
-    assert_eq!(prefs.sidebar_width, Some(if edited { 300 } else { 284 }));
+    assert_eq!(prefs.sidebar_width, Some(state.width));
 
     let (journal, mut session) = Journal::open(&root.join("session"), STORE.into()).unwrap();
     let mut expected = Session::empty(STORE.into());
@@ -138,13 +183,15 @@ fn check(root: &Path, edited: bool) {
     expected
         .update_thread(THREAD.into(), saved_thread())
         .unwrap();
+    expected.set_draft_tab("ideas".into(), tab(state.journal_text));
     expected.set_draft_tab(
-        "ideas".into(),
-        tab(if edited {
-            "Revised first message"
-        } else {
-            "Unsent first message"
-        }),
+        "linear".into(),
+        tab("Linear issue PL-1: Original\nhttps://linear.example/PL-1\n\nOriginal body"),
+    );
+    // Both journals also carry a legacy copy of the second draft in this checkout.
+    expected.new_drafts.insert(
+        format!("{PROJECT}\0linear").into(),
+        expected.draft_tabs["linear"].draft.clone(),
     );
     assert_eq!(session, expected);
 
@@ -156,77 +203,83 @@ fn check(root: &Path, edited: bool) {
         .iter()
         .find(|m| m.name == "Build machine")
         .unwrap();
-    let remote_work = machines.remove(&remote.id).unwrap();
-    assert_eq!(remote_work.drafts["ideas"], tab("Separate remote draft"));
-    let mut work = machines.remove(&MachineId::default()).unwrap();
+    assert_eq!(
+        remote.transport,
+        Transport::Tailnet {
+            host: "build.example".into(),
+            port: 4242
+        }
+    );
+    let mut remote_work = machines.remove(&remote.id).unwrap();
+    assert_eq!(remote_work.drafts["ideas"], tab(state.remote_text));
+    let local = MachineId::default();
+    let mut work = machines.remove(&local).unwrap();
     let mut expected = MachineWork::default();
     expected.import_legacy(&session.draft_tabs, &session.threads);
-    expected.drafts.insert(
-        "ideas".into(),
-        tab(if edited {
-            "Revised machine text"
-        } else {
-            "Machine's newer text"
-        }),
-    );
+    expected
+        .drafts
+        .insert("ideas".into(), tab(state.local_text));
     assert_eq!(work, expected);
 
-    if !edited {
-        prefs.sidebar_width = Some(300);
-        preferences::save(&path, &prefs).unwrap();
-        session.set_draft_tab("ideas".into(), tab("Revised first message"));
-        journal.queue(session);
-        work.drafts
-            .insert("ideas".into(), tab("Revised machine text"));
-        journal.queue_machine(&MachineId::default(), work);
-        journal.flush().unwrap();
-    }
-    check_tabs(root, edited);
-    check_linear(&journal, edited);
-}
-
-fn check_linear(journal: &Journal, edited: bool) {
     let mut linear: Drafts = journal
         .read_record(linear_drafts::RECORD, linear_drafts::RECORD_LIMIT)
         .unwrap()
         .unwrap();
     let mut expected = forms();
-    if edited {
-        expected.forms[0].title = "Revised issue".into();
-    }
+    expected.forms[0].title = state.issue_title.into();
     assert_eq!(linear, expected);
 
-    if !edited {
-        linear.forms[0].title = "Revised issue".into();
+    if let Some(next) = write {
+        remote_work
+            .drafts
+            .insert("ideas".into(), tab(next.remote_text));
+        journal.queue_machine(&remote.id, remote_work);
+        work.drafts.insert("ideas".into(), tab(next.local_text));
+        journal.queue_machine(&local, work);
+        session.set_draft_tab("ideas".into(), tab(next.journal_text));
+        journal.queue(session);
+        journal.flush().unwrap();
+        prefs.sidebar_width = Some(next.width);
+        preferences::save(&path, &prefs).unwrap();
+        linear.forms[0].title = next.issue_title.into();
         linear_drafts::Writer::default()
-            .write(journal, 1, &linear)
+            .write(&journal, 1, &linear)
             .unwrap();
     }
 }
 
-fn check_tabs(root: &Path, edited: bool) {
+// The tagged reader can only restore its two original tab kinds.
+fn check_tabs(
+    root: &Path,
+    active: usize,
+    extra: Option<fn(CheckoutKey) -> TabTarget>,
+    write_active: Option<usize>,
+) {
     with_catalog(|ctx, thread, draft| {
         let path = root.join(persistence::FILE_NAME);
         let bytes = storage::read(&path).unwrap().unwrap();
         let restored = persistence::decode(&bytes, WindowId(2), ctx);
         assert_eq!(restored.status, persistence::RestoreStatus::Restored);
         let mut window = restored.window;
+        let mut targets = vec![thread, draft];
+        if let Some(extra) = extra {
+            targets.push(extra(targets[0].checkout().clone()));
+        }
         assert_eq!(
             window
                 .tabs()
                 .iter()
                 .map(|t| t.session().target())
                 .collect::<Vec<_>>(),
-            [&thread, &draft]
+            targets.iter().collect::<Vec<_>>()
         );
         assert_eq!(
             window.tabs()[0].session().bookmark().inline(),
             Some(bookmark())
         );
-        let active = if edited { 0 } else { 1 };
         assert_eq!(window.active(), Some(window.tabs()[active].id()));
-        if !edited {
-            window.activate(window.tabs()[0].id()).unwrap();
+        if let Some(next) = write_active {
+            window.activate(window.tabs()[next].id()).unwrap();
             storage::write(&path, &persistence::encode(&window, ctx).unwrap()).unwrap();
         }
     });

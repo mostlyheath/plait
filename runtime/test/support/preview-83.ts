@@ -5,11 +5,13 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createModels } from '@earendil-works/pi-ai/models';
 import type { Snapshot, Summary } from '../../src/protocol.ts';
+import { ExternalEntries, transcriptPath } from '../../src/external/entries.ts';
 import { Runtime } from '../../src/runtime.ts';
 
 export const fixtureTime = Date.UTC(2026, 0, 2);
 const thread = 'review';
-const checkout = '/tmp/plait-preview83-project';
+export const checkout = '/tmp/plait-preview83-project';
+export const fingerprint = { roots: ['0123456789abcdef0123456789abcdef01234567'], remote: 'example.com/notes' };
 const model = { provider: 'claude', model_id: 'default' };
 
 function checkRecordContents(directory: string, after: string) {
@@ -31,13 +33,31 @@ export async function visitHost(directory: string, stage: 'upgrade' | 'reopen' |
     const read = (op: string) => host.handle({ op, thread_id: thread, protocol_version: 7 });
     const title = edited ? 'Revised notes' : 'Review notes';
     const { threads } = await host.handle({ op: 'list_threads', protocol_version: 7 }) as { threads: Summary[] };
-    assert.deepEqual(threads.map(t => [t.id, t.title]), [[thread, title]]);
+    const expectedThreads = [
+      ['codex-notes', 'codex notes', 'codex'], ['pi-notes', 'pi notes', 'pi'], [thread, title, 'claude'],
+    ];
+    if (edited) expectedThreads.push(['scheduled-review', 'Scheduled review', 'claude']);
+    assert.deepEqual(threads.map(t => [t.id, t.title, t.harness]).sort(), expectedThreads);
+    for (const harness of ['pi', 'codex']) {
+      const { thread: other } = await host.handle({ op: 'watch', thread_id: harness + '-notes', protocol_version: 7 }) as { thread: Snapshot };
+      assert.equal(other.checkout, checkout);
+      assert.deepEqual(other.model, { provider: harness === 'pi' ? 'fixture' : 'codex', model_id: 'small' });
+      assert.deepEqual(other.harness, { id: harness, version: null, mode: harness === 'pi' ? null : 'read_only', reported: null });
+    }
+    const projects = host.workspace.view().projects;
+    assert.deepEqual(projects.map(p => [p.path, p.hidden, p.vcs]), [[checkout, false, 'git']]);
+    assert.deepEqual(projects[0].fingerprint, edited ? fingerprint : undefined);
     const { thread: snapshot } = await read('watch') as { thread: Snapshot };
     assert.equal(snapshot.checkout, checkout);
     assert.deepEqual(snapshot.model, model);
     assert.equal(snapshot.status, 'idle');
     assert.equal(snapshot.truncated, true);
-    assert.deepEqual(snapshot.messages.map(m => m.text), ['Added a line.']);
+    assert.deepEqual(snapshot.harness, { id: 'claude', version: null, mode: null, reported: null });
+    assert.deepEqual(snapshot.messages.map(m => [m.id, m.role, m.text]), [['2-0', 'assistant', 'Added a line.']]);
+    // The checkout waiter is in the checkout line, separate from the thread's follow-up queue.
+    assert.deepEqual(snapshot.queued, [{ id: 'request-follow-up', request_id: 'follow-up', text: 'Summarize the notes', mode: 'follow_up', approval: 'ask' }]);
+    const transcript = new ExternalEntries(transcriptPath(directory, thread, 'claude'), { readOnly: true });
+    try { assert.equal(transcript.thread(), 'external-review'); } finally { transcript.close(); }
 
     const history = await read('history') as { items: { id: string; role: string; text: string }[] };
     assert.deepEqual(history.items.map(m => [m.id, m.role, m.text]),
@@ -70,7 +90,12 @@ export async function visitHost(directory: string, stage: 'upgrade' | 'reopen' |
       await host.handle({ op: 'device_state_set', ...device, revision: 1, state: { tabs: { ...tabs, active: 1 } } });
     }
     if (stage === 'rollback') {
-      // The previous writer can still admit an input into the upgraded schema.
+      const scheduled = host.store.get('scheduled-review');
+      assert.deepEqual(scheduled.messages.map(m => [m.id, m.role, m.text]), [['request-upgrade', 'user', 'Before rollback']]);
+      host.store.enqueue('rollback-run', 'Continue the review', { accepted: true }, { mode: 'follow_up', approval: 'ask' }, scheduled);
+      host.store.dequeue(host.store.waitingInput(scheduled.id, 'rollback-run'), scheduled);
+      host.store.createRun('run-rollback', scheduled.id, 'rollback-run', 'claude');
+      host.store.saveRunEvent('run-rollback', 1, scheduled, { finished: true, state: 'dead' });
       host.store.enqueue('rollback-input', 'After rollback', { accepted: true }, { mode: 'follow_up', approval: 'ask' }, host.store.get(thread));
     }
   } finally { await host.close(); }

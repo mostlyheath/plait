@@ -1,8 +1,9 @@
 name: Linux headless development
 
-# The Linux check gates a merge with the macOS tests; it does not run again on main.
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

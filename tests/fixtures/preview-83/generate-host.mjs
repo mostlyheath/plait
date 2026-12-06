@@ -26,6 +26,13 @@ try {
     const thread = { id: 'review', checkout, title: 'Review notes', model,
       harness: { id: 'claude', version: null }, status: 'idle',
       messages: [], tools: [], live_text: '', truncated: false, pending_approval: null, error: null };
+    for (const harness of ['pi', 'codex']) {
+      const other = { ...thread, id: harness + '-notes', title: harness + ' notes',
+        model: { provider: harness === 'pi' ? 'fixture' : 'codex', model_id: 'small' },
+        harness: harness === 'pi' ? undefined : { id: harness, version: null, mode: 'read_only' } };
+      host.store.admit('create', 'create-' + harness, [checkout, harness], { thread: other }, other, await rootIdentity(checkout), [], 'git');
+    }
+    await host.handle({ op: 'workspace_import', device: 'fixture-device', projects: [checkout], hidden: [], worktrees: [], seen: [] });
     host.store.setDefault(model);
     host.store.admit(thread.id, 'first', 'Read the notes', { accepted: true }, thread, await rootIdentity(checkout), [], 'git');
     host.store.place(thread.id, 'first', 1);
