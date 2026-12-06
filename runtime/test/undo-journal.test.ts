@@ -3,6 +3,7 @@ import fs, { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { RETENTION_MS } from '../src/records.ts';
 import { Runtime } from '../src/runtime.ts';
 import { models } from './support/record-runtime.ts';
 import { until } from './support/host.ts';
@@ -32,16 +33,16 @@ async function fixture(t: TestContext) {
   await writeFile(file, 'after');
   await host.records.after(before);
   const target = String(host.records.page(thread).records[0].id);
-  const undo = (id: string, leaveChanged = false) => host.reply({ op: 'undo_turn', protocol_version: 5,
-    thread_id: thread, record_id: target, request_id: id, leave_changed: leaveChanged }) as Promise<any>;
+  const undo = (id: string, leaveChanged = false, record = target) => host.reply({ op: 'undo_turn', protocol_version: 5,
+    thread_id: thread, record_id: record, request_id: id, leave_changed: leaveChanged }) as Promise<any>;
   const operation = (id: string) => host.store.db.prepare('SELECT * FROM undo_operations WHERE thread=? AND request_id=?').get(thread, id);
   const journal = (id: string) => join(directory, 'records', `undo-${operation(id)!.record_id}.json`);
   const page = () => host.records.page(thread).records;
   const reopen = async (duringRecovery?: (host: Runtime) => void) => { await host.close(); host = await open(duringRecovery); };
   // Stop at the crash boundary: the helper has finished but SQLite cannot index its result.
-  const interrupt = async (id: string) => {
+  const interrupt = async (id: string, at: 'before' | 'target' = 'before') => {
     host.store.db.exec(`CREATE TEMP TRIGGER interrupt_undo BEFORE UPDATE OF state ON records
-      WHEN OLD.kind='before' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+      WHEN ${at === 'before' ? "OLD.kind='before'" : "NEW.state='undone'"} BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
     try { assert.equal((await undo(id)).ok, false); }
     finally { host.store.db.exec('DROP TRIGGER interrupt_undo'); }
     assert.equal(await readFile(file, 'utf8'), 'before');
@@ -61,6 +62,89 @@ function failJournalRead(t: TestContext, matches: (path: string) => boolean) {
   syncBuiltinESMExports();
   return () => { fault.mock.restore(); syncBuiltinESMExports(); };
 }
+
+test('an interruption at the target update rolls back the entire Undo acceptance', async t => {
+  const h = await fixture(t);
+  const id = await h.interrupt('undo', 'target');
+  const pair = () => h.host.store.db.prepare('SELECT state,commit_id FROM records WHERE thread=? AND run_request=? ORDER BY rowid')
+    .all(h.thread, 'undo').map(row => [row.state, row.commit_id]);
+  assert.deepEqual(pair(), [['recording', null], ['recording', null]]);
+  assert.equal(h.operation('undo')!.result, null);
+  assert.equal(h.page().find(r => r.id === h.target)?.state, 'ready');
+  assert.deepEqual(h.page().find(r => r.id === id)?.paths, []);
+
+  await writeFile(h.file, 'later work');
+  await h.reopen();
+  const completed = pair();
+  assert.deepEqual(completed.map(([state]) => state), ['ready', 'ready']);
+  assert.ok(completed.every(([, commit]) => commit));
+  assert.equal(h.page().find(r => r.id === id)?.paths_total, 1);
+  assert.equal(h.page().find(r => r.id === h.target)?.state, 'undone');
+  assert.equal((await h.undo('undo')).result?.record_id, id);
+  assert.equal(await readFile(h.file, 'utf8'), 'later work');
+});
+
+test('recovering a readable terminal journal preserves a subsequent Redo', async t => {
+  const h = await fixture(t);
+  const id = await h.interrupt('undo'), journal = h.journal('undo');
+  const terminal = await readFile(journal, 'utf8');
+  // Recover the completed paths while the terminal result is still unknown.
+  await writeFile(journal, JSON.stringify({ ...JSON.parse(terminal), state: 'applying', after: null }));
+  await h.reopen();
+  await until(async () => h.page().find(r => r.id === id), row => row?.state === 'ready');
+  await writeFile(journal, terminal);
+  const restore = failJournalRead(t, path => path === journal);
+  try {
+    await h.reopen();
+    assert.equal((await h.undo('undo')).error?.code, 'undo_incomplete');
+    assert.equal((await h.undo('redo', false, id)).result?.state, 'undone');
+    assert.equal(await readFile(h.file, 'utf8'), 'after');
+  } finally { restore(); }
+  const redone = h.page().find(r => r.id === id);
+  assert.equal(redone?.state, 'undone');
+  await h.reopen();
+  assert.deepEqual(h.page().find(r => r.id === id), redone);
+  assert.equal((await h.undo('undo')).result?.record_id, id);
+  assert.equal(await readFile(h.file, 'utf8'), 'after');
+});
+
+test('startup retains a pristine Undo pair when the records directory is missing', async t => {
+  const h = await fixture(t);
+  const id = await h.interrupt('undo');
+  const states = () => h.host.store.db.prepare('SELECT state FROM records WHERE thread=? AND run_request=?')
+    .all(h.thread, 'undo').map(row => row.state);
+  assert.deepEqual(states(), ['recording', 'recording']);
+  const records = join(h.base, 'store', 'records');
+  await rename(records, records + '.saved');
+  try {
+    await h.reopen();
+    assert.equal(h.operation('undo')?.record_id, id);
+    assert.deepEqual(states(), ['failed', 'failed']);
+    assert.equal((await h.undo('undo')).error?.code, 'undo_incomplete');
+  } finally { await rename(records + '.saved', records); }
+  await h.reopen();
+  assert.equal((await h.undo('undo')).result?.record_id, id);
+});
+
+test('pruning an expired Undo retries a failed terminal journal unlink', async t => {
+  const h = await fixture(t);
+  const remove = fs.rm;
+  const fault = t.mock.method(fs, 'rm', async (...args: Parameters<typeof remove>) => {
+    if (String(args[0]).endsWith('.json') && args[0] === h.journal('undo'))
+      throw Object.assign(new Error('unlink failed'), { code: 'EIO' });
+    return remove(...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.equal((await h.undo('undo')).result?.state, 'undone'); }
+  finally { fault.mock.restore(); syncBuiltinESMExports(); }
+  const journal = h.journal('undo');
+  assert.ok(fault.mock.calls.some(call => call.arguments[0] === journal));
+  await h.host.records.prune();
+  assert.equal(JSON.parse(await readFile(journal, 'utf8')).state, 'undone');
+  await h.host.records.prune(Date.now() + RETENTION_MS + 1);
+  await assert.rejects(readFile(journal), { code: 'ENOENT' });
+  assert.equal((await h.undo('undo')).result?.state, 'undone');
+});
 
 test('a journal read error preserves an applied Undo until recovery can index it', async t => {
   const h = await fixture(t);

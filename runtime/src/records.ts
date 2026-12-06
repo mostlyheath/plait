@@ -275,7 +275,11 @@ export class Records {
       WHERE r.thread=? ORDER BY path LIMIT 500`).all(thread, thread).map(row => String(row.path));
   }
   private bump(thread: string) {
-    this.store.db.prepare('UPDATE threads SET records_revision=records_revision+1 WHERE id=?').run(thread); this.notify(thread);
+    this.advanceRevision(thread);
+    this.notify(thread);
+  }
+  private advanceRevision(thread: string) {
+    this.store.db.prepare('UPDATE threads SET records_revision=records_revision+1 WHERE id=?').run(thread);
   }
   private bumpRecord(id: string) {
     const row = this.store.db.prepare('SELECT thread FROM records WHERE id=?').get(id);
@@ -352,7 +356,7 @@ export class Records {
   }
   private undoPath(id: string) { return join(this.directory, 'records', `undo-${id}.json`); }
   private removeUndoFile(path: string) {
-    // Pruning retries these unlinks. Cleanup must not mask the result or stop other recovery.
+    // Pruning retries when it removes this record. Cleanup must not mask the result.
     return rm(path, { force: true }).catch(() => {});
   }
   private async readUndo(id: string): Promise<UndoJournal> {
@@ -384,23 +388,24 @@ export class Records {
     if (changed.changes) this.bump(thread);
   }
   private acceptUndo(thread: string, request: string, target: string, before: string, id: string, outcome: UndoOutcome, restart: boolean) {
-    this.ready(before, outcome.before);
-    if (outcome.state === 'incomplete' && outcome.applied === 0) {
-      // A terminal journal proves no file changed; keep dedup but no action child.
-      this.store.db.prepare("UPDATE records SET state='no_effect' WHERE id=?").run(id);
-      this.bump(thread);
-      return;
-    }
-    if (outcome.after) this.ready(id, outcome.after);
-    else this.store.db.prepare("UPDATE records SET state='failed',after_restart=1 WHERE id=?").run(id);
-    if (outcome.state === 'undone') {
-      const reply = undoReply('undone', outcome.changed_since, outcome.not_covered, id, restart);
-      this.store.transaction(() => {
-        this.store.db.prepare('UPDATE undo_operations SET result=? WHERE thread=? AND request_id=?').run(JSON.stringify(reply), thread, request);
-        this.store.db.prepare("UPDATE records SET state='undone' WHERE id=?").run(target);
-      });
-      this.bump(thread);
-    }
+    const db = this.store.db;
+    this.store.transaction(() => {
+      this.writeReady(before, outcome.before);
+      // A Redo may have consumed an older host's partially indexed Undo.
+      if (db.prepare('SELECT state FROM records WHERE id=?').get(id)?.state !== 'undone') {
+        if (outcome.state === 'incomplete' && outcome.applied === 0) {
+          db.prepare("UPDATE records SET state='no_effect' WHERE id=?").run(id);
+        } else if (outcome.after) this.writeReady(id, outcome.after);
+        else db.prepare("UPDATE records SET state='failed',after_restart=1 WHERE id=?").run(id);
+      }
+      if (outcome.state === 'undone') {
+        const reply = undoReply('undone', outcome.changed_since, outcome.not_covered, id, restart);
+        db.prepare('UPDATE undo_operations SET result=? WHERE thread=? AND request_id=?').run(JSON.stringify(reply), thread, request);
+        db.prepare("UPDATE records SET state='undone' WHERE id=?").run(target);
+      }
+      this.advanceRevision(thread);
+    });
+    this.notify(thread);
   }
   /** A saved applying journal is evidence of possible effects, never permission to replay. */
   private async recoverUndos() {
@@ -466,18 +471,19 @@ export class Records {
     this.store.db.prepare('UPDATE records SET state=? WHERE id=?').run(state, id);
     this.bumpRecord(id);
   }
-  /** Saves a made record and, for a run's later record, every path the run changed. */
   private ready(id: string, made: Made) {
-    this.store.transaction(() => {
-      this.store.db.prepare("UPDATE records SET state='ready',commit_id=?,tree=?,head=?,head_ref=?,not_covered=?,not_covered_total=? WHERE id=?")
-        .run(made.commit, made.tree, made.head, made.head_ref, JSON.stringify(made.not_covered), made.not_covered_total, id);
-      this.store.db.prepare('DELETE FROM record_paths WHERE record=?').run(id);
-      const path = this.store.db.prepare('INSERT INTO record_paths VALUES (?,?,?,?,?,?,?,?)');
-      for (const changed of made.paths ?? []) {
-        path.run(id, changed.path, changed.before_mode, changed.before_oid, changed.after_mode, changed.after_oid, changed.added, changed.removed);
-      }
-    });
+    this.store.transaction(() => this.writeReady(id, made));
     this.bumpRecord(id);
+  }
+  /** Writes the record and its paths within the caller's transaction. */
+  private writeReady(id: string, made: Made) {
+    this.store.db.prepare("UPDATE records SET state='ready',commit_id=?,tree=?,head=?,head_ref=?,not_covered=?,not_covered_total=? WHERE id=?")
+      .run(made.commit, made.tree, made.head, made.head_ref, JSON.stringify(made.not_covered), made.not_covered_total, id);
+    this.store.db.prepare('DELETE FROM record_paths WHERE record=?').run(id);
+    const path = this.store.db.prepare('INSERT INTO record_paths VALUES (?,?,?,?,?,?,?,?)');
+    for (const changed of made.paths ?? []) {
+      path.run(id, changed.path, changed.before_mode, changed.before_oid, changed.after_mode, changed.after_oid, changed.added, changed.removed);
+    }
   }
   private forget(ids: string[]) {
     const paths = this.store.db.prepare('DELETE FROM record_paths WHERE record=?');
