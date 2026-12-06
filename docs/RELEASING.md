@@ -78,9 +78,10 @@ gh workflow run "macOS build" --ref main -f final=true
 
 The final can promote the last preview with no new code or notes; its notes
 then say it is that preview, as the release. Publication requires valid notes
-and an unused final tag. The Linux check runs only on pull requests, so it gated
-every change on that commit before it merged; the final needs no separate Linux gate. GitHub publishes a regular release with the same
-signed update manifests. Preview users are offered the final on their next
+and an unused final tag. The Linux headless check gates pull requests and
+runs again on pushes to `main`. The final release workflow checks the macOS
+build result. GitHub publishes a regular release with the same signed update
+manifests. Preview users are offered the final on their next
 update check. Bump the Cargo version before planning another preview.
 
 ## Preview numbers

@@ -1,8 +1,9 @@
 name: Linux headless development
 
-# The Linux check gates a merge with the macOS tests; it does not run again on main.
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,10 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_release_*.py'
       - name: Check the Linux host installer
         run: python3 -m unittest discover -s scripts -p 'test_install_*.py'
+      - name: Prepare preview.83 rollback readers
+        run: |
+          bash tests/fixtures/preview-83/prepare.sh "$RUNNER_TEMP/preview-83"
+          echo "PLAIT_PREVIEW_83=$RUNNER_TEMP/preview-83" >> "$GITHUB_ENV"
       - name: Check Rust and runtime without Linux command execution
         run: python3 scripts/check_test_temp.py bash scripts/check.sh
       - name: Check installed runtime layout
