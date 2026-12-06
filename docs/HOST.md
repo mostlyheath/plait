@@ -3762,12 +3762,13 @@ range from `host_info`, and from a versioned `status` on a host without
 | Needs | Commands |
 | --- | --- |
 | Version 1 | `status`, `threads` for one checkout, `show`, `watch`, `send`, `stop`, `new` with a model |
-| Version 3 | `threads --all`, `send --queue` |
-| Version 4 | `new --harness`, `--mode`, `--thinking` |
+| Version 3 | `threads --all`, `send --queue`, `new --thinking` |
+| Version 4 | `new --harness`, `--mode` |
 | Probe | `automations` and `automation ...`: these operations take no protocol version; an `invalid_request` from `list_automations` means the host has none |
 
 A host below a command's minimum makes it exit with code 5, naming what is
-missing.
+missing. At version 1, `submit` takes no approval field and the host uses
+`ask`; the fallback `status` probe carries no protocol version.
 
 ### Commands
 
@@ -3784,8 +3785,9 @@ missing.
 | `plait automation show ID` | `get_automation` | |
 | `plait automation run ID [--click-id ID]` | `run_automation_now` | |
 
-`new` resolves the default model before it sends, and always sends the model
-it chose, so that a retry carries the same input even if the default changes
+`new` resolves the default model before it sends, as the desktop does: from
+`status` for Pi, and from the `harnesses` catalog for Codex and Claude Code. It
+always sends the model it chose, so that a retry carries the same input even if the default changes
 in between.
 
 `send --queue` is the version 3 follow-up: it waits behind the run in that
@@ -3804,12 +3806,13 @@ A message from the command asks for `ask` approval, the same field the desktop
 sends. That field governs Pi's calls. Codex and Claude Code follow the
 thread's mode instead (see [Codex](#codex) and [Claude Code](#claude-code)): in
 Codex `full_access` or Claude Code `bypass`, calls run without asking whatever
-the message asked for. The command prints the thread's effective mode with
-each receipt, and the run context below names it.
+the message asked for. A receipt does not say which mode a run used, and a
+mode can change after a message is accepted, so the command does not claim one;
+`plait show` reports the thread's current mode.
 
 ### Runs and the command
 
-Inside a run (when `PLAIT_THREAD_ID` is set), the first version of the command
+Inside a run (when `PLAIT_RUN` is set), the first version of the command
 only reads: `status`, `threads`, `show`, `watch`, and `automations`. `new`,
 `send`, `stop`, and `automation run` exit with code 6 and say that a run cannot
 start or stop work yet.
@@ -3840,9 +3843,11 @@ Three additions, the same for every harness:
 - One sentence on what Plait is: a host that runs agents for a person, who
   reads the conversation in the Plait app, perhaps on another machine.
 - The thread ID, the machine's name, the harness, and the Plait release.
-- The effective approval behavior: whether the host asks the person before
-  each call, or calls run without asking, as the harness's mode decides.
-- The command policy: `trusted` or `sandboxed`.
+- The thread's mode as the harness names it, with its one-line description
+  from the catalog, for example Pi's `ask` or Codex's `full_access`. The
+  block does not summarize what the mode allows; each harness decides that.
+- For Pi, the command policy: `trusted` or `sandboxed`. Codex and Claude
+  Code commands follow their own modes, not this policy.
 - What started the run: `message` or `automation NAME`. This is which host
   operation started it, not who is watching. For an automation, the block says
   that no one may be watching, so finish without waiting on an answer and end
@@ -3863,6 +3868,7 @@ not:
 
 | Variable | Value |
 | --- | --- |
+| `PLAIT_RUN` | `1` |
 | `PLAIT_THREAD_ID` | The run's thread |
 | `PLAIT_SOCKET` | The host socket's path |
 | `PLAIT_STARTED_BY` | `message` or `automation` |
@@ -3871,7 +3877,7 @@ not:
 They are a fixed list, added after every other source. Today only three host
 variables are removed from the login-shell environment a trusted command gets;
 the command's environment drops every `PLAIT_` variable from the login shell
-and from the host's own environment first, then adds these four. The host's
+and from the host's own environment first, then adds these. The host's
 private variables, such as descriptor numbers, never reach a child.
 
 Per-thread values need a per-thread place to go. Pi's commands and Claude
@@ -3879,8 +3885,10 @@ Code's processes are started per run, so the host sets them there. Codex may
 serve several threads from one app-server process, so its process environment
 cannot carry a thread ID. *Needs checking at the pinned Codex release:*
 whether a thread's start parameters can set its commands' environment. Until
-one is found, Codex commands get only `PLAIT_SOCKET` and `PLAIT_RELEASE`, and
-the thread ID appears only in the words.
+one is found, Codex commands get only the values every Codex thread shares:
+`PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears only
+in the words. Because every process the Codex app-server starts belongs to a
+run, `PLAIT_RUN` is still true for each of them.
 
 **The skill.** How to use the command is taught by a planned skill, not by
 the block. The block says only that the command exists.
@@ -3889,7 +3897,8 @@ the block. The block says only that the command exists.
 
 By default the command prints short lines for a person. With `--json` it
 prints the host's reply line verbatim, `{"ok":true,"result":...}` or
-`{"ok":false,"error":...}`, one per line; `watch` prints one line per frame.
+`{"ok":false,"error":...}`, one per line; `watch` prints the first reply and
+then each `{"event":"snapshot",...}` line as the host sends it.
 The exit code is the same either way. Messages for a person go to standard
 error.
 
@@ -3898,8 +3907,8 @@ error.
 | 0 | Done |
 | 1 | `internal` |
 | 2 | Usage error, `invalid_request`, or a message over the request limit |
-| 3 | `not_found` |
-| 4 | `busy` or `conflict` |
+| 3 | `not_found` or `checkout_missing` |
+| 4 | `busy`, `conflict`, or `resource_exhausted` |
 | 5 | Host not reachable, not owned by this user, or older than the command needs |
 | 6 | `permission_denied`, or a command a run may not use |
 | 7 | Outcome unknown |
@@ -3908,21 +3917,25 @@ error.
 ### Unknown outcomes
 
 Once a request that changes something has been sent, any failure to read a
-whole, valid reply is code 7, never code 1. With code 7 the command prints
+whole, valid reply is code 7, never code 1. So are `internal` and any code the
+command does not know: the host can replace a reply that was too large with
+`internal` after the change was made. With code 7 the command prints
 what is needed to find out what happened:
 
 - `new` and `send`: the request ID and the exact command line to repeat it,
   including the model `new` chose. Repeating it with `--request-id ID` returns
   the original receipt. The command never retries with a fresh ID.
-- `automation run`: the click ID. Repeating with `--click-id ID` returns the
-  same claim: `pending` while work is outstanding, then its receipt. The
-  occurrence's request ID is shown too, but is not the ID to repeat with.
+- `automation run`: the click ID. Repeating with `--click-id ID` returns what
+  the host recorded for that click: its claim, `pending` while work is
+  outstanding, or its receipt. Whether the click joined a scheduled run is
+  known only from that reply.
 - `stop`: the thread, and a suggestion to run `plait show THREAD`. Stop has no
   request ID, and repeating it could stop a run that started after the first
   Stop, so the command never repeats it.
 
-During a drain for an update, a repeated request returns `busy` (code 4) even
-when the first attempt was accepted; repeat it after the update.
+During a drain for an update, a repeated `new` or `send` returns `busy` (code
+4) even when the first attempt was accepted; repeat it after the update. A
+repeated `automation run` may return its saved receipt instead.
 
 The command checks a message's size before sending it, so a message too large
 for the 64 KiB request limit fails with code 2 and is never sent.
@@ -3951,7 +3964,8 @@ does no work at startup beyond reading its arguments and environment.
   repeating returns the original receipt, against a test host.
 - Version negotiation: a host without `host_info`, a host below a command's
   minimum, and a host without automations.
-- Inside a run, `new`, `send`, `stop`, and `automation run` exit with code 6.
+- Inside a run of each harness, Codex included, `new`, `send`, `stop`, and
+  `automation run` exit with code 6.
 - For each harness, a command a run executes sees exactly the listed
   `PLAIT_` variables, a login-shell `PLAIT_` value never reaches it, and the
   run context block stays under 2 KiB.
