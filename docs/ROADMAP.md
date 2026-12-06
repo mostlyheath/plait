@@ -55,6 +55,18 @@ for evidence and limits.
   in the message box. A window still works on one machine at a time. The
   time to build the sidebar's rows with several machines is not yet
   measured.
+- Show the agents a thread starts, as they start: each agent or background
+  command the thread's harness reports, with what it is, whether it is
+  still running, and what it is doing. Built for Claude Code threads:
+  read-only rows at the call, the turn state line's list, the thread card's
+  count, and the `Agents` panel tab. Agreed on 2026-12-05
+  ([#353](https://github.com/mostlyheath/plait/issues/353)); see
+  [Agents a thread starts](#harnesses-and-tools), the
+  [design](../DESIGN.md#agents--built-steps-59-and-60), steps 59 and 60,
+  and the [host contract](HOST.md#agents-a-thread-starts). Only Claude
+  Code reports agents in this version. Still to do: look at it in the
+  native Mac app with a real Claude Code thread
+  ([#451](https://github.com/mostlyheath/plait/issues/451)).
 - Make an automation's runs readable and its form plain: the card shows its
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the
@@ -85,14 +97,6 @@ for evidence and limits.
   Editing the rendered page and web previews stay in Sidelit, with an
   **Open in Sidelit** handoff. Rendered Markdown is built. The design and
   host contract are agreed; see [Documents](DOCUMENTS.md).
-
-- Show the agents a thread starts, as they start: each agent or background
-  command the thread's harness reports, with what it is, whether it is
-  still running, and what it is doing. Agreed on 2026-12-05
-  ([#353](https://github.com/mostlyheath/plait/issues/353)); see
-  [Agents a thread starts](#harnesses-and-tools), the
-  [design](../DESIGN.md#agents--planned-steps-59-and-60), steps 59 and 60,
-  and the [host contract](HOST.md#agents-a-thread-starts). Not built.
 
 ### Later
 

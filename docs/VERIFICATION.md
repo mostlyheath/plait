@@ -45,8 +45,7 @@ recovery, dirty-file protection, records and undo, queues, worktrees, and
 bounded output. macOS sandbox tests exercise real containment; Linux tests
 cover trusted execution and refusal of sandboxed commands, not containment.
 The runtime suite checks Pi streaming, file edits, SQLite reopen, and SIGKILL recovery with a scripted model.
-Live Pi checks are manual. Whether a background agent or command outlives the
-run that started it under a real Claude Code has not been checked.
+Live Pi checks are manual.
 
 ## Scenes and native checks
 
@@ -330,8 +329,40 @@ that the application's frame or latency goals are met.
 
 Panel interaction checks cover opening each view, switching focus for Find, resizing and resetting the divider, reopening a tab, and returning to the conversation on narrow sheets. Check the saved width again after restarting the native app.
 
-Step 59 has in-process conversation, floating list, and sidebar card scenes.
-Set `PLAIT_SNAPSHOT_AGENTS_ONLY=1` for those scenes and
-`PLAIT_BENCH_AGENTS_ONLY=1` for the twenty-thread and thirty-row frame
-cases. Native interaction with a Claude Code thread that starts agents
-still needs inspection on macOS.
+## Agents a thread starts
+
+The checks below used a scripted Claude Code, not a real one.
+
+Checked:
+
+- The adapter turns the SDK's task events into agents and background
+  commands, keeps an ended agent ended, and marks an agent `unknown` only
+  when its process ended without a reported end (runtime tests
+  `claude-agents`, `claude-runtime`, `claude-transcript`).
+- The host stores agents in tables of their own, serves them only to a read
+  that asks, and gives a read that does not ask exactly the reply it gave
+  before. A store written before this opens and lists no agents; an older
+  build still opens and writes the store; an agent running at a host restart
+  reads `unknown` (runtime test `thread-agents`).
+- The desktop decodes replies with and without the agent fields and sends
+  the same request bytes as before to a host without `thread_agents_v1`
+  (protocol and client tests).
+- The conversation rows, the state line's list, the sidebar card and the
+  `Agents` tab draw as designed in in-process scenes at 1380×860 and 900×600, dark and light. A
+  host without the capability draws pixel for pixel what `main` drew.
+- Frame cost of the sidebar with twenty threads and of a conversation with
+  thirty rows, against `main`, on Linux.
+
+Not checked:
+
+- Anything against a real Claude Code: which optional task events the
+  installed CLI actually sends, and whether a background agent or command
+  outlives the run that started it.
+- The native macOS app beyond the compile and test run in CI
+  ([#451](https://github.com/mostlyheath/plait/issues/451)).
+- A Codex or Pi thread's own agents. Only Claude Code reports agents in this
+  version.
+
+Set `PLAIT_SNAPSHOT_AGENTS_ONLY=1` for the in-process conversation, floating
+list, and sidebar card scenes, and `PLAIT_BENCH_AGENTS_ONLY=1` for the
+twenty-thread and thirty-row frame cases.

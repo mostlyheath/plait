@@ -2451,10 +2451,10 @@ attribution proof, or reviewed baseline, and make no change to undo semantics.
 ## Agents a thread starts
 
 Agreed on 2026-12-05 for
-[#353](https://github.com/mostlyheath/plait/issues/353); not built. A
-harness can start agents of its own, and commands that keep running in the
+[#353](https://github.com/mostlyheath/plait/issues/353); built for Claude
+Code threads. A harness can start agents of its own, and commands that keep running in the
 background. The host reports them so the desktop can show each one as it
-starts ([design](../DESIGN.md#agents--planned-steps-59-and-60)).
+starts ([design](../DESIGN.md#agents--built-steps-59-and-60)).
 
 - **Read-only.** The host starts, steers, and stops none of them. No
   operation here changes an agent.
