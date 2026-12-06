@@ -1208,7 +1208,8 @@ the count and the list are also one step from where the eye already is.
 - **The lines.** One line per agent of the thread's latest turn, and per
   agent still running from an earlier one, 11-point hint text, indented 15
   under the title: the mark, the harness mark if
-  any, the name, and the task, truncated. Activating a line opens the
+  any, the name, and the task, truncated. The row’s state word, when present,
+  appears at the right. Activating a line opens the
   thread and shows that agent.
 - **Calm.** Opening the list is the person's action, so the card may grow
   then. While it is open:

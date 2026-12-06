@@ -7095,12 +7095,13 @@ fn ownership_scenes(
         assert!(plait.host.apply_snapshot(
             plait.host.connection.epoch,
             plait.host.thread.watch_epoch,
+            0,
             current
         ));
         assert!(
             !plait
                 .host
-                .apply_snapshot(stamp.connection, stamp.selection, stale)
+                .apply_snapshot(stamp.connection, stamp.selection, 0, stale)
         );
         plait.conversation_changed(window, cx);
     });

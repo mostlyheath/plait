@@ -256,10 +256,7 @@ mod tests {
                 .contains_key(&ended.row_of_agent["parent"])
         );
         assert!(matches!(
-            diff_layout(
-                Some((&snapshot, &before.rows)),
-                Some((&snapshot, &ended.rows))
-            ),
+            diff_measured_layout(Some((&snapshot, &before)), Some((&snapshot, &ended))),
             Update::Patch { .. }
         ));
     }

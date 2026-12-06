@@ -98,6 +98,7 @@ impl Plait {
         self.workspace.cancelled = Default::default();
         self.workspace.file_viewer.retire_read();
         self.workspace.images = Default::default();
+        self.workspace.agents.pause();
         self.workspace.history.pause();
     }
 
@@ -363,6 +364,7 @@ impl Plait {
         };
         let id = snapshot.id.clone();
         let epoch = self.host.connection.epoch;
+        let issued = self.host.connection.agent_read_stamp(&id);
         let watch_epoch = self.host.thread.watch_epoch;
         let before = match &load {
             Load::Older => match self.workspace.history.cache.older.clone() {
@@ -423,7 +425,7 @@ impl Plait {
                     Ok((cache, agents)) => {
                         if let Some(agents) = agents {
                             this.host
-                                .apply_history_agents(epoch, watch_epoch, &id, agents);
+                                .apply_history_agents(epoch, watch_epoch, &id, issued, agents);
                         }
                         if matches!(load, Load::Part(..)) {
                             this.clear_reading_selection();

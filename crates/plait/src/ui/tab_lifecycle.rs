@@ -94,6 +94,16 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_agent_reveal();
+        self.continue_tab(intent, window, cx);
+    }
+
+    pub(super) fn continue_tab(
+        &mut self,
+        intent: Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tabs.persistence.edited = true;
         self.tabs.identity.opening += 1;
         if self.tabs.lifecycle.busy {
@@ -227,6 +237,7 @@ impl Plait {
                 this.tabs.lifecycle.busy = false;
                 match result {
                     Err(error) => {
+                        this.cancel_agent_reveal();
                         this.tabs.lifecycle.pending.clear();
                         this.apply_pending_tab_identity(window, cx);
                         this.notice = Some(format!(
@@ -242,7 +253,7 @@ impl Plait {
                             return;
                         }
                         if this.capture_tab_bookmark(Some(window), cx) != bookmark {
-                            this.request_tab(intent, window, cx);
+                            this.continue_tab(intent, window, cx);
                             return;
                         }
                         if let Some(editor) = editor {
@@ -411,6 +422,7 @@ impl Plait {
                 self.present_tab(window, cx);
                 self.tabs.lifecycle.presenting = false;
             }
+            self.finish_card_selection(window, cx);
             self.keep_beneath_settings(covered, window, cx);
             if !covered
                 && self.workspace.tab == super::Workspace::Conversation
@@ -430,7 +442,7 @@ impl Plait {
         }
         self.apply_pending_tab_identity(window, cx);
         if let Some(intent) = self.tabs.lifecycle.pending.pop_front() {
-            self.request_tab(intent, window, cx);
+            self.continue_tab(intent, window, cx);
         }
     }
 

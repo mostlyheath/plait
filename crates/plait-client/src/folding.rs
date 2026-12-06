@@ -320,14 +320,7 @@ impl WorkFold {
         find: Option<&str>,
         opened: &HashSet<String>,
     ) -> Option<Self> {
-        let has_trailing_agents = snapshot
-            .agents
-            .iter()
-            .any(|a| a.run == turn.id && a.call.is_none());
-        if !turn.complete_finished_run
-            || slots.len() < 2
-            || slots.len() == 2 && !has_trailing_agents
-        {
+        if !turn.complete_finished_run || slots.len() < 3 {
             return None;
         }
         let Slot::Message(last) = *slots.last()? else {
@@ -624,17 +617,51 @@ fn resolve_display<'a>(snapshot: &'a Snapshot, row: &'a DisplayRow) -> Option<Re
 
 /// Diff two display layouts into incremental `ListState` splices and remeasures.
 ///
-/// Mirrors `transcript::changes`: retains ordered stable row keys in linear
-/// time so measured heights and scroll anchors stay intact across streaming,
-/// history paging, opening a folded turn, and Find jumps.
+/// Retain stable rows across streaming, history paging, agent moves and folding
+/// so their measured heights and scroll anchors survive.
 pub fn diff_layout(
     previous: Option<(&Snapshot, &[DisplayRow])>,
     next: Option<(&Snapshot, &[DisplayRow])>,
 ) -> Update {
-    let count = next.map_or(0, |(_, rows)| rows.len());
-    let (Some((prev_snap, prev_rows)), Some((next_snap, next_rows))) = (previous, next) else {
-        return Update::Reset(count);
+    diff_rows(previous, next, |_, _| false)
+}
+
+/// Include disclosure and background-line changes on retained rows, after a move.
+pub fn diff_measured_layout(
+    previous: Option<(&Snapshot, &Layout)>,
+    next: Option<(&Snapshot, &Layout)>,
+) -> Update {
+    let (Some((before, old)), Some((after, new))) = (previous, next) else {
+        return Update::Reset(next.map_or(0, |(_, layout)| layout.len()));
     };
+    let rows = (
+        Some((before, old.rows.as_slice())),
+        Some((after, new.rows.as_slice())),
+    );
+    if old.agent_work.is_empty()
+        && new.agent_work.is_empty()
+        && old.agent_turn_ends.is_empty()
+        && new.agent_turn_ends.is_empty()
+    {
+        return diff_layout(rows.0, rows.1);
+    }
+    diff_rows(rows.0, rows.1, |i, j| {
+        old.agent_groups.get(&i) != new.agent_groups.get(&j)
+            || old.agent_folded.get(&i) != new.agent_folded.get(&j)
+            || old.agent_turn_ends.get(&i) != new.agent_turn_ends.get(&j)
+            || old.agent_work.contains(&i) != new.agent_work.contains(&j)
+    })
+}
+
+fn diff_rows(
+    previous: Option<(&Snapshot, &[DisplayRow])>,
+    next: Option<(&Snapshot, &[DisplayRow])>,
+    resized: impl Fn(usize, usize) -> bool,
+) -> Update {
+    let (Some((prev_snap, prev_rows)), Some((next_snap, next_rows))) = (previous, next) else {
+        return Update::Reset(next.map_or(0, |(_, rows)| rows.len()));
+    };
+    let count = next_rows.len();
     if prev_snap.id != next_snap.id || prev_snap.checkout != next_snap.checkout {
         return Update::Reset(count);
     }
@@ -663,20 +690,42 @@ pub fn diff_layout(
     let mut splices = Vec::new();
     let mut remeasure: Vec<Range<usize>> = Vec::new();
     let (mut old_start, mut new_start) = (0, 0);
-    for (new_index, row) in new.iter().enumerate() {
-        let Some(&old_index) = positions
-            .get(&row.key())
-            .filter(|&&index| index >= old_start)
-        else {
+    // Keep the longest ordered sequence of common rows. A late parent can
+    // move a child across an entire screen of otherwise unchanged messages.
+    let mut tails: Vec<(usize, usize)> = Vec::new();
+    let mut predecessors = vec![None; new.len()];
+    for (index, row) in new.iter().enumerate() {
+        let Some(&position) = positions.get(&row.key()) else {
             continue;
         };
+        let length = if tails.last().is_none_or(|&(end, _)| end < position) {
+            tails.len()
+        } else {
+            tails.partition_point(|&(end, _)| end < position)
+        };
+        predecessors[index] = length.checked_sub(1).map(|i| tails[i].1);
+        if length == tails.len() {
+            tails.push((position, index));
+        } else {
+            tails[length] = (position, index);
+        }
+    }
+    let mut retained = Vec::with_capacity(tails.len());
+    let mut last = tails.last().map(|&(_, index)| index);
+    while let Some(index) = last {
+        retained.push(index);
+        last = predecessors[index];
+    }
+    for new_index in retained.into_iter().rev() {
+        let row = &new[new_index];
+        let old_index = positions[&row.key()];
         push_splice(
             &mut splices,
             new_start,
             old_index - old_start,
             new_index - new_start,
         );
-        if old[old_index] != *row {
+        if old[old_index] != *row || resized(old_index, new_index) {
             if let Some(range) = remeasure.last_mut().filter(|range| range.end == new_index) {
                 range.end += 1;
             } else {
@@ -1055,6 +1104,71 @@ mod tests {
     }
 
     #[test]
+    fn history_agents_share_reported_work_and_never_make_an_empty_fold() {
+        use crate::{
+            agents::{AgentStore, tests::agent},
+            host::agents::AgentState,
+        };
+        let mut snapshot = snapshot_with(
+            vec![
+                message("request-start", MessageRole::User, "Start"),
+                message("reply", MessageRole::Assistant, "Done"),
+                message("request-next", MessageRole::User, "Next"),
+            ],
+            vec![],
+            ThreadStatus::Running,
+        );
+        let record: TurnRecord = serde_json::from_value(serde_json::json!({
+            "id":"turn","request_ids":["start"],"request_ids_offset":0,"request_ids_total":1,
+            "kind":"turn","state":"ready","outcome":"finished","head_moved":false,"after_restart":false,
+            "paths":[],"paths_offset":0,"paths_total":0,"not_covered":[],"not_covered_offset":0,
+            "not_covered_total":0,"created_at":1
+        })).unwrap();
+        let layout = |snapshot: &Snapshot, store: &AgentStore| {
+            let mut layout = build_layout(
+                snapshot,
+                true,
+                std::slice::from_ref(&record),
+                &Default::default(),
+                None,
+                false,
+                &Default::default(),
+            );
+            layout.place_agents(snapshot, store);
+            layout
+        };
+        let mut store = AgentStore::default();
+        let tail = agent("tail", "request-start", AgentState::Completed);
+        store.prepend_page(vec![tail.clone()]);
+        let display = layout(&snapshot, &store);
+        assert!(display.work.is_empty());
+        assert_eq!(display.row_of_agent["tail"], 1);
+        snapshot
+            .tools
+            .push(tool("t", "request-start", ToolStatus::Done));
+        let display = layout(&snapshot, &store);
+        assert_eq!(
+            display
+                .work_at(display.row_of_agent["tail"])
+                .unwrap()
+                .summary,
+            "1 step · 1 read"
+        );
+        let mut parent = tail.clone();
+        parent.id = "parent".into();
+        parent.call = Some("unloaded".into());
+        let mut child = tail;
+        child.parent = Some(parent.id.clone());
+        snapshot.tools.clear();
+        snapshot.agents = vec![parent, child];
+        let mut store = AgentStore::default();
+        store.apply(snapshot.agents.clone(), false);
+        let display = layout(&snapshot, &store);
+        assert!(display.row_of_agent.is_empty());
+        assert!(display.work.is_empty());
+    }
+
+    #[test]
     fn work_requires_a_recorded_finish_and_both_ends_of_the_turn() {
         let mut snapshot = snapshot_with(
             vec![
@@ -1156,7 +1270,7 @@ mod tests {
         record.request_ids_total = 1;
         assert_eq!(
             layout(&snapshot, &record, true, None).work[0].summary,
-            "0 steps"
+            "Work"
         );
         snapshot.messages[0].id = "request-steer".into();
         assert!(layout(&snapshot, &record, true, None).work.is_empty());

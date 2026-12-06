@@ -391,12 +391,11 @@ impl Plait {
     ) -> Result<(), String> {
         // Queue position comes only from the list watch, never from a management snapshot.
         if let Some(index) = self.thread_index(&summary.id) {
-            summary.agents = self.host.connection.threads()[index].agents;
             summary
                 .checkout_queue
                 .clone_from(&self.host.connection.threads()[index].checkout_queue);
         }
-        navigation::merge_threads(self.host.connection.threads_mut(), vec![summary])?;
+        self.host.connection.merge_threads(vec![summary])?;
         self.rebuild_projects(cx);
         self.capture_session(cx);
         cx.notify();

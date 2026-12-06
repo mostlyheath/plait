@@ -569,6 +569,9 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.agents.menu.is_some() {
+            self.close_agent_menu(window, cx);
+        }
         self.close_overlay(true, window, cx);
         if let Some(anchor) = self.pending_anchor.take() {
             palette.update(cx, |palette, _| palette.anchor = Some(anchor));

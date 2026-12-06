@@ -440,7 +440,7 @@ impl Runs {
 /// The count and the kinds of call, in the order each kind first appears.
 pub(crate) fn summary(tools: &[&Tool], earlier: bool) -> String {
     if tools.is_empty() {
-        return "0 steps".into();
+        return "Work".into();
     }
     let mut kinds: Vec<(&str, usize)> = Vec::new();
     for tool in tools {

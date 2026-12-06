@@ -658,6 +658,42 @@ pub fn run() -> Vec<Row> {
                 .h
                 .steady("sidebar: twenty threads with running agents"),
         );
+        scene.h.update(|p, _, cx| {
+            let ids = p
+                .host
+                .connection
+                .threads()
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>();
+            // Install the saved openings together, as on a real sidebar restore.
+            for id in ids {
+                p.preferences.value.agent_list_open.insert(format!(
+                    "{}/{}",
+                    p.machines.active.as_str(),
+                    id
+                ));
+            }
+            p.sync_agent_cards(cx);
+        });
+        assert_eq!(scene.reads(), 20);
+        rows.push(
+            scene
+                .h
+                .steady("sidebar: twenty open cards with running agents"),
+        );
+        scene.h.update(|p, _, _| {
+            p.preferences.value.agent_list_open.clear();
+            p.agent_cards = Default::default();
+        });
+        // Match the main fixture's one ordinary tool row and twenty count-free cards.
+        let mut tools = Vec::new();
+        scene.h.update(|p, _, _| {
+            tools = p.host.thread.snapshot.as_ref().unwrap().tools.clone();
+        });
+        scene.many(0);
+        scene.h.change_snapshot(|snapshot| snapshot.tools = tools);
+        rows.push(scene.h.steady("sidebar: twenty threads without agents"));
         scene.many(30);
         rows.push(scene.h.steady("conversation: thirty agent rows"));
     }

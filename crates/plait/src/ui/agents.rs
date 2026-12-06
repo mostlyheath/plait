@@ -1,7 +1,9 @@
 //! Agent rows share the same marks and wording across the conversation and lists.
 mod cards;
 mod menu;
+mod presentation;
 pub(super) use cards::Cards;
+use presentation::{AgentView, DisplayAgent};
 
 use super::{Plait, theme::*, thread_controls::TextTooltip};
 use gpui::{prelude::*, *};
@@ -13,9 +15,17 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Conversation {
-    menu: Option<menu::Menu>,
+    pub(super) menu: Option<menu::Menu>,
+    view: Option<Box<AgentView>>,
     details: AgentDetails,
     pub(super) reveal: Option<String>,
+}
+
+impl Conversation {
+    pub(super) fn pause(&mut self) {
+        self.details.pause();
+        self.menu = None;
+    }
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -40,14 +50,14 @@ fn mark(state: AgentMark, hint: u32) -> Div {
 
 fn agent_control(
     site: &'static str,
-    row: AgentRow,
+    row: &DisplayAgent,
     depth: usize,
     counts: bool,
     surface: u32,
 ) -> Control {
     let tip = row.accessible.clone();
     let tint = hint_on(surface);
-    button((ElementId::from(site), SharedString::from(row.id)), "")
+    button((ElementId::from(site), row.id.clone()), "")
         .w_full()
         .min_w_0()
         .h(px(26.))
@@ -56,13 +66,13 @@ fn agent_control(
         .gap(px(6.))
         .text_size(px(12.))
         .font_weight(FontWeight::NORMAL)
-        .aria_label(row.accessible)
-        .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.clone())).into())
+        .aria_label(row.accessible.clone())
+        .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.to_string())).into())
         .child(mark(row.mark, tint))
         .when_some(row.harness.and_then(harness_logo), |el, logo| {
             el.child(logo.size(px(13.)).flex_shrink_0().text_color(rgb(tint)))
         })
-        .when_some(row.name, |el, name| {
+        .when_some(row.name.clone(), |el, name| {
             el.child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -77,16 +87,16 @@ fn agent_control(
                 .min_w_0()
                 .truncate()
                 .when(row.kind == AgentKind::Command, |el| el.font_family(mono()))
-                .child(row.task),
+                .child(row.task.clone()),
         )
-        .when_some(row.doing.as_ref(), |el, doing| {
+        .when_some(row.doing.clone(), |el, doing| {
             el.child(
                 div()
                     .max_w(relative(0.4))
                     .truncate()
                     .font_family(mono())
                     .text_color(rgb(tint))
-                    .child(doing.text()),
+                    .child(doing),
             )
         })
         .when_some(row.state_word, |el, word| {
@@ -100,18 +110,23 @@ fn agent_control(
                     .child(word),
             )
         })
-        .when_some(row.elapsed, |el, time| {
+        .when_some(row.elapsed.clone(), |el, time| {
             el.child(div().font_family(mono()).text_color(rgb(tint)).child(time))
         })
         .when(counts, |el| {
-            el.children(row.steps.map(agents::format_steps))
-                .children(row.tokens.map(agents::format_tokens))
+            el.children([&row.steps, &row.tokens].into_iter().flatten().map(|text| {
+                div()
+                    .flex_shrink_0()
+                    .font_features(tabular_nums())
+                    .text_color(rgb(tint))
+                    .child(text.clone())
+            }))
         })
 }
 
 impl Plait {
     fn agent_store(&self) -> Option<&AgentStore> {
-        self.host.connection.has_thread_agents.then_some(())?;
+        self.host.connection.has_thread_agents().then_some(())?;
         self.host
             .connection
             .agents(self.host.thread.selected.as_deref()?)
@@ -134,9 +149,35 @@ impl Plait {
     }
 
     pub(super) fn current_agent_run(&self) -> Option<&str> {
-        let store = self.agent_store().filter(|s| !s.is_empty())?;
-        let run = self.latest_loaded_run()?;
-        store.for_run(run).next().map(|agent| agent.run.as_str())
+        self.workspace.agents.view.as_ref()?.current.as_deref()
+    }
+
+    pub(super) fn header_agent_run(&self) -> Option<&str> {
+        let view = self.workspace.agents.view.as_ref()?;
+        view.current
+            .as_deref()
+            .filter(|run| self.agent_words(run).is_some())
+            .or(view.background.as_deref())
+            .or(view.last_running.as_deref())
+            .or(view.current.as_deref())
+    }
+
+    pub(super) fn has_agent_view(&self) -> bool {
+        self.workspace.agents.view.is_some()
+    }
+
+    pub(super) fn background_spinner(&self, run: &str) -> bool {
+        self.host.connection.connected
+            && self
+                .conversation_snapshot()
+                .is_some_and(|s| s.status != plait_client::host::ThreadStatus::Running)
+            && self
+                .workspace
+                .agents
+                .view
+                .as_ref()
+                .and_then(|v| v.background.as_deref())
+                == Some(run)
     }
 
     pub(super) fn background_agent_line(
@@ -151,41 +192,48 @@ impl Plait {
                 .max_w(px(CONTENT_WIDTH))
                 .mx_auto()
                 .gap_1()
-                .when(self.host.connection.connected, |el| {
-                    el.child(running_mark(px(13.)))
+                .child(if self.background_spinner(run) {
+                    running_mark(px(13.)).into_any_element()
+                } else {
+                    dot(colors().blue).into_any_element()
                 })
-                .child(self.agent_list_control("background-agents", run, &label, cx))
+                .child(self.agent_list_control("background-agents", run, label, colors().muted, cx))
                 .into_any_element(),
         )
     }
 
-    pub(super) fn agent_words(&self, run: &str) -> Option<String> {
+    pub(super) fn agent_words(&self, run: &str) -> Option<&str> {
+        let view = self.workspace.agents.view.as_ref()?;
         let store = self.agent_store()?;
-        // Thread totals may span turns. A larger total can include an agent
-        // the host counted without retaining a row.
-        let incomplete = store.summary.is_some_and(|s| {
-            s.running.saturating_add(s.commands)
-                > store
-                    .agents()
-                    .iter()
-                    .filter(|a| a.state.is_running())
-                    .count() as u64
+        let words = view.runs.get(run)?;
+        let incomplete = store.summary.map_or(store.snapshot_truncated, |s| {
+            s.running > view.running
+                || s.commands > view.commands
+                || store.snapshot_truncated
+                    && (s.running, s.commands) != (view.running, view.commands)
         });
-        agents::state_line_words(
-            store.for_run(run),
-            None,
-            u64::from(incomplete || store.snapshot_truncated || store.history_truncated),
-        )
+        if incomplete {
+            words.bounded.as_deref()
+        } else {
+            words.exact.as_deref()
+        }
     }
 
     pub(super) fn agent_call(&self, id: &str, depth: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(agent) = self.agent_store().and_then(|s| s.get(id)) else {
+        let Some(row) = self
+            .workspace
+            .agents
+            .view
+            .as_ref()
+            .and_then(|v| v.rows.get(id))
+        else {
             return div().into_any_element();
         };
-        let row = AgentRow::new(agent, self.thread_harness());
         let detail = self.workspace.agents.details.get(id);
-        let key = id.to_owned();
+        let key = row.id.clone();
         column()
+            .w_full()
+            .min_w_0()
             .child(
                 agent_control(
                     "agent-call",
@@ -201,24 +249,32 @@ impl Plait {
             .into_any_element()
     }
 
-    fn detail_body(&self, id: &str, detail: &OpenDetail, cx: &Context<Self>) -> Div {
+    fn detail_body(&self, id: &str, detail: &OpenDetail, cx: &Context<Self>) -> Stateful<Div> {
         let mut body = column()
+            .id((
+                ElementId::from("agent-detail"),
+                SharedString::from(id.to_owned()),
+            ))
             .pl(px(16.))
             .gap_1()
             .text_size(px(12.))
             .text_color(rgb(colors().muted));
-        let Some(reply) = &detail.reply else {
-            return body.child(detail.error.clone().unwrap_or_else(|| "Loading…".into()));
+        let Some(reply) = &detail.text else {
+            return body.child(a11y_text(
+                "status",
+                detail.error.clone().unwrap_or_else(|| "Loading…".into()),
+            ));
         };
-        let escape = plait_client::display_text::escape;
-        if reply.agent.kind == AgentKind::Command {
-            return body.font_family(mono()).child(escape(&reply.agent.task));
+        if let Some(command) = &reply.command {
+            return body
+                .font_family(mono())
+                .child(a11y_text("command", command.clone()))
+                .children(detail.error.clone().map(|s| a11y_text("error", s)));
         }
-        body = body.children(reply.prompt.as_deref().map(escape));
+        body = body.children(reply.prompt.clone().map(|s| a11y_text("prompt", s)));
         let skip = reply.steps.len().saturating_sub(5);
-        if skip > 0 {
+        if let Some(label) = reply.earlier.clone() {
             let key = id.to_owned();
-            let label = format!("{skip} earlier step{}", if skip == 1 { "" } else { "s" });
             body = body.child(
                 button(
                     (
@@ -235,6 +291,11 @@ impl Plait {
                 }),
             );
         }
+        let mut steps = column()
+            .id("steps")
+            .role(Role::List)
+            .aria_label("Steps")
+            .audited();
         for (index, step) in
             reply
                 .steps
@@ -242,40 +303,35 @@ impl Plait {
                 .enumerate()
                 .skip(if detail.earlier { 0 } else { skip })
         {
-            body = body.child(
+            steps = steps.child(
                 row()
-                    .id((
-                        ElementId::from("agent-step"),
-                        SharedString::from(format!("{id}-{index}")),
-                    ))
+                    .id(("agent-step", index))
                     .role(Role::ListItem)
-                    .aria_label(format!(
-                        "{} {}, {}",
-                        escape(&step.name),
-                        step.target.as_deref().map(escape).unwrap_or_default(),
-                        step.status.label()
-                    ))
+                    .aria_label(step.label.clone())
                     .audited()
                     .h(px(26.))
                     .gap_1()
-                    .child(escape(&step.name))
-                    .when_some(step.target.as_deref(), |el, t| {
-                        el.child(div().font_family(mono()).truncate().child(escape(t)))
+                    .child(step.name.clone())
+                    .when_some(step.target.clone(), |el, t| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .font_family(mono())
+                                .truncate()
+                                .child(t),
+                        )
                     })
                     .child(
                         div()
                             .text_color(rgb(hint_on(colors().bg)))
-                            .child(step.status.label()),
+                            .child(step.status),
                     ),
             );
         }
-        body.children(detail.error.clone()).children(
-            reply
-                .result
-                .as_deref()
-                .or(reply.agent.note.as_deref())
-                .map(escape),
-        )
+        body.when(!reply.steps.is_empty(), |el| el.child(steps))
+            .children(detail.error.clone().map(|s| a11y_text("error", s)))
+            .children(reply.ending.clone().map(|s| a11y_text("ending", s)))
     }
 
     fn remeasure_agent(&self, id: &str) {

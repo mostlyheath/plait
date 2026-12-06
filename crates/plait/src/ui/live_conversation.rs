@@ -1299,7 +1299,7 @@ impl Plait {
                     .aria_expanded(!group_closed)
                     .on_activate(cx, move |this, _, cx| this.toggle_tool_group(&key, cx)),
                 )
-                .child(content)
+                .child(div().w_full().min_w_0().child(content))
                 .into_any_element()
         } else {
             content
@@ -1308,17 +1308,21 @@ impl Plait {
         let (top, bottom) = match self.preferences.value.turns {
             Turns::Line => (top, bottom),
             Turns::Bubbles if request => (22., 0.),
-            Turns::Bubbles if agent.is_some() => (0., 0.),
             Turns::Bubbles
-                if matches!(
-                    slot,
-                    Slot::Tool(_) | Slot::Reasoning(_) | Slot::LiveReasoning
-                ) && index > 0
+                if (agent.is_some()
+                    || matches!(
+                        slot,
+                        Slot::Tool(_) | Slot::Reasoning(_) | Slot::LiveReasoning
+                    ))
+                    && index > 0
                     && matches!(
                         self.workspace.live_layout.rows.get(index - 1),
-                        Some(DisplayRow::Slot(
-                            Slot::Tool(_) | Slot::Reasoning(_) | Slot::LiveReasoning
-                        ))
+                        Some(
+                            DisplayRow::Agent { .. }
+                                | DisplayRow::Slot(
+                                    Slot::Tool(_) | Slot::Reasoning(_) | Slot::LiveReasoning
+                                )
+                        )
                     ) =>
             {
                 // The section has 14 points above it; its own rows stay compact.
@@ -1906,11 +1910,10 @@ Tone::Filled,
                 .map(|label| (label.to_owned(), false))
                 .or_else(|| {
                     words
-                        .clone()
                         .filter(|_| {
                             snapshot.status == ThreadStatus::Running && snapshot.retry.is_none()
                         })
-                        .map(|words| (words, false))
+                        .map(|words| (words.to_owned(), false))
                 })
                 .or_else(|| history::run_state(snapshot, self.workspace.history.now));
             // The turn line runs from the rows to the state's node. It is
@@ -2045,10 +2048,20 @@ Tone::Filled,
                             })
                             .map(|el| {
                                 let style = self.preferences.value.turns;
-                                if self.host.connection.connected
-                                    && snapshot.status == ThreadStatus::Running
+                                if snapshot.status == ThreadStatus::Running
+                                    && (self.host.connection.connected || self.has_agent_view())
                                 {
-                                    let mark = running_mark(px(13.));
+                                    let mark = if self.host.connection.connected {
+                                        running_mark(px(13.)).into_any_element()
+                                    } else {
+                                        div()
+                                            .size(px(13.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(dot(colors().blue))
+                                            .into_any_element()
+                                    };
                                     match style {
                                         Turns::Line => {
                                             el.child(strand_mark_ground(center, 13.).child(mark))
@@ -2065,7 +2078,13 @@ Tone::Filled,
                             // the line's height stay, so the card moves nothing; the
                             // words stay in the row's accessible name.
                             .when_some(control_run, |el, run| {
-                                el.child(self.agent_list_control("turn-agents", run, &state, cx))
+                                el.child(self.agent_list_control(
+                                    "turn-agents",
+                                    run,
+                                    &state,
+                                    if failed { colors().red } else { colors().muted },
+                                    cx,
+                                ))
                             })
                             .when(!said_by_card && control_run.is_none(), |el| {
                                 el.child(

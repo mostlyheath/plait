@@ -175,13 +175,79 @@ struct ThreadRowFlags {
 }
 struct ThreadCard {
     owner: WeakEntity<Plait>,
-    id: String,
+    id: SharedString,
     focus: FocusHandle,
+    title: Option<Entity<CardTitle>>,
+    counts: Option<(u64, u64)>,
+    label: Option<CountLabel>,
 }
+
+// Only the mark and text are cached. The tree item, count button and other
+// controls still contribute their focus targets and accessibility nodes on every frame.
+#[derive(PartialEq, Eq)]
+struct CardTitle {
+    text: String,
+    state: nav::ThreadRowState,
+    connected: bool,
+    reduced_motion: bool,
+    mark_color: u32,
+    text_color: u32,
+}
+
+impl Render for CardTitle {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        row()
+            .w_full()
+            .h_full()
+            .gap(px(2.))
+            .child(
+                row()
+                    .w(px(13.))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(card_mark(
+                        self.state,
+                        self.mark_color,
+                        px(7.),
+                        self.connected,
+                    )),
+            )
+            .child(
+                title(self.text.clone())
+                    .text_size(px(12.))
+                    .text_color(rgb(self.text_color))
+                    .when(
+                        !matches!(
+                            self.state,
+                            nav::ThreadRowState::Queued(_) | nav::ThreadRowState::Other
+                        ),
+                        |el| el.font_weight(FontWeight::MEDIUM),
+                    ),
+            )
+    }
+}
+
+struct CountLabel {
+    text: SharedString,
+    show: SharedString,
+    hide: SharedString,
+}
+
+impl CountLabel {
+    fn new(text: String) -> Self {
+        Self {
+            show: format!("{text}, show agents").into(),
+            hide: format!("{text}, hide agents").into(),
+            text: text.into(),
+        }
+    }
+}
+
 impl Render for ThreadCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.owner
-            .update(cx, |p, cx| p.thread_card(&self.id, &self.focus, cx))
+            .clone()
+            .update(cx, |p, cx| p.thread_card(self, cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
@@ -766,19 +832,39 @@ impl Plait {
             .or_insert_with(|| {
                 let owner = cx.weak_entity();
                 let focus = focus.clone();
-                let view = cx.new(|_| ThreadCard { owner, id, focus });
+                let view = cx.new(|_| ThreadCard {
+                    owner,
+                    id: id.into(),
+                    focus,
+                    title: None,
+                    counts: None,
+                    label: None,
+                });
                 (flags.clone(), view)
             });
         *old = flags;
-        if view.read(cx).focus != *focus {
-            view.update(cx, |card, _| card.focus = focus.clone());
+        let counts = thread.agents.map(|c| (c.running, c.commands));
+        if view.read(cx).focus != *focus || view.read(cx).counts != counts {
+            view.update(cx, |card, _| {
+                card.focus = focus.clone();
+                if card.counts != counts {
+                    card.counts = counts;
+                    card.label = thread
+                        .agents
+                        .as_ref()
+                        .and_then(plait_client::agents::card_count)
+                        .map(CountLabel::new);
+                }
+            });
         }
         // Keep the entity's accessibility IDs through reorder and scrolling.
         // The view itself must render every frame to contribute its nodes.
         view.clone().into_any_element()
     }
 
-    fn thread_card(&self, id: &str, focus: &FocusHandle, cx: &mut Context<Self>) -> AnyElement {
+    fn thread_card(&self, view: &mut ThreadCard, cx: &mut Context<Self>) -> AnyElement {
+        let id = view.id.as_ref();
+        let focus = &view.focus;
         let Some(index) = self.thread_index(id) else {
             return div().into_any_element();
         };
@@ -831,12 +917,12 @@ impl Plait {
                 }))
                 .into_any_element();
         }
-        let menu_id = id.to_owned();
+        let menu_id = view.id.clone();
         let context_id = menu_id.clone();
         let id = menu_id.clone();
         let popover_id = menu_id.clone();
-        let menu_open = self.navigation.menu.as_deref() == Some(menu_id.as_str());
-        let confirming = self.navigation.confirm_archive.as_deref() == Some(menu_id.as_str());
+        let menu_open = self.navigation.menu.as_deref() == Some(menu_id.as_ref());
+        let confirming = self.navigation.confirm_archive.as_deref() == Some(menu_id.as_ref());
         let card = nav::Card::new(
             thread,
             self.lists(),
@@ -844,15 +930,9 @@ impl Plait {
             self.card_model_name(thread),
             now_ms(),
         );
-        let count = thread
-            .agents
-            .as_ref()
-            .filter(|_| self.host.connection.has_thread_agents && card.word.is_none())
-            .and_then(plait_client::agents::card_count);
-        let count_id = id.clone();
-        let arrow_id = id.clone();
-        let has_agents = self.host.connection.has_thread_agents && thread.agents.is_some();
-        let open_agents = self.card_is_open(&id);
+        let has_agents = thread.agents.is_some();
+        let open_agents = has_agents && self.card_is_open(&id);
+        let count = view.label.as_ref().filter(|_| card.word.is_none());
         let palette = colors();
         use nav::ThreadRowState::*;
         let state_color = thread_row_colors(card.state, selected).0;
@@ -887,9 +967,31 @@ impl Plait {
         } else {
             name
         };
-        let name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
+        let mut name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
             Some(model) => format!("{name}. Model {model}"),
             None => name,
+        };
+        if let Some(count) = &view.label {
+            name.push_str(". ");
+            name.push_str(&count.text);
+        } else if has_agents {
+            name.push_str(". Agents");
+        }
+        let title_data = CardTitle {
+            text: card.title,
+            state: card.state,
+            connected: self.host.connection.connected,
+            reduced_motion: cx.reduce_motion(),
+            mark_color: state_color,
+            text_color: if emphasis {
+                palette.strong
+            } else {
+                palette.muted
+            },
+        };
+        let title_view = match &view.title {
+            Some(title) if *title.read(cx) == title_data => title.clone(),
+            _ => view.title.insert(cx.new(|_| title_data)).clone(),
         };
         column()
             .w_full()
@@ -899,7 +1001,7 @@ impl Plait {
             .capture_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Right && this.host.protocol() >= 3 {
-                        this.open_row_menu(context_id.clone(), window, cx);
+                        this.open_row_menu(context_id.to_string(), window, cx);
                         window.prevent_default();
                     }
                 }),
@@ -909,6 +1011,7 @@ impl Plait {
                     .role(Role::TreeItem)
                     .aria_level(2)
                     .aria_selected(selected)
+                    .when(has_agents, |el| el.aria_expanded(open_agents))
                     .track_focus(focus)
                     .h_auto()
                     .flex_col()
@@ -930,22 +1033,13 @@ impl Plait {
                             .gap(px(2.))
                             .when(actions, |el| el.pr(px(19.)))
                             .children(self.thread_machine_glyph(&self.machines.active))
-                            .child(row().w(px(13.)).justify_center().flex_shrink_0().child(
-                                card_mark(
-                                    card.state,
-                                    state_color,
-                                    px(7.),
-                                    self.host.connection.connected,
-                                ),
-                            ))
                             .child(
-                                title(card.title)
-                                    .text_size(px(12.))
-                                    .when(emphasis, |el| {
-                                        el.text_color(rgb(palette.strong))
-                                            .font_weight(FontWeight::MEDIUM)
-                                    })
-                                    .when(!emphasis, |el| el.text_color(rgb(palette.muted))),
+                                title_view.cached(
+                                    StyleRefinement::default()
+                                        .flex_1()
+                                        .min_w(px(13.))
+                                        .h(px(16.)),
+                                ),
                             )
                             .when(card.archived, |el| {
                                 el.child(
@@ -958,12 +1052,15 @@ impl Plait {
                                 |el| el.child(pin_icon()),
                             )
                             .when_some(count, |el, count| {
+                                let count_id = id.clone();
                                 el.child(
-                                    button("agent-count", count.clone())
-                                        .aria_label(format!(
-                                            "{count}, {} agents",
-                                            if open_agents { "hide" } else { "show" }
-                                        ))
+                                    button("agent-count", count.text.clone())
+                                        .font_features(tabular_nums())
+                                        .aria_label(if open_agents {
+                                            count.hide.clone()
+                                        } else {
+                                            count.show.clone()
+                                        })
                                         .aria_expanded(open_agents)
                                         .h(px(16.))
                                         .font_weight(FontWeight::NORMAL)
@@ -1016,24 +1113,33 @@ impl Plait {
                                 }),
                         )
                     })
-                    .children(self.card_agent_lines(thread, cx))
+                    .when(open_agents, |el| {
+                        el.children(self.card_agent_lines(thread, cx))
+                    })
                     .when(has_agents, |el| {
-                        el.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                            if event.keystroke.modifiers != Modifiers::default() {
-                                return;
-                            }
-                            let open = match event.keystroke.key.as_str() {
-                                "right" => true,
-                                "left" => false,
-                                _ => return,
-                            };
-                            this.set_agent_card(&arrow_id, open, cx);
-                            cx.stop_propagation();
-                        }))
+                        let arrow_id = id.clone();
+                        let focus = focus.clone();
+                        el.on_key_down(cx.listener(
+                            move |this, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.modifiers != Modifiers::default() {
+                                    return;
+                                }
+                                let open = match event.keystroke.key.as_str() {
+                                    "right" => true,
+                                    "left" => false,
+                                    _ => return,
+                                };
+                                if !open {
+                                    window.focus(&focus, cx);
+                                }
+                                this.set_agent_card(&arrow_id, open, cx);
+                                cx.stop_propagation();
+                            },
+                        ))
                     })
                     .on_activate(cx, move |this, window, cx| {
                         this.close_overview(window, cx);
-                        this.select_host_thread(id.clone(), window, cx)
+                        this.select_host_thread(id.to_string(), window, cx)
                     }),
             )
             .when(actions, |el| {
@@ -1051,7 +1157,7 @@ impl Plait {
                     .group_hover("thread-card", |s| s.opacity(1.))
                     .focus_visible(|s| focused_control(s).opacity(1.))
                     .on_activate(cx, move |this, window, cx| {
-                        this.open_row_menu(menu_id.clone(), window, cx);
+                        this.open_row_menu(menu_id.to_string(), window, cx);
                         cx.stop_propagation();
                     }),
                 )

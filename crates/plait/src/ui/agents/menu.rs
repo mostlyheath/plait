@@ -1,10 +1,13 @@
 use super::*;
+use crate::ui::{BackTab, Tab};
 
-pub(super) struct Menu {
+pub(in crate::ui) struct Menu {
     run: String,
     site: &'static str,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
+    trigger: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    _blur: Subscription,
     selected: usize,
     scroll: ScrollHandle,
 }
@@ -15,6 +18,7 @@ impl Plait {
         site: &'static str,
         run: &str,
         label: &str,
+        tint: u32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = run.to_owned();
@@ -25,18 +29,37 @@ impl Plait {
             .as_ref()
             .filter(|m| m.site == site && m.run == run);
         let mut trigger = button((ElementId::from(site), SharedString::from(key.clone())), "")
-            .aria_label(label.to_owned())
+            .aria_label(
+                if matches!(label, "Finished" | "Failed" | "Stopped" | "Interrupted") {
+                    format!("{label}, show agents")
+                } else {
+                    label.to_owned()
+                },
+            )
             .aria_expanded(menu.is_some())
             .h(px(if site == "turn-agents" {
                 crate::ui::live_conversation::CLOSING_LINE
             } else {
                 20.
             }))
-            .px_1()
+            .border_0()
+            .px_0()
+            .font_features(tabular_nums())
+            .font_weight(
+                if matches!(label, "Finished" | "Failed" | "Stopped" | "Interrupted") {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                },
+            )
             .gap_1()
-            .text_color(rgb(colors().muted));
+            .text_color(rgb(tint));
         if site == "header-agents" {
             trigger = trigger
+                .px(px(6.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
                 .rounded_full()
                 .bg(rgba((colors().blue << 8) | 36))
                 .when(self.host.connection.connected, |el| {
@@ -47,9 +70,18 @@ impl Plait {
                 });
         }
         let trigger = trigger
+            .when(menu.is_some(), |el| {
+                el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            })
             .child(label.to_owned())
             .on_activate(cx, move |this, window, cx| {
-                if this.workspace.agents.menu.is_some() {
+                if this
+                    .workspace
+                    .agents
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.run == key && menu.site == site)
+                {
                     this.close_agent_menu(window, cx);
                 } else {
                     this.open_agent_menu(site, &key, window, cx);
@@ -59,7 +91,11 @@ impl Plait {
             .relative()
             .child(trigger)
             .when_some(menu, |el, menu| {
-                el.child(
+                let trigger = menu.trigger.clone();
+                el.on_children_prepainted(move |children, _, _| {
+                    trigger.set(children.first().copied())
+                })
+                .child(
                     div()
                         .absolute()
                         .left_0()
@@ -78,7 +114,16 @@ impl Plait {
         cx: &mut Context<Self>,
     ) {
         let focus = cx.focus_handle();
+        let blur = cx.on_focus_out(&focus, window, |this, _, window, cx| {
+            this.workspace.agents.menu = None;
+            if window.focused(cx).is_none() {
+                window.focus(&this.focus, cx);
+            }
+            cx.notify();
+        });
         self.workspace.agents.menu = Some(Menu {
+            trigger: Default::default(),
+            _blur: blur,
             site,
             run: run.into(),
             selected: 0,
@@ -90,32 +135,62 @@ impl Plait {
         cx.notify();
     }
 
-    fn close_agent_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.workspace.agents.menu.take().and_then(|m| m.previous) {
-            window.focus(&handle, cx);
+    pub(in crate::ui) fn close_agent_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = self.workspace.agents.menu.take() {
+            window.focus(
+                menu.previous
+                    .as_ref()
+                    .filter(|h| h.is_rendered(window))
+                    .unwrap_or(&self.focus),
+                cx,
+            );
         }
         cx.notify();
     }
 
+    pub(in crate::ui) fn dismiss_unfocused_agent_menu(&mut self, window: &Window, cx: &App) {
+        if self
+            .workspace
+            .agents
+            .menu
+            .as_ref()
+            .is_some_and(|m| !m.focus.is_focused(window) && !m.focus.contains_focused(window, cx))
+        {
+            self.workspace.agents.menu = None;
+        }
+    }
+
+    fn tab_from_agent_menu(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_agent_menu(window, cx);
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
     fn agent_menu(&self, menu: &Menu, cx: &mut Context<Self>) -> AnyElement {
-        let Some(store) = self.agent_store() else {
+        let Some(view) = &self.workspace.agents.view else {
             return div().into_any_element();
         };
-        let order = agents::order_run(store.agents(), &menu.run);
+        let Some(run) = view.runs.get(&menu.run) else {
+            return div().into_any_element();
+        };
+        let order = run.order.clone();
         let mut rows = column()
             .id("agent-menu-rows")
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&menu.scroll);
         for (index, placed) in order.iter().enumerate() {
-            let Some(agent) = store.get(&placed.id) else {
+            let Some(agent) = view.rows.get(&placed.id) else {
                 continue;
             };
-            let key = placed.id.clone();
+            let key = agent.id.clone();
             rows = rows.child(
                 agent_control(
                     "agent-menu-item",
-                    AgentRow::new(agent, self.thread_harness()),
+                    agent,
                     placed.depth,
                     self.preferences.value.shown().counts_and_hints,
                     if index == menu.selected {
@@ -135,6 +210,7 @@ impl Plait {
                 }),
             );
         }
+        let trigger = menu.trigger.clone();
         let panel = column()
             .id("agent-menu")
             .role(Role::Menu)
@@ -149,7 +225,24 @@ impl Plait {
             .bg(rgb(colors().raised))
             .shadow(floating_shadow())
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_agent_menu(window, cx)))
+            .on_mouse_down_out(
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !trigger
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position))
+                    {
+                        this.close_agent_menu(window, cx)
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &Tab, window, cx| {
+                    this.tab_from_agent_menu(false, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &BackTab, window, cx| {
+                this.tab_from_agent_menu(true, window, cx)
+            }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let Some(menu) = this.workspace.agents.menu.as_mut() else {
                     return;
@@ -163,6 +256,7 @@ impl Plait {
                         menu.selected = (menu.selected + 1).min(order.len().saturating_sub(1));
                         menu.scroll.scroll_to_item(menu.selected);
                     }
+                    "tab" => this.tab_from_agent_menu(event.keystroke.modifiers.shift, window, cx),
                     "escape" => this.close_agent_menu(window, cx),
                     "enter" | "space" => {
                         let agent = order.get(menu.selected);

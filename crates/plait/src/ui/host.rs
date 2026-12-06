@@ -224,7 +224,7 @@ impl Plait {
                     this.host.connection.has_checkout_identity = checkout_identity;
                     this.host.connection.has_build_cache = build_cache;
                     this.host.connection.has_thread_pins = pins;
-                    this.host.connection.has_thread_agents = agents;
+                    this.host.connection.set_thread_agents_capability(agents);
                 }
                 complete(this, result, window, cx);
                 this.sync_composer(cx);
@@ -238,6 +238,7 @@ impl Plait {
         if self.host.connection.connecting {
             return;
         }
+        self.cancel_agent_reveal();
         // A remote machine reconnects over a new SSH link; this runs again
         // once that link is made.
         if self.relink_before_reconnect(window, cx) {
@@ -385,6 +386,16 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_agent_reveal();
+        self.open_host_thread(id, window, cx);
+    }
+
+    pub(super) fn open_host_thread(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(checkout) = self
             .host
             .connection
@@ -397,7 +408,7 @@ impl Plait {
         };
         // Selecting the thread already open changes no tab, so nothing else closes it.
         self.close_overview(window, cx);
-        self.open_tab_target(
+        self.verify_and_open_target(
             plait_client::tabs::TabTarget::Existing {
                 id,
                 checkout: self.tab_checkout(checkout),
@@ -527,8 +538,13 @@ impl Plait {
         if !self.tab_identity_current() || self.workspace.tab != super::Workspace::Conversation {
             return;
         }
-        self.workspace.host_watch = None;
         self.host.thread.watch_epoch += 1;
+        self.subscribe_thread(id, window, cx);
+    }
+
+    fn subscribe_thread(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.host_watch = None;
+        let issued = self.host.connection.agent_read_stamp(&id);
         let epoch = self.host.connection.epoch;
         let watch_epoch = self.host.thread.watch_epoch;
         let watch_id = id.clone();
@@ -591,7 +607,10 @@ impl Plait {
                                     return false;
                                 }
                                 let previous = this.host.thread.snapshot.clone();
-                                if !this.host.apply_snapshot(epoch, watch_epoch, snapshot) {
+                                if !this
+                                    .host
+                                    .apply_snapshot(epoch, watch_epoch, issued, snapshot)
+                                {
                                     this.workspace.host_watch = None;
                                     this.sync_composer(cx);
                                     cx.notify();
@@ -630,6 +649,12 @@ impl Plait {
                                 }
                                 this.sync_composer(cx);
                                 cx.notify();
+                                if this.host.connection.agent_watch_stale(&id, issued) {
+                                    // Open after the independent read, keeping the selection and
+                                    // its other in-flight work intact.
+                                    this.subscribe_thread(id.clone(), window, cx);
+                                    return false;
+                                }
                                 true
                             }
                             Err(error) => {
@@ -697,7 +722,7 @@ impl Plait {
             self.preferences.value.fold_earlier_turns(),
             outcomes,
         );
-        if self.host.connection.has_thread_agents
+        if self.host.connection.has_thread_agents()
             && let Some(store) = self.host.connection.agents(&snapshot.id)
         {
             layout.place_agents(snapshot, store);
@@ -714,14 +739,12 @@ impl Plait {
         let next_layout = self.build_live_layout(&snapshot);
         if next_layout.rows == self.workspace.live_layout.rows {
             self.workspace.live_layout = next_layout;
+            self.rebuild_agent_view();
             return;
         }
-        match plait_client::folding::diff_layout(
-            Some((
-                snapshot.as_ref(),
-                self.workspace.live_layout.rows.as_slice(),
-            )),
-            Some((snapshot.as_ref(), next_layout.rows.as_slice())),
+        match plait_client::folding::diff_measured_layout(
+            Some((snapshot.as_ref(), &self.workspace.live_layout)),
+            Some((snapshot.as_ref(), &next_layout)),
         ) {
             Update::Reset(count) => self.workspace.live_scroll.reset(count),
             Update::Patch { splices, remeasure } => {
@@ -736,6 +759,7 @@ impl Plait {
             }
         }
         self.workspace.live_layout = next_layout;
+        self.rebuild_agent_view();
         self.workspace.live_count = self.workspace.live_layout.len();
         debug_assert_eq!(
             self.workspace.live_scroll.item_count(),
@@ -796,9 +820,9 @@ impl Plait {
             .map(|snapshot| self.build_live_layout(snapshot))
             .unwrap_or_default();
         let mut spliced = false;
-        match plait_client::folding::diff_layout(
-            previous.map(|snap| (snap, self.workspace.live_layout.rows.as_slice())),
-            next.map(|snap| (snap, next_layout.rows.as_slice())),
+        match plait_client::folding::diff_measured_layout(
+            previous.map(|snap| (snap, &self.workspace.live_layout)),
+            next.map(|snap| (snap, &next_layout)),
         ) {
             Update::Reset(count) => {
                 self.workspace.live_scroll.reset(count);
@@ -825,16 +849,9 @@ impl Plait {
                 });
             }
         }
-        if self.workspace.live_layout.agent_folded != next_layout.agent_folded
-            || self.workspace.live_layout.agent_groups != next_layout.agent_groups
-            || self.workspace.live_layout.agent_turn_ends != next_layout.agent_turn_ends
-        {
-            self.workspace
-                .live_scroll
-                .remeasure_items(0..next_layout.len());
-        }
         // Cached once per snapshot or fold change; rendering resolves visible rows by position.
         self.workspace.live_layout = next_layout;
+        self.rebuild_agent_view();
         self.workspace.live_count = self.workspace.live_layout.len();
         debug_assert_eq!(
             self.workspace.live_scroll.item_count(),

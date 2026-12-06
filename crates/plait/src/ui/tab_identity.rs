@@ -501,12 +501,22 @@ impl Plait {
 
     pub(super) fn open_tab_target(
         &mut self,
+        target: TabTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_agent_reveal();
+        self.verify_and_open_target(target, window, cx);
+    }
+
+    pub(super) fn verify_and_open_target(
+        &mut self,
         mut target: TabTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if (!self.tabs.identity.verified && !target.is_worktrees()) || cfg!(test) {
-            self.request_tab(Intent::Open(target), window, cx);
+            self.continue_tab(Intent::Open(target), window, cx);
             return;
         }
         self.tabs.identity.opening += 1;
@@ -566,7 +576,7 @@ impl Plait {
                         .checkouts
                         .insert(checkout.root.clone(), directory);
                 }
-                this.request_tab(Intent::Open(target), window, cx);
+                this.continue_tab(Intent::Open(target), window, cx);
             });
         })
         .detach();

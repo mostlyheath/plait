@@ -574,7 +574,17 @@ impl Plait {
                     .flex_shrink_0()
                     .child(div().text_color(rgb(tint)).child(glyph))
                     .when_some(agents, |el, run| {
-                        el.child(self.agent_list_control("turn-agents", run, word, cx))
+                        el.child(self.agent_list_control(
+                            "turn-agents",
+                            run,
+                            word,
+                            if word == "Finished" {
+                                colors().strong
+                            } else {
+                                tint
+                            },
+                            cx,
+                        ))
                     })
                     .when(agents.is_none(), |el| {
                         el.child(

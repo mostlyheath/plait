@@ -7,6 +7,9 @@ pub struct CardReads {
     pub card: OpenedCard,
     requested: Option<u64>,
     busy: bool,
+    // A latest-run ended row must remain in every latest reply until the next turn.
+    ended_witness: Option<String>,
+    not_found: HashSet<String>,
     run: Option<String>,
 }
 
@@ -21,6 +24,8 @@ impl CardReads {
         self.card.close();
         self.requested = None;
         self.run = None;
+        self.ended_witness = None;
+        self.not_found.clear();
     }
 
     pub fn observe(&mut self, revision: u64, busy: bool, run: Option<&str>) -> Option<CardRead> {
@@ -28,6 +33,7 @@ impl CardReads {
             && ((!self.busy && busy) || run.zip(self.run.as_deref()).is_some_and(|(a, b)| a != b))
         {
             self.card.new_turn();
+            self.ended_witness = None;
             self.run = None;
             self.requested = None;
         }
@@ -62,17 +68,18 @@ impl CardReads {
         if !self.accepts(read) || reply.revision < read.revision {
             return None;
         }
-        // Only the latest run's ended agents occur in a latest reply.
-        if let Some(run) = reply
-            .agents
-            .iter()
-            .find(|a| a.state.is_ended())
-            .map(|a| &a.run)
+        if self
+            .ended_witness
+            .as_deref()
+            .is_some_and(|id| !reply.agents.iter().any(|a| a.id == id))
         {
-            if self.run.as_ref().is_some_and(|old| old != run) {
-                self.card.new_turn();
-            }
-            self.run = Some(run.clone());
+            self.card.new_turn();
+            self.run = None;
+        }
+        let ended = reply.agents.iter().find(|a| a.state.is_ended());
+        self.ended_witness = ended.map(|a| a.id.clone());
+        if let Some(agent) = ended {
+            self.run = Some(agent.run.clone());
         }
         self.requested = Some(reply.revision);
         let read = CardRead {
@@ -88,6 +95,21 @@ impl CardReads {
         Some(read)
     }
 
+    pub fn needs_detail(&self) -> Vec<String> {
+        self.card
+            .needs_detail()
+            .into_iter()
+            .filter(|id| !self.not_found.contains(id))
+            .collect()
+    }
+
+    pub fn detail_not_found(&mut self, read: CardRead, id: &str) {
+        // A newer list does not give a missing, stable agent ID a new identity.
+        if self.card.is_open() && self.card.generation() == read.generation {
+            self.not_found.insert(id.to_owned());
+        }
+    }
+
     pub fn detail(&mut self, read: CardRead, id: &str, reply: &ThreadAgentReply) {
         if self.accepts(read) && id == reply.agent.id {
             self.card.apply_detail(reply, read.generation);
@@ -98,6 +120,94 @@ impl CardReads {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queued_turn_clears_ended_lines_on_its_first_latest_reply() {
+        use super::super::tests::agent;
+        let mut card = CardReads::default();
+        let mut reply = ThreadAgentsReply {
+            schema: 1,
+            revision: 1,
+            before: None,
+            dropped: 0,
+            agents: vec![
+                agent("old", "one", AgentState::Completed),
+                agent("ongoing", "one", AgentState::Running),
+            ],
+        };
+        let read = card.observe(1, true, None).unwrap();
+        card.apply(read, &reply).unwrap();
+        reply.agents.remove(0);
+        reply.agents.push(agent("new", "two", AgentState::Running));
+        reply.revision += 1;
+        let read = card.observe(2, true, None).unwrap();
+        let next = card.apply(read, &reply).unwrap();
+        assert_ne!(next.generation, read.generation);
+        assert_eq!(
+            card.card
+                .lines(HarnessId::Claude)
+                .lines
+                .iter()
+                .map(|l| l.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ongoing", "new"]
+        );
+        reply.agents[1].state = AgentState::Completed;
+        reply.revision += 1;
+        let read = card.observe(3, true, None).unwrap();
+        assert_eq!(
+            card.apply(read, &reply).unwrap().generation,
+            next.generation
+        );
+    }
+
+    #[test]
+    fn an_omitted_card_line_refused_as_not_found_is_not_requested_again() {
+        use super::super::tests::agent;
+        let mut card = CardReads::default();
+        let mut reply = ThreadAgentsReply {
+            schema: 1,
+            revision: 1,
+            before: None,
+            dropped: 0,
+            agents: vec![
+                agent("previous", "one", AgentState::Running),
+                agent("latest", "two", AgentState::Completed),
+            ],
+        };
+        let read = card.observe(1, true, None).unwrap();
+        card.apply(read, &reply).unwrap();
+        reply.agents.remove(0);
+        reply.revision += 1;
+        let read = card.observe(2, true, None).unwrap();
+        let read = card.apply(read, &reply).unwrap();
+        assert_eq!(card.needs_detail(), ["previous"]);
+        let omitted = read;
+        reply.revision += 1;
+        let read = card.observe(3, true, None).unwrap();
+        card.apply(read, &reply).unwrap();
+        // The terminal reply can race the next latest-list read.
+        card.detail_not_found(omitted, "previous");
+        assert!(card.needs_detail().is_empty());
+    }
+
+    #[test]
+    fn card_lines_use_the_conversation_state_words() {
+        use super::super::tests::agent;
+        for (state, word) in [
+            (AgentState::Failed, Some("Failed")),
+            (AgentState::Paused, Some("Paused")),
+            (AgentState::Stopped, Some("Stopped")),
+            (AgentState::Running, None),
+            (AgentState::Completed, None),
+            (AgentState::Unknown, None),
+        ] {
+            assert_eq!(
+                CardLine::from_agent(&agent("a", "r", state), HarnessId::Claude).state_word,
+                word
+            );
+        }
+    }
+
     #[test]
     fn cold_card_shows_the_paused_line_from_the_latest_list() {
         let mut card = CardReads::default();
@@ -150,11 +260,64 @@ pub struct AgentDetails {
     serial: u64,
 }
 
+pub struct DetailText {
+    pub command: Option<String>,
+    pub prompt: Option<String>,
+    pub ending: Option<String>,
+    pub earlier: Option<String>,
+    pub steps: Vec<StepText>,
+}
+
+pub struct StepText {
+    pub name: String,
+    pub target: Option<String>,
+    pub status: &'static str,
+    pub label: String,
+}
+
+impl From<&ThreadAgentReply> for DetailText {
+    fn from(reply: &ThreadAgentReply) -> Self {
+        let escape = display_text::escape;
+        let skip = reply.steps.len().saturating_sub(5);
+        Self {
+            command: (reply.agent.kind == AgentKind::Command).then(|| escape(&reply.agent.task)),
+            prompt: reply.prompt.as_deref().map(escape),
+            ending: reply
+                .result
+                .as_deref()
+                .or(reply.agent.note.as_deref())
+                .map(escape),
+            earlier: (skip > 0)
+                .then(|| format!("{skip} earlier step{}", if skip == 1 { "" } else { "s" })),
+            steps: reply
+                .steps
+                .iter()
+                .map(|s| {
+                    let name = escape(&s.name);
+                    let target = s.target.as_deref().map(escape);
+                    let status = s.status.label();
+                    let label = match &target {
+                        Some(target) => format!("{name} {target}, {status}"),
+                        None => format!("{name}, {status}"),
+                    };
+                    StepText {
+                        name,
+                        target,
+                        status,
+                        label,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
 pub struct OpenDetail {
     serial: u64,
-    requested: Agent,
+    requested: Option<Agent>,
     pending: bool,
     pub reply: Option<ThreadAgentReply>,
+    pub text: Option<DetailText>,
     pub earlier: bool,
     pub error: Option<String>,
 }
@@ -178,22 +341,34 @@ impl AgentDetails {
             .entry(agent.id.clone())
             .or_insert_with(|| OpenDetail {
                 serial: self.serial,
-                requested: agent.clone(),
+                requested: None,
                 pending: false,
                 reply: None,
+                text: None,
                 earlier: false,
                 error: None,
             });
-        detail.requested = agent.clone();
+        detail.requested = Some(agent.clone());
         detail.serial = self.serial;
         detail.pending = true;
         detail.error = None;
         self.serial
     }
+    pub fn pause(&mut self) {
+        for detail in self.reads.values_mut().filter(|d| d.pending) {
+            detail.pending = false;
+            detail.requested = None;
+        }
+    }
     pub fn changed(&self, store: &AgentStore) -> Vec<String> {
         self.reads
             .iter()
-            .filter(|(id, d)| !d.pending && store.get(id).is_some_and(|a| a != &d.requested))
+            .filter(|(id, d)| {
+                !d.pending
+                    && store
+                        .get(id)
+                        .is_some_and(|a| Some(a) != d.requested.as_ref())
+            })
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -212,7 +387,10 @@ impl AgentDetails {
         };
         detail.pending = false;
         match result {
-            Ok(reply) if reply.agent.id == id => detail.reply = Some(reply),
+            Ok(reply) if reply.agent.id == id => {
+                detail.text = Some((&reply).into());
+                detail.reply = Some(reply);
+            }
             Ok(_) => detail.error = Some("Host returned a different agent.".into()),
             Err(error) => detail.error = Some(error),
         }
@@ -224,6 +402,21 @@ impl AgentDetails {
 mod detail_tests {
     use super::*;
     use crate::agents::tests::agent;
+    #[test]
+    fn pausing_retires_inflight_details_and_resumes_even_without_a_new_report() {
+        let a = agent("a", "run", AgentState::Running);
+        let mut store = AgentStore::default();
+        store.apply(vec![a.clone()], false);
+        let mut details = AgentDetails::default();
+        let stale = details.begin(&a);
+        details.pause();
+        assert_eq!(details.changed(&store), ["a"]);
+        let current = details.begin(&a);
+        assert!(!details.complete("a", stale, Err("old".into())));
+        assert!(details.complete("a", current, Err("current".into())));
+        assert!(details.changed(&store).is_empty());
+    }
+
     #[test]
     fn a_reply_from_a_closed_disclosure_cannot_fill_a_reopened_one() {
         let a = agent("a", "run", AgentState::Running);
