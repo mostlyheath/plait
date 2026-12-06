@@ -13,7 +13,9 @@ try {
     await cp(join(root, 'runtime', name), join(runtime, name), { recursive: true, verbatimSymlinks: true });
   }
   const fixture = await installedFixture(runtime, base);
-  const result = spawnSync(process.execPath, ['--test', 'test/host-unicode.test.ts'], {
+  // thread-agents starts a host on a fixture scenario that loads test support, which the
+  // installed copy of the fixture must find from outside runtime/test.
+  const result = spawnSync(process.execPath, ['--test', 'test/host-unicode.test.ts', 'test/thread-agents.test.ts'], {
     cwd: join(root, 'runtime'), stdio: 'inherit',
     env: { ...process.env, PLAIT_TEST_RUNTIME: fixture,
       PLAIT_HOST_BINARY: resolve(process.env.PLAIT_HOST_BINARY ?? join(root, 'target/debug/plait-host')) },
