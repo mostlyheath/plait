@@ -214,6 +214,11 @@ impl Plait {
                 plait_client::folding::DisplayRow::Slot(slot) => {
                     transcript::resolve(s, *slot).and_then(Key::row)
                 }
+                plait_client::folding::DisplayRow::Agent { .. } => {
+                    let layout = &self.workspace.live_layout;
+                    let top = self.workspace.live_scroll.logical_scroll_top().item_ix;
+                    transcript::resolve(s, layout.slots[layout.raw_index(top)]).and_then(Key::row)
+                }
                 plait_client::folding::DisplayRow::FoldedTurn { id, .. } => {
                     Some(Key::Message(id.clone()))
                 }
@@ -315,6 +320,9 @@ impl Plait {
                 this.conversation_rows_changed(cx);
                 this.restore_ready_bookmarks(cx);
                 this.restore_tab_image(window, cx);
+                if let Some(id) = this.workspace.agents.reveal.clone() {
+                    this.reveal_agent(&id, cx);
+                }
                 if this.workspace.tab == super::Workspace::Conversation
                     && !this.settings_open
                     && window.is_window_active()
@@ -627,7 +635,8 @@ impl Plait {
                             Some(transcript::Row::Reasoning(m)) if m.id == id
                         )
                     }
-                    plait_client::folding::DisplayRow::FoldedTurn { .. } => false,
+                    plait_client::folding::DisplayRow::Agent { .. }
+                    | plait_client::folding::DisplayRow::FoldedTurn { .. } => false,
                 })
         {
             self.workspace.live_scroll.remeasure_items(index..index + 1);

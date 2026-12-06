@@ -635,6 +635,36 @@ pub fn run() -> Vec<Row> {
         let _ = std::fs::remove_dir_all(&scratch);
         return rows;
     }
+    {
+        let repo = fixture_repository(&scratch.join("agents"));
+        let mut scene = agents::Scene::new(&repo, None, 1380., 860.);
+        scene.many(1);
+        scene.h.update(|p, _, cx| {
+            let template = p.host.connection.threads()[0].clone();
+            let threads = (0..20)
+                .map(|i| {
+                    let mut thread = template.clone();
+                    if i != 0 {
+                        thread.id = format!("benchmark-{i}");
+                    }
+                    thread
+                })
+                .collect();
+            p.host.connection.set_threads(threads);
+            p.rebuild_projects(cx);
+        });
+        rows.push(
+            scene
+                .h
+                .steady("sidebar: twenty threads with running agents"),
+        );
+        scene.many(30);
+        rows.push(scene.h.steady("conversation: thirty agent rows"));
+    }
+    if std::env::var_os("PLAIT_BENCH_AGENTS_ONLY").is_some() {
+        std::fs::remove_dir_all(scratch).unwrap();
+        return rows;
+    }
     baseline(&scratch, &mut rows);
     {
         let repo = fixture_repository(&scratch.join("worktrees"));

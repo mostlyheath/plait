@@ -129,6 +129,9 @@ Control-local bindings defined in `crates/plait/src/ui/palette.rs`:
 
 | Key | Action |
 | --- | --- |
+| Right / Left | Open or close the agent list on a focused thread card |
+| Return / Space | Open the focused turn’s agent list |
+| Up / Down, Return, Escape | Move through the open agent list, show the selected agent, or dismiss the list |
 | Up / Down | Move focus between sidebar project labels, thread cards, and drafts, scrolling them into view |
 | Tab / Shift-Tab | Move through sidebar controls, including project and thread menus |
 | Enter / Space | Activate the focused project, thread, draft, or menu |

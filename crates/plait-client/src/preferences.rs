@@ -204,9 +204,9 @@ pub struct Preferences {
     pub ask_before_actions: bool,
     /// Hide the card above the composer listing the files a thread changed.
     pub hide_changed_files: bool,
-    /// Expand the agent list on an opened sidebar card on this device.
+    /// Open sidebar agent lists, keyed by machine and thread on this device.
     #[serde(deserialize_with = "lenient")]
-    pub agent_list_open: bool,
+    pub agent_list_open: std::collections::BTreeSet<String>,
     /// Archive a thread from its shortcut without asking first.
     pub skip_archive_confirmation: bool,
     /// Widths dragged on this desktop, in points. `None` keeps the default;
@@ -600,6 +600,7 @@ pub fn merge_startup(loaded: Preferences, edited: &Preferences) -> Result<Prefer
             (_, _, edited) => edited,
         }
     }
+    let agent_cards = loaded.agent_list_open.clone();
     let opened = loaded.navigation.opened.clone();
     let encode = |preferences: &Preferences| {
         serde_json::to_value(preferences).map_err(|_| "Cannot merge saved preferences.".to_owned())
@@ -611,6 +612,7 @@ pub fn merge_startup(loaded: Preferences, edited: &Preferences) -> Result<Prefer
     );
     let mut preferences: Preferences =
         serde_json::from_value(value).map_err(|_| "Cannot merge saved preferences.".to_owned())?;
+    preferences.agent_list_open.extend(agent_cards);
     for checkout in opened {
         if !preferences.navigation.hidden.contains(&checkout) {
             preferences.navigation.open(&checkout);
@@ -779,13 +781,28 @@ mod tests {
     fn agent_list_defaults_closed_and_round_trips_per_device() {
         let dir = plait_test_support::directory();
         let path = dir.path().join("preferences.json");
-        fs::write(&path, "{}").unwrap();
+        for legacy in [
+            r#"{}"#,
+            r#"{"agent_list_open":true}"#,
+            r#"{"agent_list_open":"future"}"#,
+        ] {
+            fs::write(&path, legacy).unwrap();
+            assert!(load(&path).unwrap().agent_list_open.is_empty());
+        }
         let mut prefs = load(&path).unwrap();
-        assert!(!prefs.agent_list_open);
+        prefs.agent_list_open.insert("other/t".into());
         for open in [true, false] {
-            prefs.agent_list_open = open;
+            if open {
+                prefs.agent_list_open.insert("local/t".into());
+            } else {
+                prefs.agent_list_open.remove("local/t");
+            }
             save(&path, &prefs).unwrap();
-            assert_eq!(load(&path).unwrap().agent_list_open, open);
+            assert!(load(&path).unwrap().agent_list_open.contains("other/t"));
+            assert_eq!(
+                load(&path).unwrap().agent_list_open.contains("local/t"),
+                open
+            );
         }
     }
 

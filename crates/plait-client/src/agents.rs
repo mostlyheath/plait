@@ -3,6 +3,9 @@
 //! No GPUI, no colours, and no sizes live here. Only fields the host reported
 //! are presented; states, models, and elapsed times are never inferred.
 
+mod reads;
+pub use reads::{AgentDetails, CardRead, CardReads, OpenDetail};
+
 use crate::{
     display_text,
     host::{
@@ -586,6 +589,7 @@ pub fn card_count(summary: &ThreadAgents) -> Option<String> {
 /// One compact line drawn under an opened sidebar thread card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardLine {
+    pub depth: usize,
     pub id: String,
     pub kind: AgentKind,
     pub mark: AgentMark,
@@ -599,6 +603,7 @@ impl CardLine {
     pub fn from_agent(agent: &Agent, thread_harness: HarnessId) -> Self {
         let row = AgentRow::new(agent, thread_harness);
         Self {
+            depth: 0,
             id: row.id,
             kind: row.kind,
             mark: row.mark,
@@ -685,13 +690,17 @@ impl OpenedCard {
 
     /// Merge rows for the latest run, earlier running agents, and retained lines.
     pub fn update(&mut self, incoming: &[Agent], latest_run: &str, dropped: u64) {
+        self.update_lines(incoming, Some(latest_run), dropped);
+    }
+
+    fn update_lines(&mut self, incoming: &[Agent], latest_run: Option<&str>, dropped: u64) {
         if !self.open {
             return;
         }
-        let rows = incoming.iter().filter(|agent| {
-            agent.run == latest_run
-                || agent.state.is_running()
-                || self.agents.get(&agent.id).is_some()
+        let rows = incoming.iter().filter(|a| {
+            latest_run.is_none_or(|run| a.run == run)
+                || a.state.is_running()
+                || self.agents.get(&a.id).is_some()
         });
         self.agents.merge(rows.cloned().collect());
         for agent in incoming {
@@ -722,7 +731,11 @@ impl OpenedCard {
                     .map(|agent| agent.id.clone()),
             );
         }
-        self.update(&reply.agents, latest_run, reply.dropped);
+        // An unselected thread can have no loaded turn or ended row to name
+        // its latest run. The host has already scoped a latest-list reply.
+        let known_run =
+            (scope != ReplyScope::Latest || !latest_run.is_empty()).then_some(latest_run);
+        self.update_lines(&reply.agents, known_run, reply.dropped);
     }
 
     /// Retained starting, running, or paused lines omitted from the latest list, in card order.
@@ -748,12 +761,14 @@ impl OpenedCard {
         if !self.open {
             return CardLines::default();
         }
-        let lines = self
-            .agents
-            .agents()
-            .iter()
-            .take(CARD_LINE_LIMIT)
-            .map(|agent| CardLine::from_agent(agent, thread_harness))
+        let visible = &self.agents.agents()[..self.agents.len().min(CARD_LINE_LIMIT)];
+        let lines = order_agents(visible)
+            .into_iter()
+            .filter_map(|placed| {
+                let mut line = CardLine::from_agent(self.agents.get(&placed.id)?, thread_harness);
+                line.depth = placed.depth;
+                Some(line)
+            })
             .collect();
         let hidden = self.agents.len().saturating_sub(CARD_LINE_LIMIT) as u64;
         let more = hidden.saturating_add(self.dropped);

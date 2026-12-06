@@ -1195,21 +1195,33 @@ impl Plait {
         let Some(snapshot) = self.conversation_snapshot() else {
             return div().into_any_element();
         };
-        let slot = match self.workspace.live_layout.rows.get(index) {
+        let layout = &self.workspace.live_layout;
+        let mut agent = None;
+        let slot = match layout.rows.get(index) {
+            Some(DisplayRow::Agent { agent: placed, .. }) => {
+                agent = Some(placed);
+                layout.slots[layout.raw_index(index)]
+            }
             Some(DisplayRow::Slot(slot)) => *slot,
             Some(DisplayRow::FoldedTurn {
                 id,
                 request_message,
                 closing_slot,
             }) => {
-                return self.folded_turn_row(
-                    index,
-                    snapshot,
-                    id,
-                    *request_message,
-                    *closing_slot,
-                    cx,
-                );
+                let folded =
+                    self.folded_turn_row(index, snapshot, id, *request_message, *closing_slot, cx);
+                return if layout.agent_turn_ends.contains_key(&index) {
+                    column()
+                        .child(folded)
+                        .child(
+                            div()
+                                .px(px(CONVERSATION_PADDING))
+                                .children(self.background_agent_line(id, cx)),
+                        )
+                        .into_any_element()
+                } else {
+                    folded
+                };
             }
             None => return div().into_any_element(),
         };
@@ -1227,12 +1239,29 @@ impl Plait {
         };
         // Requests stand clear of the previous turn. Replies and streaming
         // text use the same spacing, so completion does not move the author.
-        let request = matches!(row, Row::Message(message) if message.role == MessageRole::User);
-        let recorded = history::records::closing_key(row)
-            .and_then(|key| self.workspace.turn_records.lines.rows.get(&key))
-            .filter(|_| self.host.protocol() >= 5);
-        let (content, top, bottom) = if open == Some(false) {
+        let request = agent.is_none()
+            && matches!(row, Row::Message(message) if message.role == MessageRole::User);
+        let recorded = (!matches!(
+            layout.rows[index],
+            DisplayRow::Agent {
+                closing_slot: None,
+                ..
+            }
+        ))
+        .then(|| history::records::closing_key(row))
+        .flatten()
+        .and_then(|key| self.workspace.turn_records.lines.rows.get(&key))
+        .filter(|_| self.host.protocol() >= 5);
+        let group_key = layout.agent_folded.get(&index);
+        let group_closed = group_key.is_some_and(|key| !self.group_open(key));
+        let group = layout.agent_groups.get(&index);
+        if group_closed && group.is_none() && recorded.is_none() && disclosure.is_none() {
+            return div().into_any_element();
+        }
+        let (content, top, bottom) = if open == Some(false) || group_closed {
             (div().into_any_element(), 6., 3.)
+        } else if let Some(agent) = agent {
+            (self.agent_call(&agent.id, agent.depth, cx), 0., 0.)
         } else {
             match row {
                 Row::Message(message) if request => {
@@ -1250,10 +1279,36 @@ impl Plait {
                 },
             }
         };
+        let content = if let Some(group) = group.filter(|_| open != Some(false)) {
+            let key = group.key.clone();
+            let label = format!(
+                "{} earlier step{}",
+                group.count,
+                if group.count == 1 { "" } else { "s" }
+            );
+            column()
+                .items_start()
+                .child(
+                    button(
+                        (
+                            ElementId::from("agent-work"),
+                            SharedString::from(key.clone()),
+                        ),
+                        label,
+                    )
+                    .aria_expanded(!group_closed)
+                    .on_activate(cx, move |this, _, cx| this.toggle_tool_group(&key, cx)),
+                )
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
         let bubble = self.preferences.value.turns == Turns::Bubbles;
         let (top, bottom) = match self.preferences.value.turns {
             Turns::Line => (top, bottom),
             Turns::Bubbles if request => (22., 0.),
+            Turns::Bubbles if agent.is_some() => (0., 0.),
             Turns::Bubbles
                 if matches!(
                     slot,
@@ -1339,7 +1394,14 @@ impl Plait {
                                 ))
                                 .child(self.record_line(line, false, cx)),
                         )
-                    }),
+                    })
+                    .when_some(
+                        layout
+                            .agent_turn_ends
+                            .get(&index)
+                            .filter(|r| self.current_agent_run() != Some(r.as_str())),
+                        |el, run| el.children(self.background_agent_line(run, cx)),
+                    ),
             )
             .into_any_element()
     }
@@ -1837,9 +1899,19 @@ Tone::Filled,
                 div().into_any_element()
             });
         if let Some(snapshot) = &snapshot {
+            let run = self.current_agent_run();
+            let words = run.and_then(|run| self.agent_words(run));
             let state = self
                 .preparation_label()
                 .map(|label| (label.to_owned(), false))
+                .or_else(|| {
+                    words
+                        .clone()
+                        .filter(|_| {
+                            snapshot.status == ThreadStatus::Running && snapshot.retry.is_none()
+                        })
+                        .map(|words| (words, false))
+                })
                 .or_else(|| history::run_state(snapshot, self.workspace.history.now));
             // The turn line runs from the rows to the state's node. It is
             // broken while the rows on screen stop short of the latest turn:
@@ -1913,6 +1985,7 @@ Tone::Filled,
                 // The line is as tall as the closing line that replaces it, so a
                 // turn ending does not move what is below or above it.
                 let center = LEAD + CLOSING_LINE / 2.;
+                let control_run = run.filter(|_| snapshot.status.busy() || words.is_none());
                 let record = self.latest_record().map(|(id, summary)| {
                     (
                         format!("{state} · {}", summary.label()),
@@ -1991,7 +2064,10 @@ Tone::Filled,
                             // The approval card below says it is waiting. The node and
                             // the line's height stay, so the card moves nothing; the
                             // words stay in the row's accessible name.
-                            .when(!said_by_card, |el| {
+                            .when_some(control_run, |el, run| {
+                                el.child(self.agent_list_control("turn-agents", run, &state, cx))
+                            })
+                            .when(!said_by_card && control_run.is_none(), |el| {
                                 el.child(
                                     div()
                                         .min_w_0()
@@ -2016,6 +2092,16 @@ Tone::Filled,
                                 .children(parts)
                             }),
                     ),
+                );
+            }
+            if !snapshot.status.busy()
+                && let Some(run) = run
+                && words.is_some()
+            {
+                main = main.child(
+                    div()
+                        .px(px(CONVERSATION_PADDING))
+                        .children(self.background_agent_line(run, cx)),
                 );
             }
             if self.workspace.history.enabled

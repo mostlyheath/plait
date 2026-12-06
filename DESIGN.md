@@ -3202,6 +3202,15 @@ cards.
   one on the card, beside any a tool call has; a closed card never grows by itself; and a host without the report
   draws nothing new.
 
+**Built.**
+
+- Each reported agent has a 26-point conversation row that opens to its
+  reported detail. Nested agents sit under their parent and running agents
+  stay visible through the earlier-steps fold.
+- The turn state and the header’s Working pill open the agent list. A
+  thread card’s count opens up to six lines and an overflow count. The
+  desktop remembers the open cards for each machine on this device.
+
 ### 60. The Agents tab
 
 Views: Panel.

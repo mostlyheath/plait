@@ -4,6 +4,9 @@
 //! transcript slots into turns, builds the virtualized display row list, and
 //! diffs two display layouts into incremental list splices and remeasures.
 
+mod agent_rows;
+pub use agent_rows::AgentGroup;
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -281,6 +284,10 @@ fn latest_turn_state(snapshot: &Snapshot) -> TurnState {
 /// One row in the virtualized conversation list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DisplayRow {
+    Agent {
+        agent: crate::agents::PlacedAgent,
+        closing_slot: Option<Slot>,
+    },
     /// An unfolded transcript slot.
     Slot(Slot),
     /// A folded earlier turn: draws as its request disclosure row and its closing line.
@@ -313,7 +320,14 @@ impl WorkFold {
         find: Option<&str>,
         opened: &HashSet<String>,
     ) -> Option<Self> {
-        if !turn.complete_finished_run || slots.len() < 3 {
+        let has_trailing_agents = snapshot
+            .agents
+            .iter()
+            .any(|a| a.run == turn.id && a.call.is_none());
+        if !turn.complete_finished_run
+            || slots.len() < 2
+            || slots.len() == 2 && !has_trailing_agents
+        {
             return None;
         }
         let Slot::Message(last) = *slots.last()? else {
@@ -362,6 +376,11 @@ impl WorkFold {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     pub rows: Vec<DisplayRow>,
+    pub row_of_agent: HashMap<String, usize>,
+    pub agent_turn_ends: HashMap<usize, String>,
+    pub agent_work: HashSet<usize>,
+    pub agent_groups: HashMap<usize, AgentGroup>,
+    pub agent_folded: HashMap<usize, String>,
     pub work: Arc<[WorkFold]>,
     pub slots: Vec<Slot>,
     pub raw_index_by_key: HashMap<String, usize>,
@@ -448,6 +467,7 @@ pub fn build_layout(
         row_of_message: HashMap::with_capacity(snapshot.messages.len()),
         row_of_tool: HashMap::with_capacity(snapshot.tools.len()),
         raw_index_of_row: Vec::with_capacity(slots.len()),
+        ..Default::default()
     };
 
     for turn in &turns {
@@ -541,11 +561,13 @@ enum RowKey<'a> {
     LiveReasoning,
     Tool(&'a str),
     FoldedTurn(&'a str),
+    Agent(&'a str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Resolved<'a> {
     Slot(Row<'a>),
+    Agent(&'a str, usize, Option<Slot>),
     FoldedTurn {
         id: &'a str,
         request_text: &'a str,
@@ -558,6 +580,7 @@ impl<'a> Resolved<'a> {
     fn key(self) -> RowKey<'a> {
         match self {
             Self::Slot(row) => slot_key(row),
+            Self::Agent(id, ..) => RowKey::Agent(id),
             Self::FoldedTurn { id, .. } => RowKey::FoldedTurn(id),
         }
     }
@@ -576,6 +599,10 @@ fn slot_key(row: Row<'_>) -> RowKey<'_> {
 fn resolve_display<'a>(snapshot: &'a Snapshot, row: &'a DisplayRow) -> Option<Resolved<'a>> {
     match row {
         DisplayRow::Slot(slot) => transcript::resolve(snapshot, *slot).map(Resolved::Slot),
+        DisplayRow::Agent {
+            agent,
+            closing_slot,
+        } => Some(Resolved::Agent(&agent.id, agent.depth, *closing_slot)),
         DisplayRow::FoldedTurn {
             id,
             request_message,

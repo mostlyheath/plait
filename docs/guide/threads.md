@@ -111,6 +111,19 @@ During a run:
 - Earlier finished turns fold to their request line (with age) and closing line. Click a folded request or press `Enter` / `Space` to open it for the life of the tab; the latest turn, active or failed/stopped turns, and the current Find match stay open. Toggle this in **Settings → Appearance → Advanced → Fold earlier turns**.
 - Press `Cmd-K` for the command palette (threads, commands with shortcuts, and "New thread with" signed-in models).
 
+### Agents started by Claude Code
+
+When the host reports an agent or a background command, its conversation
+row opens to the work the harness reported. Select the turn’s state line
+to list its agents. Selecting a list entry opens its loaded conversation
+row. The Working control in the header opens the same list while you are
+reading further back.
+
+The count on a thread card opens up to six agent lines. Plait remembers
+which cards you opened on this device. A hollow dot with “No end was
+reported” in its hover text means the harness did not report how the
+agent ended.
+
 ## Busy projects and the queue
 
 Only one thread writes a checkout at a time. Sending a new draft in a busy project opens **Project busy**:

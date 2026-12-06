@@ -13,6 +13,7 @@ thread_local! {
     /// with different themes do not see each other's colors.
     static CURRENT: std::cell::Cell<&'static Palette> =
         const { std::cell::Cell::new(&plait_client::theme::DEFAULT_DARK) };
+    static HINT_COLORS: std::cell::RefCell<std::collections::HashMap<u32,u32>> = Default::default();
 }
 
 /// Under a window modal, assistive actions reach only the modal and what
@@ -78,6 +79,15 @@ pub fn colors() -> &'static Palette {
     CURRENT.with(std::cell::Cell::get)
 }
 
+/// Contrast depends only on the theme and surface, even while rows are changing.
+pub fn hint_on(surface: u32) -> u32 {
+    HINT_COLORS.with_borrow_mut(|cache| {
+        *cache
+            .entry(surface)
+            .or_insert_with(|| colors().hint_on(surface))
+    })
+}
+
 /// Draw with `palette` from now on. False when it is already in use.
 pub fn set_colors(palette: &Palette) -> bool {
     if colors() == palette {
@@ -86,6 +96,7 @@ pub fn set_colors(palette: &Palette) -> bool {
     // A few hundred bytes per switch, kept so `colors()` can hand out a
     // plain reference without locking.
     CURRENT.with(|current| current.set(Box::leak(Box::new(*palette))));
+    HINT_COLORS.with_borrow_mut(|cache| cache.clear());
     true
 }
 

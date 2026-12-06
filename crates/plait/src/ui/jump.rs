@@ -142,6 +142,7 @@ impl Plait {
                 if edited.show_reasoning_traces != this.preferences.value.show_reasoning_traces {
                     this.conversation_changed(window, cx);
                 }
+                this.sync_agent_cards(cx);
                 this.reconcile_live_folding();
                 this.remeasure_conversation();
                 // Settings opened before this read shows the default font.

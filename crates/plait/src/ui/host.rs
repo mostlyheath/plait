@@ -606,6 +606,7 @@ impl Plait {
                                             || old.records_revision != new.records_revision
                                     })
                                 });
+                                this.refresh_agent_details(cx);
                                 this.turn_records_snapshot(window, cx);
                                 if review_changed {
                                     this.refresh_cleanup(cx);
@@ -687,7 +688,7 @@ impl Plait {
             .active()
             .and_then(|id| self.tabs.model.get(id))
             .map_or(&unknown, |tab| tab.session().outcomes());
-        plait_client::folding::build_layout(
+        let mut layout = plait_client::folding::build_layout(
             snapshot,
             live_end,
             &self.workspace.turn_records.data,
@@ -695,7 +696,13 @@ impl Plait {
             find_match_message.as_deref(),
             self.preferences.value.fold_earlier_turns(),
             outcomes,
-        )
+        );
+        if self.host.connection.has_thread_agents
+            && let Some(store) = self.host.connection.agents(&snapshot.id)
+        {
+            layout.place_agents(snapshot, store);
+        }
+        layout
     }
 
     /// Re-apply folding rules to the snapshot already on screen without
@@ -817,6 +824,14 @@ impl Plait {
                     next.is_some_and(|snapshot| snapshot.tools.iter().any(|tool| tool.id == *id))
                 });
             }
+        }
+        if self.workspace.live_layout.agent_folded != next_layout.agent_folded
+            || self.workspace.live_layout.agent_groups != next_layout.agent_groups
+            || self.workspace.live_layout.agent_turn_ends != next_layout.agent_turn_ends
+        {
+            self.workspace
+                .live_scroll
+                .remeasure_items(0..next_layout.len());
         }
         // Cached once per snapshot or fold change; rendering resolves visible rows by position.
         self.workspace.live_layout = next_layout;

@@ -414,6 +414,36 @@ impl HostState {
         true
     }
 
+    /// A latest-list read fills holes in a truncated watch. A watch update that
+    /// arrived during the read owns the live fields of every row it supplied.
+    pub fn fill_missing_agents(
+        &mut self,
+        epoch: u64,
+        watch: u64,
+        thread: &str,
+        reply: crate::host::agents::ThreadAgentsReply,
+    ) -> bool {
+        if !self.connection.has_thread_agents || !self.accepts_watch(epoch, watch, thread) {
+            return false;
+        }
+        let Some(store) = self.connection.agent_stores.get_mut(thread) else {
+            return false;
+        };
+        if store
+            .summary
+            .is_some_and(|counts| counts.revision > reply.revision)
+        {
+            return false;
+        }
+        let rows = reply
+            .agents
+            .into_iter()
+            .map(|row| store.get(&row.id).cloned().unwrap_or(row))
+            .collect();
+        store.merge(rows);
+        true
+    }
+
     pub fn apply_history_agents(
         &mut self,
         epoch: u64,
@@ -920,12 +950,35 @@ mod tests {
         );
         assert_eq!(store.get("live").unwrap().state, AgentState::Completed);
 
+        let list = |revision| crate::host::agents::ThreadAgentsReply {
+            schema: 1,
+            revision,
+            agents: vec![
+                agent("listed", "run", AgentState::Paused),
+                agent("live", "run", AgentState::Running),
+            ],
+            before: None,
+            dropped: 0,
+        };
+        assert!(!state.fill_missing_agents(0, epoch, "a", list(7)));
+        assert!(state.fill_missing_agents(0, epoch, "a", list(8)));
+        assert_eq!(
+            state
+                .connection
+                .agents("a")
+                .unwrap()
+                .get("live")
+                .unwrap()
+                .state,
+            AgentState::Completed
+        );
         let new_epoch = state.select(Some("b".into()));
+        assert!(!state.fill_missing_agents(0, epoch, "a", list(9)));
         state.apply_history_agents(0, epoch, "b", batch);
         assert!(!state.apply_snapshot(0, epoch, snapshot("b")));
         assert!(state.connection.agents("b").is_none());
         assert!(state.apply_snapshot(0, new_epoch, snapshot("b")));
-        assert_eq!(state.connection.agents("a").unwrap().len(), 2);
+        assert_eq!(state.connection.agents("a").unwrap().len(), 3);
         assert!(state.connection.agents("b").unwrap().is_empty());
         state.reconnect();
         assert!(state.connection.agents("a").is_none());

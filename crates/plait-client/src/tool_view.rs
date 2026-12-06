@@ -13,7 +13,7 @@ use crate::{
 use std::collections::HashMap;
 
 /// Opening a group reveals its older calls without moving the newest into it.
-const VISIBLE_CALLS: usize = 5;
+pub(crate) const VISIBLE_CALLS: usize = 5;
 /// Lines of a file shown for `read`.
 const PREVIEW_LINES: usize = 12;
 /// UTF-16 units of each tool string that the host keeps, from its end.

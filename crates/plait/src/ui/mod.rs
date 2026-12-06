@@ -1,6 +1,7 @@
 pub(crate) mod a11y;
 mod actions;
 mod admission;
+mod agents;
 mod anchors;
 mod appearance;
 mod automation_form;
@@ -176,6 +177,7 @@ pub struct Plait {
     host_client: plait_client::host::Client,
     host_local: bool,
     navigation: navigation::Navigation,
+    agent_cards: agents::Cards,
     automation_timer: Option<Task<()>>,
     automations: plait_client::automations::AutomationsState,
     automation_form: Option<automation_form::AutomationForm>,
@@ -429,6 +431,7 @@ impl Plait {
             host_client,
             host_local: true,
             navigation: navigation::Navigation::new(),
+            agent_cards: Default::default(),
             automation_timer: None,
             automations: Default::default(),
             automation_form: None,
@@ -1213,6 +1216,16 @@ impl Plait {
             .when_some(
                 self.header_state().filter(|_| current_thread),
                 |el, (word, tint, mark)| {
+                    if word == "Working"
+                        && let Some(run) = self.current_agent_run()
+                    {
+                        return el.child(self.agent_list_control(
+                            "header-agents",
+                            run,
+                            &self.agent_words(run).unwrap_or_else(|| word.into()),
+                            cx,
+                        ));
+                    }
                     el.child(
                         row()
                             .id("header-state")
@@ -1381,6 +1394,19 @@ impl Plait {
             // The running mark at the end of the conversation says it while that
             // end is on screen; the pill takes over when it is not.
             Working if !self.conversation_end_hidden() => None,
+            Other | FinishedUnread
+                if self.conversation_end_hidden()
+                    && self
+                        .current_agent_run()
+                        .and_then(|run| self.agent_words(run))
+                        .is_some() =>
+            {
+                Some((
+                    "Working",
+                    colors().blue,
+                    dot(colors().blue).into_any_element(),
+                ))
+            }
             Working | Approval | Failed | Interrupted => {
                 let tint = thread_row_colors(state, true).0;
                 let mark = if state == Working && self.host.connection.connected {

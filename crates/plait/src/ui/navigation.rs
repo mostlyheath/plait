@@ -844,6 +844,15 @@ impl Plait {
             self.card_model_name(thread),
             now_ms(),
         );
+        let count = thread
+            .agents
+            .as_ref()
+            .filter(|_| self.host.connection.has_thread_agents && card.word.is_none())
+            .and_then(plait_client::agents::card_count);
+        let count_id = id.clone();
+        let arrow_id = id.clone();
+        let has_agents = self.host.connection.has_thread_agents && thread.agents.is_some();
+        let open_agents = self.card_is_open(&id);
         let palette = colors();
         use nav::ThreadRowState::*;
         let state_color = thread_row_colors(card.state, selected).0;
@@ -948,6 +957,29 @@ impl Plait {
                                 thread.pinned && (!thread_models || card.details.is_none()),
                                 |el| el.child(pin_icon()),
                             )
+                            .when_some(count, |el, count| {
+                                el.child(
+                                    button("agent-count", count.clone())
+                                        .aria_label(format!(
+                                            "{count}, {} agents",
+                                            if open_agents { "hide" } else { "show" }
+                                        ))
+                                        .aria_expanded(open_agents)
+                                        .h(px(16.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .px_1()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(hint_on(if selected {
+                                            palette.selected
+                                        } else {
+                                            palette.rail
+                                        })))
+                                        .on_activate(cx, move |this, _, cx| {
+                                            cx.stop_propagation();
+                                            this.set_agent_card(&count_id, !open_agents, cx);
+                                        }),
+                                )
+                            })
                             .when_some(card.word, |el, word| {
                                 el.child(
                                     tag("thread-status", word, state_color)
@@ -983,6 +1015,21 @@ impl Plait {
                                     el.child(div().flex_shrink_0().font_family(mono()).child(age))
                                 }),
                         )
+                    })
+                    .children(self.card_agent_lines(thread, cx))
+                    .when(has_agents, |el| {
+                        el.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.modifiers != Modifiers::default() {
+                                return;
+                            }
+                            let open = match event.keystroke.key.as_str() {
+                                "right" => true,
+                                "left" => false,
+                                _ => return,
+                            };
+                            this.set_agent_card(&arrow_id, open, cx);
+                            cx.stop_propagation();
+                        }))
                     })
                     .on_activate(cx, move |this, window, cx| {
                         this.close_overview(window, cx);
@@ -1133,6 +1180,19 @@ impl Plait {
             layout.editing = editing.cloned();
         }
         layout.items.clone()
+    }
+
+    pub(super) fn remeasure_agent_card(&self, id: &str) {
+        if let Some(i) = self
+            .navigation
+            .layout
+            .borrow()
+            .items
+            .iter()
+            .position(|(item, _)| matches!(item,RowId::Thread(key) if key == id))
+        {
+            self.navigation.scroll.remeasure_items(i..i + 1);
+        }
     }
 
     fn reveal_tree_item(&self, index: usize) {

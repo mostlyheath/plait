@@ -45,6 +45,7 @@ use std::{
 #[cfg(debug_assertions)]
 mod a11y;
 mod admission;
+mod agents;
 mod automations;
 mod branches;
 mod bubbles;
@@ -926,8 +927,12 @@ impl Harness {
     /// Run layout and paint with the debug accessibility collector active.
     #[cfg(debug_assertions)]
     fn draw_a11y(&mut self) -> super::a11y::A11yFrame {
-        let (_, frame) = super::a11y::collect(|| self.draw());
-        frame
+        // update_window may flush another frame after the explicit draw.
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                super::a11y::collect(|| window.draw(cx).clear(cx)).1
+            })
+            .expect("draw accessibility frame")
     }
 
     /// Draw the scene, which runs layout and paint, and save it when rendering.
@@ -2427,6 +2432,13 @@ fn walk(output: Option<&Path>) {
     let _ = std::fs::remove_dir_all(&scratch);
     let repository = fixture_repository(&scratch);
 
+    for (suffix, w, h) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        agents::walk(&repository, output, suffix, w, h);
+    }
+    if std::env::var_os("PLAIT_SNAPSHOT_AGENTS_ONLY").is_some() {
+        std::fs::remove_dir_all(scratch).unwrap();
+        return;
+    }
     machine_name::walk(output);
     header::walk(output);
     documents::walk(output);

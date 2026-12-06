@@ -491,6 +491,7 @@ fn a_tint_is_chosen_in_settings_and_marks_the_window() {
         capture_both(&mut h, &format!("machines-tints-{suffix}"));
 
         // Choose a swatch for this Mac by pointer from its row menu, then take it away.
+        #[cfg(debug_assertions)]
         let press = |h: &mut Harness, label: &str| {
             let at = h
                 .draw_a11y()
@@ -544,6 +545,7 @@ fn a_tint_is_chosen_in_settings_and_marks_the_window() {
             p.set_machine_tint(id, Some(Tint::Orange), cx);
         });
         capture_both(&mut h, &format!("machine-tint-orange-{suffix}"));
+        #[cfg(debug_assertions)]
         h.draw_a11y()
             .assert_no_duplicates(&format!("machine-tint-{suffix}"));
     }

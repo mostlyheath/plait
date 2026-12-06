@@ -119,6 +119,7 @@ impl Plait {
                     this.admission.queue = queue;
                     this.navigation.loading = false;
                     this.host.connection.set_threads(all);
+                    this.sync_agent_cards(cx);
                     this.apply_thread_activity(true, window, cx);
                     this.reconcile_checkout_waits(window, cx);
                     this.rebuild_projects(cx);
@@ -197,6 +198,7 @@ impl Plait {
                                 if graph_changed {
                                     this.refresh_graph_after_summaries(cx);
                                 }
+                                this.sync_agent_cards(cx);
                                 this.apply_thread_activity(false, window, cx);
                                 this.reconcile_checkout_waits(window, cx);
                                 this.rebuild_projects(cx);
@@ -389,6 +391,7 @@ impl Plait {
     ) -> Result<(), String> {
         // Queue position comes only from the list watch, never from a management snapshot.
         if let Some(index) = self.thread_index(&summary.id) {
+            summary.agents = self.host.connection.threads()[index].agents;
             summary
                 .checkout_queue
                 .clone_from(&self.host.connection.threads()[index].checkout_queue);

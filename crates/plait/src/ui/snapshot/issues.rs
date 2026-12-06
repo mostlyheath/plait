@@ -551,6 +551,7 @@ fn open_from_menu(h: &mut Harness) {
     h.settle();
 }
 
+#[cfg(debug_assertions)]
 fn assert_issues_drawn(h: &mut Harness, case: &str) {
     h.update(|p, _, _| assert!(p.issues_visible(), "{case}: Issues is the active tab"));
     let frame = h.draw_a11y();

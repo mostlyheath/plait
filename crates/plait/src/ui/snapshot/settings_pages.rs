@@ -31,6 +31,7 @@ fn modern_host(h: &mut Harness) {
     });
 }
 
+#[cfg(debug_assertions)]
 fn labels(frame: &super::super::a11y::A11yFrame, role: Role) -> Vec<String> {
     frame
         .nodes
@@ -40,6 +41,7 @@ fn labels(frame: &super::super::a11y::A11yFrame, role: Role) -> Vec<String> {
         .collect()
 }
 
+#[cfg(debug_assertions)]
 fn says(frame: &super::super::a11y::A11yFrame, text: &str) -> bool {
     frame
         .nodes
@@ -48,6 +50,7 @@ fn says(frame: &super::super::a11y::A11yFrame, text: &str) -> bool {
 }
 
 /// Whether a control with this name is drawn, whatever its role.
+#[cfg(debug_assertions)]
 fn has_button(frame: &super::super::a11y::A11yFrame, label: &str) -> bool {
     frame
         .nodes
@@ -55,6 +58,7 @@ fn has_button(frame: &super::super::a11y::A11yFrame, label: &str) -> bool {
         .any(|node| node.label.as_deref() == Some(label))
 }
 
+#[cfg(debug_assertions)]
 fn has_button_starting(frame: &super::super::a11y::A11yFrame, label: &str) -> bool {
     frame
         .nodes
