@@ -3929,7 +3929,7 @@ what is needed to find out what happened:
   including the model `new` chose. Repeating it with `--request-id ID` returns
   the original receipt. One exception: if the checkout was removed or replaced
   in between, a repeated `new` returns `checkout_missing` (code 3), because the
-  host resolves the path before it looks up the request; `plait threads` then
+  host resolves the path before it looks up the request; `plait threads --all` then
   shows whether the thread was made. The command never retries with a fresh ID.
 - `automation run`: the click ID. Repeating with `--click-id ID` returns what
   the host recorded for that click: its claim, `pending` while work is
