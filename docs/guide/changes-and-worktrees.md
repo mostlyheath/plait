@@ -49,7 +49,7 @@ Git operations run on the machine that owns the checkout.
 
 ![The Worktrees tab with four branches, thread states, storage sizes, and the selected checkout's removal details](../images/worktrees.png)
 
-Open a project's **Worktrees** tab from its sidebar menu, **File → Worktrees**, the command palette, or the worktree control in a thread’s message box.
+Open a project's **Worktrees** tab from its sidebar menu, **File → Worktrees**, the command palette, or the **⋯** menu of a thread that runs in a worktree.
 
 - The graph draws the main checkout's branch as the trunk and each worktree as a lane (capped at 300 commits), showing thread state, uncommitted and unpushed counts, commits kept only there, and each lane's size (walks stop at 50,000 entries or 250 ms and show **over** when clipped).
 - Hover over a lane's size to see source against build output, and over the word under the selected lane's name (**Removable**, or why not) to see its counts, its build output, and whether the build cache was warm or cold.

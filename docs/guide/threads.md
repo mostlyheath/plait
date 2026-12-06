@@ -17,6 +17,7 @@ Choose **New thread** to open a draft.
 Right-click a thread or open its **⋯** menu and choose **Pin to** followed by the project name.
 Pins stay at the top of that project in the order you pinned them, even when
 the project is folded. The count shows how many threads the fold hides.
+A pinned thread shows a small pin in place of its age.
 Choose **Unpin**, or press **Cmd-Shift-P** to toggle the open thread’s pin.
 Pins follow the host across windows and Macs. Archiving a thread clears its pin.
 
