@@ -97,6 +97,15 @@ for evidence and limits.
   Editing the rendered page and web previews stay in Sidelit, with an
   **Open in Sidelit** handoff. Rendered Markdown is built. The design and
   host contract are agreed; see [Documents](DOCUMENTS.md).
+- Build the craft lane and the chore lane on new host primitives: a `plait`
+  command and skill, waits (approvals and an agent's questions), anchors,
+  runs with evidence and checks, machine facts and devices, and siblings.
+  Then the chore lane, the craft features (Point and say, Questions in every
+  harness, Takes, Taste), and a hardware and docs extension (Boards, Guides,
+  Numbers, Demo ready) whose features are off by default. The direction,
+  milestones and order were agreed on 2026-12-06; each host contract, the
+  chore lane's look, and writing results back to Linear still need
+  agreement. See [The craft lane and the chore lane](CRAFT.md).
 
 ### Later
 
