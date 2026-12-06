@@ -12,6 +12,7 @@ import { ClaudeAgents } from '../src/claude/agents.ts';
 import { ExternalEntries, transcriptPath } from '../src/external/entries.ts';
 import type { Snapshot } from '../src/protocol.ts';
 import { Runtime } from '../src/runtime.ts';
+import { FULL_BOUND } from '../src/transcript.ts';
 import { fixtureDirectory } from './support/temp.ts';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { delay, exec, request, setup, until } from './support/host.ts';
@@ -151,6 +152,8 @@ test('progress coalesces, checkpoints the latest 20 steps, and recovers a lost r
       { type: 'tool_use', id: `s${i}`, name: 'Read', input: { file_path: `a${i}` } }] } });
     run.progress('parent', i);
   }
+  run.send({ type: 'user', parent_tool_use_id: 'call', message: { content: [
+    { type: 'tool_result', tool_use_id: 's3' }, { type: 'tool_result', tool_use_id: 's4', is_error: true }] } });
   assert.equal((await snapshot()).agents[0].steps, null);
   assert.deepEqual(run.events, [true]);
   await delay(300);
@@ -169,7 +172,7 @@ test('progress coalesces, checkpoints the latest 20 steps, and recovers a lost r
     assert.deepEqual([d.agent.state, d.agent.doing, d.agent.ended_at, d.steps_total], ['unknown', null, null, 22]);
     assert.equal(d.steps.length, 20);
     assert.deepEqual([d.steps[0].target, d.steps.at(-1).target], ['a3', 'a22']);
-    assert.ok(d.steps.every((s: any) => s.status === 'running'), 'recovery keeps the last reported step statuses');
+    assert.deepEqual(d.steps.map((s: any) => s.status), ['done', 'error', ...Array(18).fill('interrupted')]);
     assert.deepEqual(await totals(recovered), { running: 0, commands: 0, revision: 3 });
   } finally { await recovered.close(); }
   const again = reopen();
@@ -179,6 +182,54 @@ test('progress coalesces, checkpoints the latest 20 steps, and recovers a lost r
   assert.equal((await read(detail)).agent.state, 'completed');
   const row = runtime.store.db.prepare('SELECT agent FROM thread_agents WHERE thread=? AND id=?').get(thread_id, agent.id)!;
   assert.equal('doing' in JSON.parse(String(row.agent)), false);
+  run.close();
+});
+
+test('create_thread, stop, configure_thread and stored_thread return snapshots without agent fields', async t => {
+  const { runtime, read, dir } = await saved(t);
+  runtime.startBackground(read);
+  t.mock.method(runtime.claude, 'model', async () => ({ id: 'default', levels: ['off'] }));
+  const run = reporter(runtime);
+  run.start('parent');
+  const requests = [
+    { op: 'create_thread', checkout: dir, provider: 'claude', model_id: 'default', harness: 'claude', request_id: 'create' },
+    { op: 'stop', thread_id }, { op: 'configure_thread', thread_id, mode: 'ask' }, { op: 'stored_thread', thread_id },
+  ];
+  for (const request of requests) {
+    const req = { ...request, protocol_version: 7 };
+    const { thread } = await read(req);
+    assert.ok(!('agents' in thread) && !('agents_truncated' in thread), request.op);
+    for (const include_agents of [true, false]) {
+      assert.equal((await runtime.reply({ ...req, include_agents })).error?.code, 'invalid_request', request.op);
+    }
+  }
+  run.close();
+});
+
+test('an empty latest run still lists unfinished agents from earlier runs', async t => {
+  const { runtime, read } = await saved(t);
+  const run = reporter(runtime);
+  run.start('ended'); run.end('ended');
+  run.start('unfinished');
+  const earlier = await read(page);
+  runtime.store.createRun('empty', thread_id, 'empty', 'claude');
+  assert.deepEqual(await read({ ...page, run: 'latest' }), {
+    schema: 1, agents: [earlier.agents[1]], before: null, revision: earlier.revision + 1, dropped: 0,
+  });
+  run.close();
+});
+
+test('history exposes the latest step only while its agent is running', async t => {
+  const { runtime, read } = await saved(t);
+  const run = reporter(runtime);
+  run.start('parent', { tool_use_id: 'call' });
+  run.progress('parent', 1);
+  for (const [status, state] of [['pending', 'starting'], ['paused', 'paused'], ['running', 'running']]) {
+    run.send({ type: 'system', subtype: 'task_updated', task_id: 'parent', patch: { status } });
+    const { agents: [agent] } = await read({ op: 'history', thread_id, protocol_version: 7, include_agents: true });
+    assert.equal(agent.state, state);
+    assert.deepEqual(agent.doing, state === 'running' ? { name: 'read', target: null } : null);
+  }
   run.close();
 });
 
@@ -210,12 +261,37 @@ test('overflow counts every dropped agent once and snapshot truncation keeps unf
   assert.equal((await read({ ...page, limit: 1 })).dropped, 2);
 });
 
+test('a watch at the snapshot bound preserves the entire negotiated snapshot', async t => {
+  const { runtime, read } = await saved(t);
+  const watch = { op: 'watch', thread_id, protocol_version: 7 };
+  const heavy = runtime.store.get(thread_id);
+  heavy.messages = Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, role: 'assistant', text: 't'.repeat(4000) }));
+  runtime.store.save(heavy);
+  let remaining = FULL_BOUND - Buffer.byteLength(JSON.stringify((await read(watch)).thread));
+  for (const message of heavy.messages) {
+    message.reasoning = 'r'.repeat(Math.min(4096, remaining));
+    remaining -= message.reasoning.length;
+  }
+  runtime.store.save(heavy);
+  const { thread } = await read(watch);
+  assert.equal(Buffer.byteLength(JSON.stringify(thread)), FULL_BOUND);
+  const opted = () => read({ ...watch, include_agents: true });
+  assert.deepEqual((await opted()).thread, { ...thread, agents: [], agents_truncated: false });
+  const run = reporter(runtime);
+  run.start('parent');
+  assert.deepEqual((await opted()).thread, { ...thread, agents: [], agents_truncated: true });
+  run.close();
+});
+
 test('agent families count toward history paging and truncation leaves earlier content readable', async t => {
   const { runtime, read, dir } = await saved(t);
   const entries = new DatabaseSync(transcriptPath(dir, thread_id, 'claude'));
   // The previous writer inserts conversation entries positionally, including after this upgrade.
+  const text = 'Find the missing frames.'.repeat(100);
+  const output = 'Found a dropped frame.'.repeat(100);
   entries.prepare('INSERT INTO entries VALUES(?,?)').run(2, JSON.stringify([{ role: 'assistant', content: [
-    { type: 'toolCall', id: 'second', name: 'Agent', arguments: {} }] }]));
+    { type: 'text', text }, { type: 'toolCall', id: 'second', name: 'Agent', arguments: { prompt: text } }] },
+    { role: 'toolResult', toolCallId: 'second', content: output }]));
   entries.close();
   const history = { op: 'history', thread_id, protocol_version: 7 };
   const before = await read(history);
@@ -232,7 +308,7 @@ test('agent families count toward history paging and truncation leaves earlier c
   }
   assert.deepEqual(await read(history), before);
   const newest = await read({ ...history, include_agents: true });
-  assert.deepEqual(newest.items.map((i: any) => i.id), ['second']);
+  assert.deepEqual(newest.items, before.items.slice(1));
   assert.equal(newest.agents.length, 6 * 64);
   assert.equal(newest.agents_truncated, false);
   const older = await read({ ...history, include_agents: true, before: newest.before });
@@ -254,7 +330,9 @@ test('agent families count toward history paging and truncation leaves earlier c
   const truncated = await read({ ...history, include_agents: true });
   assert.equal(truncated.agents_truncated, true);
   assert.ok(Buffer.byteLength(JSON.stringify(truncated)) < 1048576);
-  assert.equal(truncated.items[0].id, 'second');
+  assert.deepEqual(truncated.items, before.items.slice(1));
+  assert.equal(truncated.items[0].text, text);
+  assert.equal(truncated.items[1].output, output);
   assert.deepEqual(await read(history), before);
 });
 
@@ -275,9 +353,11 @@ test('ClaudeRun persists its report and the loss of its command reporter using c
         { type: 'tool_use', id: 'shell', name: 'Bash', input: { command: 'ls' } }] } };
       yield { type: 'system', subtype: 'task_started', task_id: 'a', task_type: 'local_agent', description: 'Look', prompt: 'Inspect', tool_use_id: 'explore' };
       yield { type: 'system', subtype: 'task_started', task_id: 'b', task_type: 'local_bash', description: 'List', is_backgrounded: true, tool_use_id: 'shell' };
-      yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'explore', content: 'Report' }] },
-        tool_use_result: { status: 'completed', content: [{ type: 'text', text: 'Found it' }] } };
       yield { type: 'system', subtype: 'task_notification', task_id: 'a', status: 'completed', summary: 'Done' };
+      for (const text of ['Found it', 'Duplicate report']) {
+        yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'explore', content: 'Report' }] },
+          tool_use_result: { status: 'completed', content: [{ type: 'text', text }] } };
+      }
       yield { type: 'result', subtype: 'success' };
     },
   })) as unknown as QueryFunction;

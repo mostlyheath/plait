@@ -4,7 +4,7 @@ import type { SQLOutputValue } from 'node:sqlite';
 import type { Agent, AgentChanges, AgentDetail } from './claude/agents.ts';
 import { fail, view, type Protocol, type Snapshot, type Summary } from './protocol.ts';
 import type { Store } from './store.ts';
-import { boundExtras, FULL_BOUND } from './transcript.ts';
+import { FULL_BOUND } from './transcript.ts';
 
 type Row = Record<string, SQLOutputValue>;
 export type OrderedAgent = { order: number; agent: Agent };
@@ -46,20 +46,26 @@ export class ThreadAgents {
       db.exec(`UPDATE thread_agent_totals AS t SET revision=revision+(
           SELECT count(*) FROM thread_agents WHERE thread=t.thread AND ${unfinished})
         WHERE thread IN (SELECT thread FROM thread_agents WHERE ${unfinished});
-        UPDATE thread_agents SET agent=json_set(agent,'$.state','unknown') WHERE ${unfinished};`);
+        UPDATE thread_agents SET agent=json_set(agent,'$.state','unknown'), steps=(
+          SELECT json_group_array(CASE WHEN value ->> 'status' = 'running'
+            THEN json_set(value,'$.status','interrupted') ELSE json(value) END)
+          FROM json_each(thread_agents.steps)
+        ) WHERE ${unfinished};`);
       db.exec('UPDATE thread_agent_totals SET running=0,commands=0 WHERE running!=0 OR commands!=0');
     });
   }
 
   record(thread: string, run: string, notify: (summary: boolean) => void) {
+    this.finish(thread);
     const recorder = new AgentRecorder(this.store, thread, run, notify);
     this.live.set(thread, recorder);
     return recorder;
   }
 
   finish(thread: string) {
-    this.live.get(thread)?.close();
+    const recorder = this.live.get(thread);
     this.live.delete(thread);
+    recorder?.close();
   }
 
   summaries(threads: Summary[]): Summary[] {
@@ -107,17 +113,9 @@ export class ThreadAgents {
   }
 
   snapshot(snapshot: Snapshot, protocol: Protocol, pins: boolean) {
-    const render = (value: Snapshot) => view(value, protocol, pins);
-    let base = render(snapshot);
-    // Negotiated fields (including empty reasoning strings) can cost more than the stored form.
+    const base = view(snapshot, protocol, pins);
     const overhead = bytes({ agents: [], agents_truncated: false }) - 1;
     let size = bytes(base) + overhead;
-    if (size > FULL_BOUND) {
-      const copy = structuredClone(snapshot);
-      boundExtras(copy, value => bytes(render(value)), FULL_BOUND - overhead);
-      base = render(copy);
-      size = bytes(base) + overhead;
-    }
     const thread = snapshot.id;
     const calls = base.tools.map(tool => tool.id);
     // Keep the oldest unfinished first, then the newest ended. The wire order is always recording order.
@@ -142,7 +140,7 @@ export class ThreadAgents {
       SELECT seq,id,agent FROM thread_agents JOIN family USING(id) WHERE thread=? ORDER BY seq`).all(thread, ...calls, thread, thread);
     return rows.map(row => {
       const agent = this.agent(thread, row);
-      return { order: Number(row.seq), agent: agent.state === 'paused' ? { ...agent, doing: null } : agent };
+      return { order: Number(row.seq), agent: agent.state === 'running' ? agent : { ...agent, doing: null } };
     });
   }
 }
@@ -178,7 +176,7 @@ class AgentRecorder {
     this.writes.set(id, setTimeout(() => {
       this.save(this.details.get(id)!);
       this.writes.delete(id);
-    }, 1000));
+    }, 1000).unref());
   }
 
   private publishLater(id: string) {
@@ -188,7 +186,7 @@ class AgentRecorder {
       for (const id of this.pending) this.visible.set(id, this.details.get(id)!.agent);
       if (this.pending.size) this.notify(false);
       this.pending.clear();
-    }, 250);
+    }, 250).unref();
   }
 
   private cancelWrite(id: string) {
@@ -228,6 +226,7 @@ class AgentRecorder {
       for (const agent of links) this.store.db.prepare("UPDATE thread_agents SET agent=json_set(agent,'$.call',?,'$.background',json(?)) WHERE thread=? AND id=?")
         .run(agent.call, JSON.stringify(agent.background), this.thread, agent.id);
       if (dropsChanged) this.saveDropped(totals.dropped);
+      // Claude has one live run per thread. Its process ends and unfinished agents become unknown before the next run.
       if (summary) this.store.db.prepare('UPDATE thread_agent_totals SET running=?,commands=?,revision=revision+? WHERE thread=?')
         .run(totals.running, totals.commands, advances, this.thread);
     });
@@ -251,9 +250,8 @@ class AgentRecorder {
 
   close() {
     clearTimeout(this.timer);
-    for (const id of this.writes.keys()) {
-      this.cancelWrite(id);
-      this.save(this.details.get(id)!);
-    }
+    for (const timer of this.writes.values()) clearTimeout(timer);
+    for (const id of this.writes.keys()) this.save(this.details.get(id)!);
+    this.writes.clear();
   }
 }

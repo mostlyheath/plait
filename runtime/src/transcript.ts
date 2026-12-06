@@ -44,9 +44,9 @@ export function pushMessage(snapshot: Snapshot, message: SnapshotMessage) {
   if (result.clipped) snapshot.truncated = true;
   pruneOrder(snapshot);
 }
-export function boundExtras(snapshot: Snapshot, measure: (value: Snapshot) => number = bytes, limit = FULL_BOUND) {
+function boundExtras(snapshot: Snapshot) {
   // Version 3 additions share what is left of the frame; the oldest reasoning goes first.
-  while (measure(snapshot) > limit) {
+  while (bytes(snapshot) > FULL_BOUND) {
     const message = snapshot.messages.find(item => item.reasoning);
     const queued = snapshot.queued?.find(item => item.text.length);
     if (message?.text) delete message.reasoning;

@@ -105,6 +105,7 @@ export class ClaudeAgents {
   private readonly run: string;
   // Older CLIs omit run_id on every event. Never join an unversioned event to a named run.
   private readonly latest = new Map<string, Task>();
+  private readonly seenRuns = new Map<string, Set<string>>();
   private readonly unnamed = new Map<string, Task>();
   private readonly byCall = new Map<string, Task>();
   private readonly launches = new Map<string, Launch>();
@@ -164,6 +165,7 @@ export class ClaudeAgents {
     for (const tasks of [this.recorded, this.dropped]) for (const task of tasks) this.state(task, 'unknown');
     this.publish();
     this.latest.clear();
+    this.seenRuns.clear();
     this.unnamed.clear();
     this.byCall.clear();
     this.launches.clear();
@@ -288,10 +290,18 @@ export class ClaudeAgents {
     const { task_id: id, run_id: runId } = message;
     const index = runId === undefined ? this.unnamed : this.latest;
     const previous = index.get(id);
-    if (previous && (runId === undefined || runId <= previous.runId!)) return;
     if (typeof id !== 'string' || typeof message.description !== 'string') return;
     if (message.task_type !== 'local_agent' && message.task_type !== 'local_bash') return;
-    if (previous?.callId) this.byCall.delete(previous.callId);
+    if (runId === undefined) {
+      if (previous) return;
+    } else {
+      const seen = this.seenRuns.get(id) ?? new Set<string>();
+      if (seen.has(runId)) return;
+      seen.add(runId);
+      this.seenRuns.set(id, seen);
+    }
+    // A completed agent can still receive its report through its own call.
+    if (previous?.callId && previous.state !== 'completed') this.byCall.delete(previous.callId);
     const kind = message.task_type === 'local_agent' ? 'agent' : 'command';
     const parentTaskId = message.parent_task_id === id ? undefined : message.parent_task_id;
     const task: Task = { kind, state: 'running', runId, harness: null, hasCommand: false, hidden: false,
@@ -436,7 +446,7 @@ export class ClaudeAgents {
     if (name !== 'Bash' && name !== 'Agent' && name !== 'Task') return;
     const task = this.byCall.get(callId);
     if (task && ended(task.state)) return;
-    const launch: Launch = { nested };
+    const launch: Launch = { nested, result: this.launches.get(callId)?.result };
     if (name === 'Bash') {
       launch.bash = {};
       if (typeof input.command === 'string') {
@@ -451,8 +461,9 @@ export class ClaudeAgents {
   private report(callId: string, output: unknown) {
     const task = this.byCall.get(callId);
     const launch = this.launches.get(callId);
-    if (task && (task.kind !== 'agent' || ended(task.state) || !task.detail)) return;
-    if (!task && (!launch || this.overflowed)) return;
+    if (task && (task.kind !== 'agent' || !task.detail || task.detail.result !== null)) return;
+    if (task && ended(task.state) && task.state !== 'completed') return;
+    if (!task && (!launch || launch.result !== undefined || this.overflowed)) return;
     if (!object(output) || output.status !== 'completed' || !Array.isArray(output.content)) return;
     const text = output.content.filter(block => block?.type === 'text' && typeof block.text === 'string');
     if (!text.length) return;

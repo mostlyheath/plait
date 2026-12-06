@@ -1547,25 +1547,25 @@ export class Runtime {
     const entries = await this.gate(id, async () => new ExternalEntries(transcriptPath(this.directory, id, 'claude')));
     session.external = { harness: 'claude', supportsSteer: this.claude.supportsSteer, entries, close() { this.run?.close(); this.entries?.close(); } };
     const agents = this.agents.record(id, `request-${requestId}`, summary => this.notify(id, summary));
-    const run = new ClaudeRun({
-      agentsChanged: changes => agents.update(changes),
-      snapshot, mode, launch, instructions, cleanup: session.lease?.cleanup, model: snapshot.model.model_id, level: snapshot.thinking_level, entries,
-      approvals: session.approvals, signal: session.authorization.signal, dirty,
-      inputs: () => session.inputs,
-      place: (request, entry) => {
-        this.store.place(id, request, entry);
-        session.inputs = this.store.inputs(id);
-        snapshot.queued = this.store.queue(id).map(queuedView);
-      },
-      persist: head => this.save(snapshot, head), publish: () => this.changed(id),
-      changed: path => this.store.recordWrite(id, path),
-      initialized: init => this.claude.observe(launch, init),
-      opened: () => void this.steer(session),
-    });
-    session.external.run = run;
-    session.external.setMode = mode => run.setMode(mode);
-    this.save(snapshot);
     try {
+      const run = new ClaudeRun({
+        agentsChanged: changes => agents.update(changes),
+        snapshot, mode, launch, instructions, cleanup: session.lease?.cleanup, model: snapshot.model.model_id, level: snapshot.thinking_level, entries,
+        approvals: session.approvals, signal: session.authorization.signal, dirty,
+        inputs: () => session.inputs,
+        place: (request, entry) => {
+          this.store.place(id, request, entry);
+          session.inputs = this.store.inputs(id);
+          snapshot.queued = this.store.queue(id).map(queuedView);
+        },
+        persist: head => this.save(snapshot, head), publish: () => this.changed(id),
+        changed: path => this.store.recordWrite(id, path),
+        initialized: init => this.claude.observe(launch, init),
+        opened: () => void this.steer(session),
+      });
+      session.external.run = run;
+      session.external.setMode = mode => run.setMode(mode);
+      this.save(snapshot);
       if (session.authorization.signal.aborted) return;
       session.authorization.activate();
       const turn = run.run(requestId, text, this.imageData(id, requestId));

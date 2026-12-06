@@ -134,17 +134,14 @@ async function lookAhead(source: HistorySource, after: number, open: Map<string,
   }
 }
 /** Keeps a reply inside the frame even when many items are at their inline bound. */
-function shrink(items: HistoryItem[], reserved = 0) {
-  while (bytes(items) + reserved > HARD_BYTES) {
+function shrink(items: HistoryItem[]) {
+  while (bytes(items) > HARD_BYTES) {
     let largest: { item: HistoryItem; field: Field; value: string } | undefined;
     for (const item of items) for (const field of FIELDS) {
       const value = (item as unknown as Partial<Record<Field, string>>)[field] ?? '';
       if (value.length > (largest?.value.length ?? 0)) largest = { item, field, value };
     }
-    if (!largest) {
-      if (reserved) return; // Keep the entry; its remaining agents can be read separately.
-      throw new Error('History page exceeds bound');
-    }
+    if (!largest) throw new Error('History page exceeds bound');
     // Only the inline share shrinks; `history_text` still serves the whole field.
     setInline(largest.item, largest.field, clipHead(largest.value, Math.floor(largest.value.length / 2)));
   }
@@ -176,12 +173,11 @@ export async function historyPage(source: HistorySource, before: string | undefi
   if (newest !== undefined) await lookAhead(source, newest, open);
   for (const tool of open.values()) tool.status = source.active ? 'running' : 'interrupted';
   const items = units.flatMap(unit => unit.items);
-  const ordered = [...agents.values()].sort((a, b) => a.order - b.order);
-  const agentBytes = ordered.reduce((sum, row) => sum + bytes(row.agent) + 1, 0);
-  shrink(items, agentBytes);
+  shrink(items);
   if (format) items.forEach(format);
   const page = { items, before: older };
   if (!forCalls) return page;
+  const ordered = [...agents.values()].sort((a, b) => a.order - b.order);
   const selected = [];
   let used = 1 + bytes({ ok: true, result: { ...page, agents: [], agents_truncated: false } });
   for (const { agent } of ordered) {
