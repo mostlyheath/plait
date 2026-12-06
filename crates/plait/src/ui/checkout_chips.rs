@@ -144,7 +144,7 @@ impl Plait {
     /// A non-interactive machine badge: glyph and name on the machine's tint fill
     /// (or the hover fill when untinted). Shared by the message box and the
     /// project settings header, each with its own element ID.
-    fn machine_label(
+    fn machine_name_label(
         &self,
         id: &'static str,
         height: f32,
@@ -192,7 +192,7 @@ impl Plait {
     /// instead. The glyph stays when the row is tight.
     pub(super) fn message_machine_label(&self, glyph_only: bool) -> impl IntoElement {
         let summary = self.machine_summary();
-        self.machine_label(
+        self.machine_name_label(
             "message-box-machine",
             24.,
             12.,
@@ -206,7 +206,7 @@ impl Plait {
     /// The machine a project's settings belong to, beside the project name.
     pub(super) fn project_machine_label(&self) -> impl IntoElement {
         let summary = self.machine_summary();
-        self.machine_label(
+        self.machine_name_label(
             "project-settings-machine",
             CHIP_HEIGHT,
             LABEL_SIZE,
