@@ -1559,6 +1559,11 @@ Each of these changes the protocol, stored state, permissions, or scope the
 [roadmap](docs/ROADMAP.md) has not agreed. None is built by the steps below.
 Agree it, then specify it here before building.
 
+[Checks after a run](#checks-after-a-run) and [Attempts](#attempts) are the
+base for Taste, guides, and Takes in
+[The craft lane and the chore lane](docs/CRAFT.md), which plans their host
+primitives.
+
 ### Thread summary additions
 
 The thread list the host sends has an identity, a checkout, a model, a
