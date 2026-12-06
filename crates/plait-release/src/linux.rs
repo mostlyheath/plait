@@ -190,37 +190,137 @@ fn stage(home: &Path, release: &HostRelease, archive: &Path) -> Result<PathBuf, 
 const OWNER: &str = "plait-host.service";
 const LISTENER: &str = "plait-host-tailnet.service";
 
-fn start_command(unit: &str) -> Result<&str, Error> {
-    let mut lines = unit.lines().filter(|line| line.starts_with("ExecStart="));
-    let command = lines
-        .next()
-        .ok_or_else(|| invalid("missing service ExecStart"))?;
-    if lines.next().is_some() {
-        return Err(invalid("ambiguous service ExecStart"));
-    }
-    Ok(command)
+/// The host installer and updater must look for units in the same environment.
+pub fn systemd_user_directory() -> std::io::Result<PathBuf> {
+    config_directory(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+    .map(|base| base.join("systemd/user"))
 }
 
-// Both old and new owner installers write a systemd-escaped executable.
-// Replace just the generated listener command, keeping the rest of its unit.
-fn listener_text(owner: &str, listener: &str) -> Result<String, Error> {
-    let executable = start_command(owner)?
-        .strip_suffix(" run-user")
-        .ok_or_else(|| invalid("cannot identify the installed host executable"))?;
-    let command = start_command(listener)?;
-    if !command.ends_with(" serve --tailnet") {
-        return Err(invalid("cannot identify the listener executable"));
+fn config_directory(
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> std::io::Result<PathBuf> {
+    let base = match xdg.filter(|value| !value.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(home.ok_or_else(|| std::io::Error::other("HOME is not set"))?)
+            .join(".config"),
+    };
+    if !base.is_absolute() {
+        return Err(std::io::Error::other(
+            "configuration directory must be absolute",
+        ));
     }
-    Ok(listener
-        .split_inclusive('\n')
-        .map(|line| {
-            if line.trim_end_matches(['\r', '\n']) == command {
-                line.replacen(command, &format!("{executable} serve --tailnet"), 1)
+    Ok(base)
+}
+
+// An empty ExecStart clears earlier commands. Only edit a single effective command.
+fn start_command(unit: &str) -> Result<std::ops::Range<usize>, &'static str> {
+    let mut service = false;
+    let mut command = None;
+    let mut count = 0;
+    let mut offset = 0;
+    for physical in unit.split_inclusive('\n') {
+        let line = physical.trim_ascii();
+        let end = offset + physical.trim_ascii_end().len();
+        offset += physical.len();
+        if line.starts_with(['#', ';']) {
+            continue;
+        }
+        if line.ends_with('\\') {
+            return Err("cannot interpret a continued service line");
+        }
+        if line.starts_with('[') {
+            service = line == "[Service]";
+        } else if service
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim_ascii_end() == "ExecStart"
+        {
+            let value = value.trim_ascii_start();
+            if value.is_empty() {
+                count = 0;
+                command = None;
             } else {
-                line.to_owned()
+                count += 1;
+                command = Some(end - value.len()..end);
             }
-        })
-        .collect())
+        }
+    }
+    command
+        .filter(|_| count == 1)
+        .ok_or("expected one effective service ExecStart")
+}
+
+// Return the original token so quoting and escapes survive the rewrite.
+fn unit_word(command: &str) -> Option<(&str, &str)> {
+    let command = command.trim_start_matches([' ', '\t']);
+    let first = command.chars().next()?;
+    let end = if first == '"' || first == '\'' {
+        let mut chars = command.char_indices().skip(1);
+        loop {
+            let (i, ch) = chars.next()?;
+            if ch == first {
+                break i + 1;
+            }
+            if ch == '\\' {
+                chars.next()?;
+            }
+        }
+    } else {
+        command.find([' ', '\t']).unwrap_or(command.len())
+    };
+    let (word, rest) = command.split_at(end);
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((word, rest))
+}
+
+fn unquote(word: &str) -> &str {
+    if word.starts_with(['"', '\'']) {
+        &word[1..word.len() - 1]
+    } else {
+        word
+    }
+}
+
+fn host_command(command: &str) -> Option<(&str, &str)> {
+    let (path, args) = unit_word(command)?;
+    let name = unquote(path);
+    (name == "plait-host" || name.starts_with('/') && name.ends_with("/plait-host"))
+        .then_some((path, args))
+}
+
+fn listener_executable(command: &str) -> Option<&str> {
+    let (path, args) = host_command(command)?;
+    let (operation, mut args) = unit_word(args)?;
+    if unquote(operation) != "serve" {
+        return None;
+    }
+    let mut tailnet = false;
+    while !args.is_empty() {
+        let (option, rest) = unit_word(args)?;
+        args = match unquote(option) {
+            "--tailnet" => {
+                tailnet = true;
+                rest
+            }
+            "--port" | "--store" => unit_word(rest)?.1,
+            _ => return None,
+        };
+    }
+    tailnet.then_some(path)
+}
+
+fn listener_text(owner: &str, listener: &str) -> Result<String, &'static str> {
+    let (executable, _) = host_command(&owner[start_command(owner)?])
+        .filter(|(_, args)| args.trim_ascii() == "run-user")
+        .ok_or("cannot identify the installed host executable")?;
+    let command = start_command(listener)?;
+    let old = listener_executable(&listener[command.clone()])
+        .ok_or("cannot identify the listener executable")?;
+    let mut text = listener.to_owned();
+    text.replace_range(command.start..command.start + old.len(), executable);
+    Ok(text)
 }
 
 fn refresh_listener(directory: &Path, systemctl: &Path) -> Result<(), Error> {
@@ -233,16 +333,23 @@ fn refresh_listener(directory: &Path, systemctl: &Path) -> Result<(), Error> {
         Ok(m) if m.is_symlink() && fs::read_link(&listener)? == Path::new("/dev/null") => {
             return Ok(());
         }
-        Ok(m) if !m.is_file() => return Err(invalid("expected a regular listener unit")),
+        Ok(m) if !m.is_file() => {
+            return Err(Error::Unsupported(
+                "expected a regular listener unit".into(),
+            ));
+        }
         Ok(m) => m,
     };
     for parent in directory.ancestors().take(2) {
         if fs::symlink_metadata(parent)?.is_symlink() {
-            return Err(invalid("refusing symlink in listener unit directory"));
+            return Err(Error::Unsupported(
+                "refusing symlink in listener unit directory".into(),
+            ));
         }
     }
     let owner = fs::read_to_string(directory.join(OWNER))?;
-    let text = listener_text(&owner, &fs::read_to_string(&listener)?)?;
+    let text = listener_text(&owner, &fs::read_to_string(&listener)?)
+        .map_err(|message| Error::Unsupported(message.into()))?;
     let temp = directory.join(format!(".listener.{}", unique()));
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -265,7 +372,10 @@ fn refresh_listener(directory: &Path, systemctl: &Path) -> Result<(), Error> {
 fn switch(program: &Path, directory: &Path, systemctl: &Path) -> Result<(), Error> {
     run(Command::new(program).arg("install-service"))?;
     run(Command::new(systemctl).args(["--user", "restart", OWNER]))?;
-    refresh_listener(directory, systemctl)
+    if let Err(error) = refresh_listener(directory, systemctl) {
+        eprintln!("Warning: could not refresh {LISTENER}: {error}");
+    }
+    Ok(())
 }
 fn activate(
     new: &Path,
@@ -336,10 +446,7 @@ pub fn apply(home: &Path, old: &Path, release: &HostRelease) -> Result<PathBuf, 
         download(release, &archive)?;
         let new = stage(home, release, &archive)?;
         idle(home, old)?;
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|value| !value.is_empty())
-            .map_or_else(|| home.join(".config"), PathBuf::from);
-        let directory = config.join("systemd/user");
+        let directory = systemd_user_directory()?;
         let socket = home.join(".local/share/plait/host.sock");
         activate(&new, old, &directory, Path::new("systemctl"), || {
             answers_as(&socket, &release.build_id, Duration::from_secs(20))
@@ -505,15 +612,22 @@ mod tests {
     #[test]
     fn update_and_rollback_preserve_listener_activation() {
         // Rollback can also run before the candidate executes any code.
-        for (candidate_exists, ready) in [(true, true), (true, false), (false, false)] {
+        for (candidate_exists, ready, ambiguous) in [
+            (true, true, false),
+            (true, false, false),
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+        ] {
             let root = scratch();
-            let old = root.join("old");
-            let new = root.join("new");
+            let old = root.join("old/plait-host");
+            let new = root.join("new/plait-host");
             for host in [&new, &old] {
+                fs::create_dir(host.parent().unwrap()).unwrap();
                 install_script(
                     host,
                     &format!(
-                        "#!/bin/sh\n[ \"$*\" = install-service ] || exit 1\necho 'ExecStart=\"{}\" run-user' > '{}'\n",
+                        "#!/bin/sh\n[ \"$*\" = install-service ] || exit 1\necho '[Service]\nExecStart=\"{}\" run-user' > '{}'\n",
                         host.display(),
                         root.join(OWNER).display()
                     ),
@@ -523,46 +637,106 @@ mod tests {
                 fs::remove_file(&new).unwrap();
             }
             let listener = root.join(LISTENER);
-            fs::write(
-                &listener,
-                "[Service]\nExecStart=\"/previous\" serve --tailnet\n",
-            )
-            .unwrap();
+            let original = if ambiguous {
+                "[Service]\nExecStart=/custom\nExecStart=\"/previous/plait-host\" serve --tailnet\n"
+            } else {
+                "[Service]\r\nExecStart=\"/previous/plait-host\" serve --port 8130 --store \"/my store\" --tailnet\r\n"
+            };
+            fs::write(&listener, original).unwrap();
             let systemctl = root.join("systemctl");
             let log = root.join("calls");
             install_script(
                 &systemctl,
                 &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
             );
-            assert_eq!(
-                activate(&new, &old, &root, &systemctl, || ready).is_ok(),
-                ready
-            );
+            let result = activate(&new, &old, &root, &systemctl, || ready);
+            if ready {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Previous release was restarted")
+                );
+            }
             let calls = fs::read_to_string(log).unwrap();
-            let expected = "--user restart plait-host.service\n--user daemon-reload\n--user try-restart plait-host-tailnet.service\n";
+            let expected = if ambiguous {
+                "--user restart plait-host.service\n"
+            } else {
+                "--user restart plait-host.service\n--user daemon-reload\n--user try-restart plait-host-tailnet.service\n"
+            };
             let switches = usize::from(candidate_exists) + usize::from(!ready);
             assert_eq!(calls, expected.repeat(switches));
             let host = if ready { new } else { old };
-            assert_eq!(
-                fs::read_to_string(listener).unwrap(),
-                format!(
-                    "[Service]\nExecStart=\"{}\" serve --tailnet\n",
-                    host.display()
-                )
-            );
+            let expected_text = if ambiguous {
+                original.to_owned()
+            } else {
+                original.replace("/previous/plait-host", host.to_str().unwrap())
+            };
+            assert_eq!(fs::read_to_string(listener).unwrap(), expected_text);
             fs::remove_dir_all(root).unwrap();
         }
     }
     #[test]
     fn replacing_the_executable_preserves_other_unit_settings() {
-        let owner = r#"ExecStart="/a path/%%host" run-user"#;
-        let listener = "# ExecStart=\"/old\" serve --tailnet\nExecStart=\"/old\" serve --tailnet\r\nRestart=no\n";
+        let owner = "[Service]\nExecStart=\"/a %%path/plait-host\" run-user";
+        let listener = concat!(
+            "[Unit]\r\n# ExecStart=/old/plait-host serve --tailnet\r\n[Service]\r\n",
+            "ExecStart=/old/plait-host serve --tailnet\r\nExecStart=\r\n",
+            " ExecStart = '/old host/plait-host'\tserve --store \"/my store\" --tailnet --port 8130\r\n",
+            "Restart=no",
+        );
         assert_eq!(
             listener_text(owner, listener).unwrap(),
-            "# ExecStart=\"/old\" serve --tailnet\nExecStart=\"/a path/%%host\" serve --tailnet\r\nRestart=no\n"
+            listener.replace("'/old host/plait-host'", "\"/a %%path/plait-host\"")
         );
-        assert!(listener_text("ExecStart=/unexpected", listener).is_err());
-        assert!(listener_text(owner, "ExecStart=/custom-service").is_err());
+        for owner in ["/unexpected", "/wrapper /host run-user"] {
+            assert!(listener_text(&format!("[Service]\nExecStart={owner}"), listener).is_err());
+        }
+        for command in [
+            "/custom-service",
+            "/usr/bin/echo serve --tailnet",
+            "/wrapper /old/plait-host serve --tailnet",
+            "/old/plait-host serve --store '--tailnet'",
+            "/old/plait-host serve --tailnet \\",
+            "/old/plait-host serve --store \"unterminated",
+        ] {
+            assert!(listener_text(owner, &format!("[Service]\nExecStart={command}")).is_err());
+        }
+    }
+
+    #[test]
+    fn units_use_xdg_or_the_environment_home() {
+        let home = Some("/environment/home".into());
+        for xdg in [None, Some("".into())] {
+            assert_eq!(
+                config_directory(xdg, home.clone()).unwrap(),
+                Path::new("/environment/home/.config")
+            );
+        }
+        assert_eq!(
+            config_directory(Some("/custom".into()), None).unwrap(),
+            Path::new("/custom")
+        );
+        assert!(config_directory(Some("relative".into()), home).is_err());
+        assert!(config_directory(None, None).is_err());
+    }
+
+    #[test]
+    fn linked_listener_is_refused_without_modifying_the_target() {
+        let root = scratch();
+        fs::write(root.join(OWNER), "[Service]\nExecStart=/new run-user").unwrap();
+        let target = root.join("personal.service");
+        let text = "[Service]\nExecStart=/previous serve --tailnet\n";
+        fs::write(&target, text).unwrap();
+        let listener = root.join(LISTENER);
+        symlink(&target, &listener).unwrap();
+        let error = refresh_listener(&root, &root.join("must-not-run")).unwrap_err();
+        assert!(error.to_string().contains("regular listener unit"));
+        assert_eq!(fs::read_link(listener).unwrap(), target);
+        assert_eq!(fs::read_to_string(target).unwrap(), text);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
