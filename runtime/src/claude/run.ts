@@ -22,7 +22,7 @@ import type { Ask } from './approval.ts';
 import { claudeMode, claudeReported } from './harness.ts';
 import type { ClaudeLaunch } from './harness.ts';
 import { catalogModel } from './install.ts';
-import { ClaudeAgents } from './agents.ts';
+import { ClaudeAgents, type AgentChanges } from './agents.ts';
 import { ClaudeSession } from './session.ts';
 import { ClaudeTranscript, isTurnEnd } from './transcript.ts';
 import type { Applied } from '../external/entries.ts';
@@ -51,6 +51,7 @@ export type ClaudeRunContext = {
   signal: AbortSignal;
   /** Checkout paths that had changes when the run started, shown on edit approvals. */
   dirty: ReadonlySet<string> | undefined;
+  agentsChanged?(changes: AgentChanges): void;
   inputs(): InputRecord[];
   place(requestId: string, entry: number): void;
   persist(head: number): void;
@@ -92,7 +93,7 @@ export class ClaudeRun {
 
   /** Runs until Claude Code has answered every message; throws a fixed message when it fails. */
   async run(requestId: string, input: string, images: ImageData[] = []) {
-    this.tracker = new ClaudeAgents(`request-${requestId}`);
+    this.tracker = new ClaudeAgents(`request-${requestId}`, this.context.agentsChanged);
     try { return await this.turns(requestId, input, images); }
     catch (error) {
       // Claude Code's own errors can quote the provider, the account, or the machine.

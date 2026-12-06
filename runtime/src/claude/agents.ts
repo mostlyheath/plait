@@ -18,6 +18,9 @@ export type Agent = {
   model: null; effort: null; steps: number | null; tokens: number | null; elapsed_ms: number | null;
   background: boolean | null; harness: Harness;
 };
+export type AgentDetail = { agent: Agent; prompt: string | null; result: string | null; steps: Step[]; steps_total: number | null };
+type Counts = { running: number; commands: number; dropped: number };
+export type AgentChanges = { details: AgentDetail[]; removed: string[]; counts?: Counts };
 type Detail = {
   parentTaskId?: string;
   agent: Agent; prompt: string | null; result: string | null;
@@ -102,6 +105,7 @@ export class ClaudeAgents {
   private readonly run: string;
   // Older CLIs omit run_id on every event. Never join an unversioned event to a named run.
   private readonly latest = new Map<string, Task>();
+  private readonly seenRuns = new Map<string, Set<string>>();
   private readonly unnamed = new Map<string, Task>();
   private readonly byCall = new Map<string, Task>();
   private readonly launches = new Map<string, Launch>();
@@ -111,34 +115,57 @@ export class ClaudeAgents {
   private overflowed = false;
   private closed = false;
 
-  constructor(run: string) { this.run = run; }
+  private readonly changed?: (changes: AgentChanges) => void;
+  private readonly touched = new Set<Task>();
+  private removed: string[] = [];
+  private recount = false;
+
+  constructor(run: string, changed?: (changes: AgentChanges) => void) { this.run = run; this.changed = changed; }
+
+  private touch(task: Task) { if (this.changed) this.touched.add(task); }
+
+  private publish() {
+    if (!this.changed || (!this.touched.size && !this.removed.length && !this.recount)) return;
+    const details = [...this.touched].filter(task => this.recorded.has(task)).map(task => this.readDetail(task));
+    this.changed({ details, removed: this.removed, counts: this.recount ? this.counts() : undefined });
+    this.touched.clear();
+    this.removed = [];
+    this.recount = false;
+  }
 
   list() {
     const agents = Array.from(this.recorded, task => structuredClone(task.detail!.agent));
+    return { agents, ...this.counts() };
+  }
+
+  private counts() {
     let running = 0, commands = 0;
     for (const tasks of [this.recorded, this.dropped]) for (const task of tasks) {
       if (!active(task.state)) continue;
       if (task.kind === 'agent' || task.harness) running++;
       else commands++;
     }
-    return { agents, dropped: this.dropped.size, running, commands };
+    return { dropped: this.dropped.size, running, commands };
   }
 
   detail(id: string) {
-    for (const task of this.recorded) {
-      const detail = task.detail!;
-      if (detail.agent.id !== id) continue;
-      const steps = detail.steps.map(({ name, target, status }) => ({ name, target, status }));
-      return { agent: structuredClone(detail.agent), prompt: detail.prompt,
-        result: task.state === 'completed' ? detail.result : null, steps, steps_total: detail.agent.steps };
-    }
+    for (const task of this.recorded) if (task.detail!.agent.id === id) return this.readDetail(task);
     return null;
+  }
+
+  private readDetail(task: Task): AgentDetail {
+    const detail = task.detail!;
+    const steps = detail.steps.map(({ name, target, status }) => ({ name, target, status }));
+    return { agent: structuredClone(detail.agent), prompt: detail.prompt,
+      result: task.state === 'completed' ? detail.result : null, steps, steps_total: detail.agent.steps };
   }
 
   processEnded() {
     this.closed = true;
     for (const tasks of [this.recorded, this.dropped]) for (const task of tasks) this.state(task, 'unknown');
+    this.publish();
     this.latest.clear();
+    this.seenRuns.clear();
     this.unnamed.clear();
     this.byCall.clear();
     this.launches.clear();
@@ -168,6 +195,7 @@ export class ClaudeAgents {
         this.userResults(message.message?.content, message.parent_tool_use_id, message.tool_use_result);
         break;
     }
+    this.publish();
   }
 
   private assistant(message: Extract<SDKMessage, { type: 'assistant' }>) {
@@ -207,6 +235,7 @@ export class ClaudeAgents {
         this.ambient.set(entry.task_id, entry.run_id);
         this.hide(task);
       } else if (task?.detail && entry.parent_task_id !== entry.task_id) {
+        this.touch(task);
         const detail = task.detail;
         if (entry.parent_task_id !== detail.parentTaskId || !detail.agent.parent) {
           detail.parentTaskId = entry.parent_task_id;
@@ -223,6 +252,7 @@ export class ClaudeAgents {
   private progress(message: SDKTaskProgressMessage) {
     const task = this.lookup(message.task_id, message.run_id);
     if (!task || ended(task.state)) return;
+    this.touch(task);
     this.bind(task, message.tool_use_id);
     const agent = task.detail?.agent;
     if (!agent) return;
@@ -260,10 +290,18 @@ export class ClaudeAgents {
     const { task_id: id, run_id: runId } = message;
     const index = runId === undefined ? this.unnamed : this.latest;
     const previous = index.get(id);
-    if (previous && (runId === undefined || runId <= previous.runId!)) return;
     if (typeof id !== 'string' || typeof message.description !== 'string') return;
     if (message.task_type !== 'local_agent' && message.task_type !== 'local_bash') return;
-    if (previous?.callId) this.byCall.delete(previous.callId);
+    if (runId === undefined) {
+      if (previous) return;
+    } else {
+      const seen = this.seenRuns.get(id) ?? new Set<string>();
+      if (seen.has(runId)) return;
+      seen.add(runId);
+      this.seenRuns.set(id, seen);
+    }
+    // A completed agent can still receive its report through its own call.
+    if (previous?.callId && previous.state !== 'completed') this.byCall.delete(previous.callId);
     const kind = message.task_type === 'local_agent' ? 'agent' : 'command';
     const parentTaskId = message.parent_task_id === id ? undefined : message.parent_task_id;
     const task: Task = { kind, state: 'running', runId, harness: null, hasCommand: false, hidden: false,
@@ -292,6 +330,8 @@ export class ClaudeAgents {
 
   private include(task: Task) {
     if (this.recorded.has(task) || this.dropped.has(task)) return;
+    this.touch(task);
+    this.recount = true;
     if (task.detail && !this.overflowed && this.recorded.size < DETAIL_LIMIT) this.recorded.add(task);
     else {
       this.overflowed = true;
@@ -303,11 +343,13 @@ export class ClaudeAgents {
   private hide(task?: Task) {
     if (!task) return;
     const id = task.detail?.agent.id;
+    this.recount = true;
+    if (this.changed && id && this.recorded.has(task)) this.removed.push(id);
     if (id) {
       // The indexes also hold foreground shells that can still be promoted.
       for (const tasks of [this.recorded, this.latest.values(), this.unnamed.values()]) {
         for (const child of tasks) {
-          if (child.detail?.agent.parent === id) child.detail.agent.parent = null;
+          if (child.detail?.agent.parent === id) { child.detail.agent.parent = null; this.touch(child); }
         }
       }
     }
@@ -321,6 +363,7 @@ export class ClaudeAgents {
   private update(message: SDKTaskUpdatedMessage) {
     const task = this.lookup(message.task_id, message.run_id);
     if (!task || ended(task.state) || !object(message.patch)) return;
+    this.touch(task);
     const patch = message.patch;
     if (typeof patch.is_backgrounded === 'boolean') {
       if (task.kind === 'command' && patch.is_backgrounded) this.include(task);
@@ -336,6 +379,8 @@ export class ClaudeAgents {
 
   private state(task: Task, state: State) {
     if (ended(task.state)) return;
+    this.touch(task);
+    if (task.state !== state) this.recount = true;
     task.state = state;
     if (ended(state) && task.kind === 'command' && !this.recorded.has(task)) delete task.detail;
     const detail = task.detail;
@@ -359,12 +404,14 @@ export class ClaudeAgents {
   }
 
   private launch(task: Task, launch: Launch) {
+    this.touch(task);
     task.nested ||= launch.nested;
     const agent = task.detail?.agent;
     if (agent && task.nested) agent.call = null;
     if (task.kind === 'agent' && task.detail && launch.result !== undefined) task.detail.result = launch.result;
     if (task.kind === 'command' && launch.bash?.harness !== undefined) {
       task.hasCommand = true;
+      if (task.harness !== launch.bash.harness) this.recount = true;
       task.harness = launch.bash.harness;
       if (agent) {
         agent.harness = task.harness;
@@ -380,6 +427,7 @@ export class ClaudeAgents {
     if (block.type === 'tool_use') this.rememberLaunch(block.id, block.name, input, !!parent || subagent);
     const owner = parent && this.byCall.get(parent);
     if (!owner || owner.kind !== 'agent' || !owner.detail || ended(owner.state)) return;
+    this.touch(owner);
     const detail = owner.detail;
     const doing = preview(block.name, input);
     const existing = detail.steps.find(step => step.callId === block.id);
@@ -398,7 +446,7 @@ export class ClaudeAgents {
     if (name !== 'Bash' && name !== 'Agent' && name !== 'Task') return;
     const task = this.byCall.get(callId);
     if (task && ended(task.state)) return;
-    const launch: Launch = { nested };
+    const launch: Launch = { nested, result: this.launches.get(callId)?.result };
     if (name === 'Bash') {
       launch.bash = {};
       if (typeof input.command === 'string') {
@@ -413,14 +461,15 @@ export class ClaudeAgents {
   private report(callId: string, output: unknown) {
     const task = this.byCall.get(callId);
     const launch = this.launches.get(callId);
-    if (task && (task.kind !== 'agent' || ended(task.state) || !task.detail)) return;
-    if (!task && (!launch || this.overflowed)) return;
+    if (task && (task.kind !== 'agent' || !task.detail || task.detail.result !== null)) return;
+    if (task && ended(task.state) && task.state !== 'completed') return;
+    if (!task && (!launch || launch.result !== undefined || this.overflowed)) return;
     if (!object(output) || output.status !== 'completed' || !Array.isArray(output.content)) return;
     const text = output.content.filter(block => block?.type === 'text' && typeof block.text === 'string');
     if (!text.length) return;
     const report = textOrNull(clipTail(text.map(block => block.text).join('\n'), 4096));
     if (report === null) return;
-    if (task?.detail) task.detail.result = report;
+    if (task?.detail) { task.detail.result = report; this.touch(task); }
     else if (launch) launch.result = report;
   }
 
@@ -428,6 +477,6 @@ export class ClaudeAgents {
     const owner = parent && this.byCall.get(parent);
     if (!owner || ended(owner.state)) return;
     const step = owner.detail?.steps.find(step => step.callId === callId);
-    if (step) step.status = error ? 'error' : 'done';
+    if (step) { step.status = error ? 'error' : 'done'; this.touch(owner); }
   }
 }

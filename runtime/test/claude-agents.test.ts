@@ -103,27 +103,27 @@ test('states, ends and repeats remain scoped to the run of the SDK task', () => 
   send(update('unseen', { status: 'completed', is_backgrounded: true }));
   assert.deepEqual(list().agents, []);
   const id = 'private-task';
-  send(start(id, { run_id: 'r2' }));
+  send(start(id, { run_id: 'run-9' }));
   const first = agent();
-  send(start(id, { run_id: 'r2', description: 'Duplicate' }));
-  send(start(id, { run_id: 'r1' }));
+  send(start(id, { run_id: 'run-9', description: 'Duplicate' }));
   assert.deepEqual(list().agents, [first]);
-  send(update(id, { status: 'pending' }, 'r2'));
+  send(update(id, { status: 'pending' }, 'run-9'));
   assert.equal(agent().state, 'starting');
-  send(update(id, { status: 'paused' }, 'r2'));
+  send(update(id, { status: 'paused' }, 'run-9'));
   assert.equal(agent().state, 'paused');
   assert.equal(list().running, 0);
-  send(update(id, { status: 'running' }, 'r2'));
-  send(end(id, 'failed', { run_id: 'r2' }));
-  send(update(id, { status: 'running' }, 'r2'));
-  send(start(id, { run_id: 'r3' }));
-  send(update(id, { status: 'completed' }, 'r2'));
-  send(end(id, 'failed', { run_id: 'r2' }));
-  send(progress(id, { run_id: 'r2' }));
+  send(update(id, { status: 'running' }, 'run-9'));
+  send(end(id, 'failed', { run_id: 'run-9' }));
+  send(update(id, { status: 'running' }, 'run-9'));
+  send(start(id, { run_id: 'run-10' }));
+  send(start(id, { run_id: 'run-9' }));
+  send(update(id, { status: 'completed' }, 'run-9'));
+  send(end(id, 'failed', { run_id: 'run-9' }));
+  send(progress(id, { run_id: 'run-9' }));
   assert.equal(list().agents[1].state, 'running');
   assert.equal(list().agents[1].steps, null);
   assert.notEqual(first.id, list().agents[1].id);
-  send(update(id, { status: 'killed' }, 'r3'));
+  send(update(id, { status: 'killed' }, 'run-10'));
   send(start('legacy'));
   send(start('legacy', { description: 'Repeated without run_id' }));
   send(end('legacy', 'stopped'));
@@ -146,7 +146,7 @@ test('nested agent and command link to the host parent ID and have no conversati
   assert.equal(tracker.detail(inner.id)?.result, null);
   send(end('sdk-outer', 'completed'));
   send(result('outer-launch', report('Late report')));
-  assert.equal(tracker.detail(outer.id)?.result, null);
+  assert.equal(tracker.detail(outer.id)?.result, 'Late report');
 });
 
 test('only a started background shell qualifies, including a foreground shell later backgrounded', () => {
@@ -273,6 +273,7 @@ test('a notification can supply the call ID after the structured result, without
   send(assistant(call('agent-call', 'Agent')));
   send(start('agent-without-call'));
   send(result('agent-call', report('Completed before notification')));
+  send(result('agent-call', report('Duplicate report')));
   assert.equal(detail().result, null);
   send(end('agent-without-call', 'completed', { tool_use_id: 'agent-call' }));
   assert.equal(detail().result, 'Completed before notification');

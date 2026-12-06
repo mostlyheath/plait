@@ -45,7 +45,8 @@ recovery, dirty-file protection, records and undo, queues, worktrees, and
 bounded output. macOS sandbox tests exercise real containment; Linux tests
 cover trusted execution and refusal of sandboxed commands, not containment.
 The runtime suite checks Pi streaming, file edits, SQLite reopen, and SIGKILL recovery with a scripted model.
-Live Pi checks are manual.
+Live Pi checks are manual. Whether a background agent or command outlives the
+run that started it under a real Claude Code has not been checked.
 
 ## Scenes and native checks
 
