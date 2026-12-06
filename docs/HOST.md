@@ -3756,8 +3756,9 @@ authority beyond the socket's.
 ### Versions
 
 The command negotiates as the desktop does: it reads the host's protocol
-range from `host_info`, and from a versioned `status` on a host without
-`host_info`. Each command then has its own minimum:
+range from `host_info`. On a host without `host_info` it sends `status` with
+each protocol version it knows, highest first, and omits the version only on
+the last attempt, as the desktop does. Each command then has its own minimum:
 
 | Needs | Commands |
 | --- | --- |
@@ -3768,7 +3769,7 @@ range from `host_info`, and from a versioned `status` on a host without
 
 A host below a command's minimum makes it exit with code 5, naming what is
 missing. At version 1, `submit` takes no approval field and the host uses
-`ask`; the fallback `status` probe carries no protocol version.
+`ask`.
 
 ### Commands
 
@@ -3786,8 +3787,9 @@ missing. At version 1, `submit` takes no approval field and the host uses
 | `plait automation run ID [--click-id ID]` | `run_automation_now` | |
 
 `new` resolves the default model before it sends, as the desktop does: from
-`status` for Pi, and from the `harnesses` catalog for Codex and Claude Code. It
-always sends the model it chose, so that a retry carries the same input even if the default changes
+`status` for Pi; for Codex and Claude Code, the harness's first model in the
+`harnesses` catalog. The desktop's recent-model memory belongs to a device and
+is not used. It always sends the model it chose, so that a retry carries the same input even if the default changes
 in between.
 
 `send --queue` is the version 3 follow-up: it waits behind the run in that
@@ -3843,9 +3845,10 @@ Three additions, the same for every harness:
 - One sentence on what Plait is: a host that runs agents for a person, who
   reads the conversation in the Plait app, perhaps on another machine.
 - The thread ID, the machine's name, the harness, and the Plait release.
-- The thread's mode as the harness names it, with its one-line description
-  from the catalog, for example Pi's `ask` or Codex's `full_access`. The
-  block does not summarize what the mode allows; each harness decides that.
+- How calls are approved: for Pi, the run's approval, `ask` or `auto`; for
+  Codex and Claude Code, the thread's mode as the harness names it, with its
+  one-line description from the catalog. The block does not summarize what a
+  mode allows; each harness decides that.
 - For Pi, the command policy: `trusted` or `sandboxed`. Codex and Claude
   Code commands follow their own modes, not this policy.
 - What started the run: `message` or `automation NAME`. This is which host
@@ -3924,7 +3927,10 @@ what is needed to find out what happened:
 
 - `new` and `send`: the request ID and the exact command line to repeat it,
   including the model `new` chose. Repeating it with `--request-id ID` returns
-  the original receipt. The command never retries with a fresh ID.
+  the original receipt. One exception: if the checkout was removed or replaced
+  in between, a repeated `new` returns `checkout_missing` (code 3), because the
+  host resolves the path before it looks up the request; `plait threads` then
+  shows whether the thread was made. The command never retries with a fresh ID.
 - `automation run`: the click ID. Repeating with `--click-id ID` returns what
   the host recorded for that click: its claim, `pending` while work is
   outstanding, or its receipt. Whether the click joined a scheduled run is
