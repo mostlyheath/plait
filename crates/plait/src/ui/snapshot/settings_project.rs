@@ -194,8 +194,7 @@ fn click_id(h: &mut Harness, id: &str) {
 
 #[cfg(debug_assertions)]
 fn harness(repo: &Path) -> Harness {
-    // Tall, so every control is on screen at once.
-    let mut h = Harness::new(repo, None, 1380., 2600.);
+    let mut h = super::settings_pages::settings_harness(repo, None, 1380., 2600.);
     h.connect(repo, false);
     open(&mut h);
     h
@@ -245,7 +244,7 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
     );
 
     // The toggle opens Advanced with the pointer, and closes and opens by key.
-    super::settings_lists::click_label(&mut h, "Advanced");
+    click_id(&mut h, "Advanced");
     h.update(|p, _, _| assert!(p.settings_project_advanced));
     for label in moved {
         assert!(has(&mut h, label), "{label} after opening Advanced");
@@ -264,6 +263,8 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
         ("Approve", "build-approve"),
     ] {
         h.update(|p, _, _| {
+            // Refresh can replace the loaded choices, so each click gets its own fixture.
+            p.build_output.info = Some(build_info(p.settings_checkout()));
             // The host's answer replaces this note, whatever the answer is.
             p.build_output.note = Some("not run".into());
             p.build_output.busy = false;
