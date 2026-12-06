@@ -11,7 +11,7 @@ type Kind = 'agent' | 'command';
 type State = 'starting' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'unknown';
 type Harness = 'pi' | 'codex' | 'claude' | null;
 type Doing = { name: string; target: string | null };
-type Step = Doing & { status: 'running' | 'done' | 'error' };
+type Step = Doing & { status: 'running' | 'done' | 'error' | 'interrupted' };
 export type Agent = {
   id: string; kind: Kind; state: State; task: string; run: string; started_at: number; ended_at: number | null;
   call: string | null; parent: string | null; name: string | null; doing: Doing | null; note: string | null;
@@ -27,7 +27,7 @@ type Task = {
   runId?: string; kind: Kind; state: State; harness: Harness; detail?: Detail;
   callId?: string; nested: boolean; hasCommand: boolean; hidden: boolean;
 };
-type Launch = { nested: boolean; bash?: { text?: string; harness: Harness }; result?: string };
+type Launch = { nested: boolean; bash?: { text?: string; harness?: Harness }; result?: string };
 const DETAIL_LIMIT = 64;
 type Block = Record<string, unknown>;
 const object = (value: unknown): value is Block => typeof value === 'object' && value !== null;
@@ -44,20 +44,27 @@ function oneLine(value: string) {
   return bounded(value.replace(/\p{White_Space}/gu, ' ').replace(/\p{Cc}/gu, '').replace(/ +/g, ' ').trim(), 200);
 }
 
-// Recognize literal shell words only. Validate the entire input before clipping its display text.
+// Match the entire command before clipping. Refuse redirections and backslash-newline continuations.
 function commandHarness(command: string): Harness {
-  const words = /[ \t]+|[^ \t\r\n'"\\$`;&|<>(){}*?!\[\]#\x00]+|'[^'\x00]*'|"(?:[^"$`\\\x00]|\\[^\x00])*"|\\[^\r\n\x00]/gy;
+  const words = /[ \t]+|\r?\n[ \t]*|[#!]+|[^ \t\r\n'"\\$`;&|<>(){}*?!\[\]#\x00]+|'[^'\x00]*'|"(?:[^"$`\\\x00]|\\(?!\r?\n)[^\x00])*"|\\[^\r\n\x00]/gy;
   let program = '';
   let first = true;
-  let started = false;
+  let inWord = false;
   while (words.lastIndex < command.length) {
     const part = words.exec(command)?.[0];
     if (!part) return null;
     if (/^[ \t]/.test(part)) {
-      if (started) first = false;
+      if (inWord) first = false;
+      inWord = false;
       continue;
     }
-    started = true;
+    if (part[0] === '\n' || part[0] === '\r') {
+      // In Bash a CR touching the executable is part of its name.
+      if (words.lastIndex !== command.length || (first && part[0] === '\r')) return null;
+      break;
+    }
+    if (!inWord && (part[0] === '#' || part[0] === '!')) return null;
+    inWord = true;
     if (first) {
       if (part[0] === '"') program += part.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
       else if (part[0] === "'") program += part.slice(1, -1);
@@ -73,14 +80,22 @@ function preview(name: string, input: Block): Doing {
   const call = toolCall(name, input);
   const args = call.arguments as Block;
   const target = args.path ?? args.command ?? args.url ?? args.query ?? (Object.keys(args).length ? JSON.stringify(args) : null);
-  return { name: bounded(call.name, 64), target: typeof target === 'string' && target ? oneLine(target) : null };
+  return { name: bounded(call.name, 64), target: typeof target === 'string' ? oneLine(target) || null : null };
 }
 
-function applyUsage(agent: Agent, usage: SDKTaskProgressMessage['usage']) {
-  const count = (value: number) => Number.isSafeInteger(value) && value >= 0 ? value : null;
-  agent.steps = count(usage.tool_uses);
-  agent.tokens = count(usage.total_tokens);
-  agent.elapsed_ms = count(usage.duration_ms);
+function textOrNull(value: string) {
+  return value.trim() ? value : null;
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function applyUsage(agent: Agent, usage: unknown) {
+  if (!object(usage)) return;
+  if (count(usage.tool_uses)) agent.steps = usage.tool_uses;
+  if (count(usage.total_tokens)) agent.tokens = usage.total_tokens;
+  if (count(usage.duration_ms)) agent.elapsed_ms = usage.duration_ms;
 }
 
 export class ClaudeAgents {
@@ -93,6 +108,7 @@ export class ClaudeAgents {
   private readonly recorded = new Set<Task>();
   private readonly dropped = new Set<Task>();
   private readonly ambient = new Map<string, string | undefined>();
+  private overflowed = false;
   private closed = false;
 
   constructor(run: string) { this.run = run; }
@@ -146,24 +162,36 @@ export class ClaudeAgents {
           this.tool(message.event.content_block, message.parent_tool_use_id);
         break;
       case 'assistant':
-        if (!Array.isArray(message.message?.content)) break;
-        for (const block of message.message.content) {
-          if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result' || block.type === 'mcp_tool_result') {
-            const error = block.type === 'mcp_tool_result' ? block.is_error : object(block.content) && 'error_code' in block.content;
-            this.stepResult(message.parent_tool_use_id, block.tool_use_id, error);
-          } else this.tool(block, message.parent_tool_use_id);
-        }
+        this.assistant(message);
         break;
-      case 'user': {
-        if (!Array.isArray(message.message?.content)) break;
-        const results = message.message.content.filter(block => block.type === 'tool_result');
-        for (const block of results) {
-          // Structured output is on the envelope. Only an unambiguous result can claim it.
-          if (results.length === 1 && !block.is_error) this.report(block.tool_use_id, message.tool_use_result);
-          this.stepResult(message.parent_tool_use_id, block.tool_use_id, block.is_error === true);
-        }
+      case 'user':
+        this.userResults(message.message?.content, message.parent_tool_use_id, message.tool_use_result);
         break;
-      }
+    }
+  }
+
+  private assistant(message: Extract<SDKMessage, { type: 'assistant' }>) {
+    if (!Array.isArray(message.message?.content)) return;
+    for (const block of message.message.content) {
+      if (!object(block)) continue;
+      if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result' || block.type === 'mcp_tool_result') {
+        if (typeof block.tool_use_id !== 'string') continue;
+        const error = block.type === 'mcp_tool_result' ? block.is_error === true : object(block.content) && 'error_code' in block.content;
+        this.stepResult(message.parent_tool_use_id, block.tool_use_id, error);
+      } else this.tool(block, message.parent_tool_use_id, message.agent_id != null);
+    }
+  }
+
+  private userResults(content: unknown, parent: string | null, output: unknown) {
+    if (!Array.isArray(content)) return;
+    const results = content.filter(block => object(block) && block.type === 'tool_result');
+    for (const block of results) {
+      const callId = block.tool_use_id;
+      if (typeof callId !== 'string') continue;
+      if (this.launches.get(callId)?.bash) this.launches.delete(callId);
+      // The envelope's structured output belongs to a call only when the result is unambiguous.
+      else if (results.length === 1 && !block.is_error) this.report(callId, output);
+      this.stepResult(parent, callId, block.is_error === true);
     }
   }
 
@@ -172,11 +200,13 @@ export class ClaudeAgents {
     if (!Array.isArray(entries)) return;
     this.ambient.clear();
     for (const entry of entries) {
+      if (!object(entry) || typeof entry.task_id !== 'string') continue;
       const task = this.lookup(entry.task_id, entry.run_id);
-      if (entry.ambient) {
+      if (task && ended(task.state)) continue;
+      if (entry.ambient === true) {
         this.ambient.set(entry.task_id, entry.run_id);
         this.hide(task);
-      } else if (task?.detail) {
+      } else if (task?.detail && entry.parent_task_id !== entry.task_id) {
         const detail = task.detail;
         if (entry.parent_task_id !== detail.parentTaskId || !detail.agent.parent) {
           detail.parentTaskId = entry.parent_task_id;
@@ -196,21 +226,22 @@ export class ClaudeAgents {
     this.bind(task, message.tool_use_id);
     const agent = task.detail?.agent;
     if (!agent) return;
-    if (message.usage) applyUsage(agent, message.usage);
-    if (task.kind === 'agent' && message.last_tool_name)
+    applyUsage(agent, message.usage);
+    if (task.kind === 'agent' && typeof message.last_tool_name === 'string' && message.last_tool_name.trim())
       agent.doing = { name: bounded(toolCall(message.last_tool_name, {}).name, 64), target: null };
   }
 
   private notification(message: SDKTaskNotificationMessage) {
     const task = this.lookup(message.task_id, message.run_id);
-    if (message.ambient) { this.hide(task); return; }
-    if (!task || !['completed', 'failed', 'stopped'].includes(message.status)) return;
+    if (!task || ended(task.state)) return;
+    if (message.ambient === true) { this.hide(task); return; }
+    if (!['completed', 'failed', 'stopped'].includes(message.status)) return;
     this.bind(task, message.tool_use_id);
     this.state(task, message.status);
     const agent = task.detail?.agent;
-    if (agent && task.state === message.status) {
-      if (typeof message.summary === 'string') agent.note = bounded(message.summary, 512, true);
-      if (message.usage) applyUsage(agent, message.usage);
+    if (agent) {
+      if (typeof message.summary === 'string') agent.note = textOrNull(bounded(message.summary, 512, true));
+      applyUsage(agent, message.usage);
     }
   }
 
@@ -234,39 +265,51 @@ export class ClaudeAgents {
     if (message.task_type !== 'local_agent' && message.task_type !== 'local_bash') return;
     if (previous?.callId) this.byCall.delete(previous.callId);
     const kind = message.task_type === 'local_agent' ? 'agent' : 'command';
+    const parentTaskId = message.parent_task_id === id ? undefined : message.parent_task_id;
     const task: Task = { kind, state: 'running', runId, harness: null, hasCommand: false, hidden: false,
-      nested: !!message.parent_task_id || (message.spawn_depth ?? 0) > 1 };
+      nested: !!parentTaskId || (message.spawn_depth ?? 0) > 1 };
     index.set(id, task);
-    if (message.ambient || (this.ambient.has(id) && this.ambient.get(id) === runId)) { task.hidden = true; return; }
-    if (this.recorded.size < DETAIL_LIMIT) {
+    if (message.ambient === true || (this.ambient.has(id) && this.ambient.get(id) === runId)) { task.hidden = true; return; }
+    const includeNow = kind === 'agent' || message.is_backgrounded === true;
+    // A foreground shell does not compete for a slot until it is promoted.
+    if (!this.overflowed && (!includeNow || this.recorded.size < DETAIL_LIMIT)) {
       task.detail = {
-        parentTaskId: message.parent_task_id,
+        parentTaskId,
         agent: {
           id: randomUUID(), kind, state: 'running', task: oneLine(message.description), run: this.run, started_at: Date.now(),
-          ended_at: null, call: null, parent: this.parentId(message.parent_task_id),
-          name: kind === 'agent' && typeof message.subagent_type === 'string' ? bounded(message.subagent_type, 64) : null,
+          ended_at: null, call: null, parent: this.parentId(parentTaskId),
+          name: kind === 'agent' && typeof message.subagent_type === 'string' ? textOrNull(bounded(message.subagent_type, 64)) : null,
           doing: null, note: null, model: null, effort: null, steps: null, tokens: null, elapsed_ms: null,
-          background: message.is_backgrounded ?? null, harness: null,
+          background: typeof message.is_backgrounded === 'boolean' ? message.is_backgrounded : null, harness: null,
         },
-        prompt: kind === 'agent' && typeof message.prompt === 'string' ? clipHead(message.prompt, 4096) : null,
+        prompt: kind === 'agent' && typeof message.prompt === 'string' ? textOrNull(clipHead(message.prompt, 4096)) : null,
         result: null, steps: [],
       };
     }
     this.bind(task, message.tool_use_id);
-    if (kind === 'agent' || message.is_backgrounded) this.include(task);
+    if (includeNow) this.include(task);
   }
 
   private include(task: Task) {
     if (this.recorded.has(task) || this.dropped.has(task)) return;
-    if (task.detail && this.recorded.size < DETAIL_LIMIT) this.recorded.add(task);
-    else { delete task.detail; this.dropped.add(task); }
+    if (task.detail && !this.overflowed && this.recorded.size < DETAIL_LIMIT) this.recorded.add(task);
+    else {
+      this.overflowed = true;
+      delete task.detail;
+      this.dropped.add(task);
+    }
   }
 
   private hide(task?: Task) {
     if (!task) return;
     const id = task.detail?.agent.id;
-    if (id) for (const child of this.recorded) {
-      if (child.detail?.agent.parent === id) child.detail.agent.parent = null;
+    if (id) {
+      // The indexes also hold foreground shells that can still be promoted.
+      for (const tasks of [this.recorded, this.latest.values(), this.unnamed.values()]) {
+        for (const child of tasks) {
+          if (child.detail?.agent.parent === id) child.detail.agent.parent = null;
+        }
+      }
     }
     task.hidden = true;
     this.recorded.delete(task);
@@ -277,12 +320,10 @@ export class ClaudeAgents {
 
   private update(message: SDKTaskUpdatedMessage) {
     const task = this.lookup(message.task_id, message.run_id);
-    if (!task || !message.patch) return;
+    if (!task || ended(task.state) || !object(message.patch)) return;
     const patch = message.patch;
-    const promoting = task.kind === 'command' && patch.is_backgrounded === true && !this.recorded.has(task) && !this.dropped.has(task);
-    if (ended(task.state) && !promoting) return;
     if (typeof patch.is_backgrounded === 'boolean') {
-      if (promoting) this.include(task);
+      if (task.kind === 'command' && patch.is_backgrounded) this.include(task);
       if (task.detail) task.detail.agent.background = patch.is_backgrounded;
     }
     if (task.detail && !task.hasCommand && typeof patch.description === 'string') task.detail.agent.task = oneLine(patch.description);
@@ -296,17 +337,20 @@ export class ClaudeAgents {
   private state(task: Task, state: State) {
     if (ended(task.state)) return;
     task.state = state;
-    const agent = task.detail?.agent;
-    if (!agent) return;
+    if (ended(state) && task.kind === 'command' && !this.recorded.has(task)) delete task.detail;
+    const detail = task.detail;
+    if (!detail) return;
+    const agent = detail.agent;
     agent.state = state;
     if (ended(state)) {
+      for (const step of detail.steps) if (step.status === 'running') step.status = 'interrupted';
       agent.doing = null;
       agent.ended_at = state === 'unknown' ? null : Date.now();
     }
   }
 
   private bind(task: Task, callId?: string) {
-    if (!callId || task.callId) return;
+    if (typeof callId !== 'string' || !callId || task.callId) return;
     task.callId = callId;
     this.byCall.set(callId, task);
     const launch = this.launches.get(callId);
@@ -319,7 +363,7 @@ export class ClaudeAgents {
     const agent = task.detail?.agent;
     if (agent && task.nested) agent.call = null;
     if (task.kind === 'agent' && task.detail && launch.result !== undefined) task.detail.result = launch.result;
-    if (task.kind === 'command' && launch.bash) {
+    if (task.kind === 'command' && launch.bash?.harness !== undefined) {
       task.hasCommand = true;
       task.harness = launch.bash.harness;
       if (agent) {
@@ -329,21 +373,11 @@ export class ClaudeAgents {
     }
   }
 
-  private tool(block: unknown, parent: string | null) {
+  private tool(block: unknown, parent: string | null, subagent = false) {
     if (!object(block) || !['tool_use', 'server_tool_use', 'mcp_tool_use'].includes(String(block.type))) return;
     if (typeof block.id !== 'string' || typeof block.name !== 'string') return;
     const input = object(block.input) ? block.input : {};
-    if (block.type === 'tool_use' && (block.name === 'Bash' || block.name === 'Agent' || block.name === 'Task')) {
-      const command = block.name === 'Bash' && typeof input.command === 'string' ? input.command : undefined;
-      const task = this.byCall.get(block.id);
-      const keepText = task ? !!task.detail : this.recorded.size < DETAIL_LIMIT;
-      const launch = {
-        nested: !!parent,
-        bash: command === undefined ? undefined : { text: keepText ? oneLine(command) : undefined, harness: commandHarness(command) },
-      };
-      if (task) this.launch(task, launch);
-      else this.launches.set(block.id, launch);
-    }
+    if (block.type === 'tool_use') this.rememberLaunch(block.id, block.name, input, !!parent || subagent);
     const owner = parent && this.byCall.get(parent);
     if (!owner || owner.kind !== 'agent' || !owner.detail || ended(owner.state)) return;
     const detail = owner.detail;
@@ -360,16 +394,32 @@ export class ClaudeAgents {
     }
   }
 
+  private rememberLaunch(callId: string, name: string, input: Block, nested: boolean) {
+    if (name !== 'Bash' && name !== 'Agent' && name !== 'Task') return;
+    const task = this.byCall.get(callId);
+    if (task && ended(task.state)) return;
+    const launch: Launch = { nested };
+    if (name === 'Bash') {
+      launch.bash = {};
+      if (typeof input.command === 'string') {
+        launch.bash.harness = commandHarness(input.command);
+        if (task ? task.detail : !this.overflowed) launch.bash.text = oneLine(input.command);
+      }
+    }
+    if (task) this.launch(task, launch);
+    else this.launches.set(callId, launch);
+  }
+
   private report(callId: string, output: unknown) {
     const task = this.byCall.get(callId);
     const launch = this.launches.get(callId);
-    if (launch?.bash) return;
-    if (task && (task.kind !== 'agent' || !task.detail)) return;
-    if (!task && (!launch || this.recorded.size >= DETAIL_LIMIT)) return;
+    if (task && (task.kind !== 'agent' || ended(task.state) || !task.detail)) return;
+    if (!task && (!launch || this.overflowed)) return;
     if (!object(output) || output.status !== 'completed' || !Array.isArray(output.content)) return;
     const text = output.content.filter(block => block?.type === 'text' && typeof block.text === 'string');
     if (!text.length) return;
-    const report = clipTail(text.map(block => block.text).join('\n'), 4096);
+    const report = textOrNull(clipTail(text.map(block => block.text).join('\n'), 4096));
+    if (report === null) return;
     if (task?.detail) task.detail.result = report;
     else if (launch) launch.result = report;
   }

@@ -58,7 +58,7 @@ function resultText(content: unknown): string {
  * Turns one Claude Code session's SDK messages into append-only transcript
  * entries and live state. Complete assistant messages and tool results
  * persist; stream events only change the live document. Subagent frames
- * (`parent_tool_use_id` set) are left out; the Agent call and its result show.
+ * with a parent call or agent ID are left out; the Agent call and its result show.
  */
 export class ClaudeTranscript {
   private entries: Entry[];
@@ -160,11 +160,13 @@ export class ClaudeTranscript {
   }
 
   private route(message: Loose, result: Applied): boolean {
+    // A subagent's frame is marked by its parent call or by its agent ID.
+    const own = message.parent_tool_use_id == null && message.agent_id == null;
     switch (message.type) {
       case 'system': return this.system(message);
-      case 'stream_event': return message.parent_tool_use_id == null && this.stream(message, result);
-      case 'assistant': return message.parent_tool_use_id == null && this.assistant(message, result);
-      case 'user': return message.parent_tool_use_id == null && this.user(message, result);
+      case 'stream_event': return own && this.stream(message, result);
+      case 'assistant': return own && this.assistant(message, result);
+      case 'user': return own && this.user(message, result);
       case 'result': return this.turnEnded(message, result);
       default: return false;
     }

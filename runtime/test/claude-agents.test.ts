@@ -88,9 +88,9 @@ test('start, own tool frames and reported end produce the host fields without en
   send(update('sdk-task', { status: 'running' }));
   assert.equal(agent().ended_at, ended_at);
   assert.equal(agent().state, 'completed');
-  assert.equal(agent().note, 'All done');
+  assert.equal(agent().note, null);
   assert.equal(agent().task, 'Investigated sources');
-  assert.equal(detail().steps_total, 10);
+  assert.equal(detail().steps_total, usage.tool_uses);
   assert.equal(agent().tokens, 19600);
   assert.equal(agent().elapsed_ms, 22000);
   assert.ok(!JSON.stringify(detail()).includes('sdk-task'));
@@ -146,7 +146,7 @@ test('nested agent and command link to the host parent ID and have no conversati
   assert.equal(tracker.detail(inner.id)?.result, null);
   send(end('sdk-outer', 'completed'));
   send(result('outer-launch', report('Late report')));
-  assert.equal(tracker.detail(outer.id)?.result, 'Late report');
+  assert.equal(tracker.detail(outer.id)?.result, null);
 });
 
 test('only a started background shell qualifies, including a foreground shell later backgrounded', () => {
@@ -169,22 +169,25 @@ test('only a started background shell qualifies, including a foreground shell la
   assert.deepEqual([list().agents[2].task, list().agents[2].harness], ['bash wrap.sh', null]);
 });
 
-test('harness uses the entire tied Bash command, only when it is one literal invocation', () => {
-  const { send, list } = fixture();
-  const cases = new Map<string, string | null>([
-    ['codex exec work', 'codex'], ["'/my tools/pi' -p 'x && y'", 'pi'], ['/bin/claude "explain this"', 'claude'],
-    ['bash wrap.sh', null], ['env codex exec x', null], ['VAR=x codex', null], ['VAR=/bin/codex', null],
-    ['claude-code', null], ['codex $(whoami)', null], ['codex "`whoami`"', null], ['codex <(echo x)', null],
-    ['pi | cat', null], ['pi; make', null], ['pi\nmake', null], ['codex exec ' + 'x'.repeat(20000) + ' && make', null],
-  ]);
-  let i = 0;
-  for (const [command, harness] of cases) {
-    const callId = 'bash' + i++;
-    send(assistant(call(callId, 'Bash', { command })));
-    send(start('shell' + i, { task_type: 'local_bash', is_backgrounded: true, description: 'codex exec', tool_use_id: callId }));
-    assert.equal(list().agents.at(-1)?.harness, harness, command);
-  }
-});
+for (const [command, harness] of [
+  ['codex exec work', 'codex'], ["'/my tools/pi' -p 'x && y'", 'pi'], ['/bin/claude "explain this"', 'claude'],
+  ['bash wrap.sh', null], ['env codex exec x', null], ['VAR=x codex', null], ['VAR=/bin/codex', null],
+  ['claude-code', null], ['codex $(whoami)', null], ['codex "`whoami`"', null], ['codex <(echo x)', null],
+  ['pi | cat', null], ['pi; make', null], ['pi\nmake', null], ['codex exec ' + 'x'.repeat(20000) + ' && make', null],
+  [String.raw`\c\o\d\e\x exec`, 'codex'], ['VAR+=x codex', null], ['codex/', null], ['', null], [' \t ', null],
+  ['claude -p url#auth', 'claude'], ['codex exec fix#123', 'codex'], ['pi done!', 'pi'],
+  ['pi #comment', null], ['pi !word', null], ['! claude', null], ['#path/codex', null],
+  ['codex \t', 'codex'], ['pi\n', 'pi'], ['pi\r\n', null], ['pi -p word\r\n', 'pi'], ['claude -p x \t\n \t', 'claude'], ['pi\n\n', null],
+  ['codex exec work 2>&1', null], ['codex <input', null], ['codex \\\n exec', null], ['"codex\\\n" exec', null],
+  ['codex "wrapped\\\nargument"', null],
+] as const) {
+  test(`command harness for ${JSON.stringify(command).slice(0, 80)} is ${harness}`, () => {
+    const { send, agent } = fixture();
+    send(assistant(call('call', 'Bash', { command })));
+    send(start('shell', { task_type: 'local_bash', is_backgrounded: true, tool_use_id: 'call' }));
+    assert.equal(agent().harness, harness);
+  });
+}
 
 test('background membership replaces ambient flags, never starts or ends a task', () => {
   const { send, list, agent, tracker } = fixture();
@@ -246,8 +249,8 @@ test('text limits use scalars for rows, UTF-16 for prompt and result, and only r
   assert.equal(steps[0].target, '1' + char.repeat(199));
   assert.deepEqual(steps[19], { name: char.repeat(64), target: '20' + char.repeat(198), status: 'error' });
   assert.equal(detail().steps_total, null);
-  send(end('bounded', 'completed', { summary: 'prefix' + char.repeat(520) }));
   send(result('launch', report(char.repeat(3000) + 'Z')));
+  send(end('bounded', 'completed', { summary: 'prefix' + char.repeat(520) }));
   assert.equal(agent().note, char.repeat(512));
   assert.equal(detail().result, char.repeat(2047) + 'Z');
 });
@@ -275,4 +278,273 @@ test('a notification can supply the call ID after the structured result, without
   assert.equal(detail().result, 'Completed before notification');
   assert.equal(list().agents.length, 1);
   assert.equal(detail().agent.call, 'agent-call');
+});
+
+const backgroundEntry = (task_id: string) => ({ task_id, task_type: 'local_agent', description: 'Working' });
+function startedAgent() {
+  const f = fixture();
+  f.send(start('agent', { tool_use_id: 'launch' }));
+  return f;
+}
+
+for (const status of ['completed', 'failed', 'stopped', 'unknown'] as const) {
+  test(`only unanswered steps are interrupted when an agent becomes ${status}`, () => {
+    const { send, detail, tracker } = startedAgent();
+    for (const id of ['done', 'error', 'pending', 'another']) send(assistant(call(id, 'Read'), 'launch'));
+    send(result('done', {}, 'launch'));
+    send(result('error', {}, 'launch', true));
+    if (status === 'unknown') tracker.processEnded();
+    else send(end('agent', status));
+    assert.deepEqual(detail().steps.map(step => step.status), ['done', 'error', 'interrupted', 'interrupted']);
+  });
+}
+
+for (const [started, other] of [['named', undefined], [undefined, 'named']] as const) {
+  test(`${started ?? 'unnamed'} run ignores events from a ${other ?? 'legacy'} run`, () => {
+    const { send, detail } = fixture();
+    send(start('same', { run_id: started }));
+    const before = detail();
+    send(update('same', { description: 'late' }, other));
+    send(progress('same', { run_id: other }));
+    send(end('same', 'failed', { run_id: other }));
+    assert.deepEqual(detail(), before);
+  });
+}
+
+for (const [type, name, content, is_error, status] of [
+  ['web_search_tool_result', 'web_search', [], undefined, 'done'],
+  ['web_search_tool_result', 'web_search', { error_code: 'unavailable' }, undefined, 'error'],
+  ['web_fetch_tool_result', 'web_fetch', { type: 'web_fetch_result' }, undefined, 'done'],
+  ['web_fetch_tool_result', 'web_fetch', { error_code: 'unavailable' }, undefined, 'error'],
+  ['mcp_tool_result', 'lookup', [], true, 'error'],
+  ['mcp_tool_result', 'lookup', [], false, 'done'],
+  ['mcp_tool_result', 'lookup', [], 'false', 'done'],
+] as const) {
+  test(`${type} with ${JSON.stringify(is_error ?? content)} closes the agent step as ${status}`, () => {
+    const { send, detail } = startedAgent();
+    send(assistant({ type: type === 'mcp_tool_result' ? 'mcp_tool_use' : 'server_tool_use', id: 'step', name, input: {} }, 'launch'));
+    send(assistant({ type, tool_use_id: 'step', content, is_error }, 'launch'));
+    assert.deepEqual(detail().steps, [{ name, target: null, status }]);
+  });
+}
+
+for (const status of ['failed', 'stopped', 'unknown'] as const) {
+  test(`a structured report stays absent when an agent ends ${status}`, () => {
+    const { send, detail, tracker } = startedAgent();
+    send(result('launch', report('answer')));
+    if (status === 'unknown') tracker.processEnded();
+    else send(end('agent', status));
+    assert.equal(detail().result, null);
+  });
+}
+
+test('a remote launch receipt supplies no result', () => {
+  const { send, detail } = startedAgent();
+  send(result('launch', { status: 'remote_launched', content: [{ type: 'text', text: 'Receipt' }] }));
+  send(end('agent', 'completed'));
+  assert.equal(detail().result, null);
+});
+
+test('an errored tool result supplies no structured report', () => {
+  const { send, detail } = startedAgent();
+  send(result('launch', report('Not an answer'), null, true));
+  send(end('agent', 'completed'));
+  assert.equal(detail().result, null);
+});
+
+test('an envelope with multiple tool results supplies no structured report', () => {
+  const { send, detail } = startedAgent();
+  const frame = result('launch', report('Ambiguous'));
+  frame.message.content.push(...result('other', {}).message.content);
+  send(frame);
+  send(end('agent', 'completed'));
+  assert.equal(detail().result, null);
+});
+
+test('background membership can supply and replace a live parent and clears the conversation call', () => {
+  const { send, list } = startedAgent();
+  send(start('parent'));
+  send(start('second'));
+  for (const [index, parent_task_id] of ['parent', 'second'].entries()) {
+    send(level([{ ...backgroundEntry('agent'), parent_task_id }]));
+    const [child, ...parents] = list().agents;
+    assert.deepEqual([child.parent, child.call], [parents[index].id, null]);
+  }
+});
+
+test('a background membership report leaves an ended task intact', () => {
+  const { send, detail } = startedAgent();
+  send(start('parent'));
+  send(end('agent', 'completed'));
+  const before = detail();
+  send(level([{ ...backgroundEntry('agent'), parent_task_id: 'parent' }]));
+  send(level([{ ...backgroundEntry('agent'), ambient: true }]));
+  assert.deepEqual(detail(), before);
+});
+
+test('a task cannot be its own parent at start or in a background report', () => {
+  const { send, agent } = fixture();
+  send(start('self', { parent_task_id: 'self', tool_use_id: 'launch' }));
+  assert.equal(agent().parent, null);
+  send(level([{ ...backgroundEntry('self'), parent_task_id: 'self' }]));
+  assert.deepEqual([agent().parent, agent().call], [null, 'launch']);
+});
+
+test('a nested spawn without a parent ID has no conversation call', () => {
+  const { send, agent } = fixture();
+  send(start('inner', { spawn_depth: 2, tool_use_id: 'inner-call' }));
+  assert.deepEqual([agent().parent, agent().call], [null, null]);
+});
+
+test('a launch marked only with agent_id has no conversation call', () => {
+  const { send, agent } = fixture();
+  send({ ...assistant(call('inner-call', 'Agent')), agent_id: 'parent' });
+  send(start('inner', { tool_use_id: 'inner-call' }));
+  assert.equal(agent().call, null);
+});
+
+test('an ambient notification removes a started agent and its detail', () => {
+  const { send, agent, list, tracker } = startedAgent();
+  const { id } = agent();
+  send(end('agent', 'completed', { ambient: true }));
+  assert.deepEqual(list(), { agents: [], running: 0, commands: 0, dropped: 0 });
+  assert.equal(tracker.detail(id), null);
+});
+
+for (const foreground of [false, true]) {
+  test(`hiding a parent clears the link on a ${foreground ? 'yet to be promoted shell' : 'recorded child'}`, () => {
+    const { send, list } = startedAgent();
+    send(start('child', { parent_task_id: 'agent', task_type: foreground ? 'local_bash' : 'local_agent' }));
+    send(level([{ ...backgroundEntry('agent'), ambient: true }]));
+    if (foreground) send(update('child', { is_backgrounded: true }));
+    assert.deepEqual(list().agents.map(agent => agent.parent), [null]);
+  });
+}
+
+test('a foreground shell that ended stays absent after late promotion', () => {
+  const { send, list } = fixture();
+  send(start('shell', { task_type: 'local_bash', is_backgrounded: false }));
+  send(end('shell', 'completed'));
+  send(update('shell', { is_backgrounded: true, description: 'Too late' }));
+  assert.deepEqual(list(), { agents: [], running: 0, commands: 0, dropped: 0 });
+});
+
+test('the first terminal notification fixes the note and counts', () => {
+  const { send, detail } = startedAgent();
+  send(end('agent', 'completed', { usage, summary: 'First' }));
+  const before = detail();
+  assert.deepEqual([before.agent.note, before.agent.steps, before.agent.tokens, before.agent.elapsed_ms],
+    ['First', usage.tool_uses, usage.total_tokens, usage.duration_ms]);
+  send(end('agent', 'completed', { summary: 'Duplicate', usage: { tool_uses: 1, total_tokens: 2, duration_ms: 3 } }));
+  send(end('agent', 'failed', { ambient: true }));
+  assert.deepEqual(detail(), before);
+});
+
+test('a background flag stays unknown until a task reports it', () => {
+  const { send, agent } = startedAgent();
+  send(update('agent', { status: 'running' }));
+  assert.equal(agent().background, null);
+  send(update('agent', { is_backgrounded: true }));
+  assert.equal(agent().background, true);
+});
+
+test('later events cannot reopen a closed tracker', () => {
+  const { send, list, tracker } = startedAgent();
+  tracker.processEnded();
+  const before = list();
+  send(start('new'));
+  send(end('agent', 'completed'));
+  assert.deepEqual(list(), before);
+});
+
+test('before the first drop, a foreground shell can take a slot freed before promotion', () => {
+  const { send, list } = fixture();
+  for (let i = 0; i < 64; i++) send(start(String(i)));
+  send(assistant(call('bash', 'Bash', { command: 'pi -p work' })));
+  send(start('foreground', { task_type: 'local_bash', tool_use_id: 'bash' }));
+  send(end('0', 'completed', { ambient: true }));
+  send(update('foreground', { is_backgrounded: true }));
+  const { agents, dropped } = list();
+  assert.deepEqual([agents.length, agents.at(-1)?.task, dropped], [64, 'pi -p work', 0]);
+});
+
+test('overflow remains in effect after both a dropped and a recorded task become ambient', () => {
+  const { send, list } = fixture();
+  send(start('foreground', { task_type: 'local_bash' }));
+  for (let i = 0; i < 65; i++) send(start(String(i)));
+  send(level(['0', '64'].map(id => ({ ...backgroundEntry(id), ambient: true }))));
+  send(update('foreground', { is_backgrounded: true }));
+  send(start('later'));
+  const { agents, ...counts } = list();
+  assert.equal(agents.length, 63);
+  assert.deepEqual(counts, { dropped: 2, running: 64, commands: 1 });
+});
+
+test('a Bash result releases its command when no task claimed the call', () => {
+  const { send, agent } = fixture();
+  send(assistant(call('bash', 'Bash', { command: 'codex exec' })));
+  send(result('bash', {}));
+  send(start('later', { tool_use_id: 'bash', task_type: 'local_bash', is_backgrounded: true }));
+  assert.deepEqual([agent().task, agent().harness], ['Investigate', null]);
+});
+
+test('unknown and dropped task IDs have no detail', () => {
+  const { send, tracker } = fixture();
+  assert.equal(tracker.detail('absent'), null);
+  for (let i = 0; i < 64; i++) send(start(String(i)));
+  send(start('overflow'));
+  assert.equal(tracker.detail('overflow'), null);
+  assert.equal(tracker.list().agents.length, 64);
+});
+
+test('list and detail return independent copies of the agent and steps', () => {
+  const { send, list, detail } = startedAgent();
+  send(assistant(call('r', 'Read', { file_path: 'a' }), 'launch'));
+  const before = detail();
+  list().agents[0].doing!.target = 'elsewhere';
+  detail().agent.task = '';
+  detail().steps[0].status = 'error';
+  assert.deepEqual(detail(), before);
+});
+
+test('usage counts must be nonnegative safe integers', () => {
+  const { send, agent } = startedAgent();
+  send(progress('agent', { usage: { tool_uses: -1, total_tokens: 1.5, duration_ms: Number.MAX_SAFE_INTEGER + 1 } }));
+  assert.deepEqual([agent().steps, agent().tokens, agent().elapsed_ms], [null, null, null]);
+});
+
+test('partial and malformed usage preserve the last valid count for each field', () => {
+  const { send, agent } = startedAgent();
+  send(progress('agent'));
+  send({ ...progress('agent'), usage: 'invalid' });
+  send({ ...end('agent', 'completed'), usage: { tool_uses: 0, duration_ms: -1 } });
+  assert.deepEqual([agent().steps, agent().tokens, agent().elapsed_ms], [0, usage.total_tokens, usage.duration_ms]);
+});
+
+test('empty optional text is reported as null', () => {
+  const { send, detail } = fixture();
+  send(start('agent', { tool_use_id: 'launch', subagent_type: ' ', prompt: '' }));
+  send(assistant(call('b', 'Bash', { command: '\n \x01 ' }), 'launch'));
+  send(result('launch', report('')));
+  send(end('agent', 'completed', { summary: '' }));
+  const { agent, prompt, result: answer, steps } = detail();
+  assert.deepEqual([agent.name, prompt, answer, agent.note, steps[0].target], [null, null, null, null, null]);
+});
+
+test('a nonboolean background value neither populates the field nor promotes a shell', () => {
+  const { send, list } = fixture();
+  send({ ...start('shell', { task_type: 'local_bash' }), is_backgrounded: 'false' });
+  send({ ...start('agent'), is_backgrounded: 'true' });
+  assert.deepEqual(list().agents.map(agent => agent.background), [null]);
+});
+
+test('invalid array members are skipped while adjacent valid reports are processed', () => {
+  const { send, detail } = startedAgent();
+  const frame = assistant(call('r', 'Read'), 'launch');
+  send({ ...frame, message: { content: [null, frame.message.content[0], { type: 'mcp_tool_result' }] } });
+  send({ ...result('r', {}, 'launch'), message: { content: [null, { type: 'tool_result' }, { type: 'tool_result', tool_use_id: 'r' }] } });
+  send(start('parent'));
+  send({ ...level([]), tasks: [null, { ...backgroundEntry('agent'), parent_task_id: 'parent' }] });
+  assert.equal(detail().steps[0].status, 'done');
+  assert.ok(detail().agent.parent);
 });
