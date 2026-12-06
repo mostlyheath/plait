@@ -3776,13 +3776,60 @@ reply or the reason it stopped, and has no deadline unless `--timeout SECONDS`
 is given. An approval is answered in the app; the command reports that one is
 waiting and exits with code 9.
 
-### The current thread
+### How a run knows it is in Plait
 
-The host adds two variables to the environment of each harness process it
-starts and each command a run executes: `PLAIT_THREAD_ID`, the run's thread,
-and `PLAIT_SOCKET`, the socket path. A login-shell value never replaces them.
+Today every harness gets one block of text from the host at the start of a run,
+headed "Plait run context (host supplied)": the working directory, branch, base
+commit, the kind of checkout, and the rules for working in it. Claude Code gets
+it appended to its system prompt and `CLAUDE_AGENT_SDK_CLIENT_APP=plait` in
+its environment; Codex gets it as developer instructions and sees the client
+name `plait`; Pi gets it in its instructions. No `PLAIT_` variable reaches a
+command a run executes, so a script cannot tell it is in Plait, and the block
+never says what Plait is, which thread the run is, or whether anyone is
+watching.
+
+The command adds three things, the same for every harness.
+
+**Words.** The block gains a short opening and a few facts:
+
+- One sentence on what Plait is: a host that runs agents for a person, who
+  reads the conversation in the Plait app, perhaps on another machine.
+- The thread ID, the machine's name, the harness, and the Plait release.
+- Approvals: `ask` (each call the host asks about waits for the person) or
+  `auto`.
+- The command policy: `trusted` or `sandboxed`.
+- Who sent the message: `person`, or `automation NAME`. An automation's run
+  has no one watching, so the block says to finish without asking and to end
+  with a summary of what was done. Later kinds, such as a chore run, are added
+  here.
+- How to ask the person: today, in the reply; once
+  [waits](CRAFT.md#the-core) exist, with the harness's own question tool.
+- When `plait` is on the run's `PATH`: one line saying so, and that
+  `plait --help` lists what it can do.
+
+The block stays under 2 KiB and states facts only. The same facts are not
+repeated in each message. *Needs measurement:* whether facts that change from
+run to run, such as the base commit, should move out of the system prompt so a
+harness's prompt cache lasts the whole thread.
+
+**Environment.** The host sets these in the environment of each harness
+process it starts and each command a run executes, sandboxed or not:
+
+| Variable | Value |
+| --- | --- |
+| `PLAIT_THREAD_ID` | The run's thread |
+| `PLAIT_SOCKET` | The host socket's path |
+| `PLAIT_SENDER` | `person` or `automation` |
+| `PLAIT_RELEASE` | The host's release, or empty for an untagged build |
+
+They are a fixed list. The host's private variables, such as descriptor
+numbers, still never reach a child, and a login-shell value never replaces
+any of them. A script tests `PLAIT_THREAD_ID` to know it runs in Plait.
+
+**The skill.** How to use the command is taught by a planned skill, not by
+the block. The block says only that the command exists.
+
 With `PLAIT_THREAD_ID` set, `THREAD` may be omitted from `show` and `watch`.
-
 `send`, `stop`, and `new` never default to the current thread, and the command
 refuses `send` and `stop` that name it, with code 2. A run reads its own thread
 but does not drive it. This is a guard against a loop, not a security boundary:
@@ -3843,4 +3890,6 @@ does no work at startup beyond reading its arguments and environment.
 - Request-ID reuse after a connection lost mid-request, against a test host.
 - An older host: a missing operation or capability exits with code 5.
 - The current-thread guard, with and without `PLAIT_THREAD_ID`.
+- For each harness, a command a run executes sees exactly the listed
+  `PLAIT_` variables, and the run context block stays under 2 KiB.
 - `--wait` ending at idle, failure, and an approval.
