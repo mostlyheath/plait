@@ -186,6 +186,16 @@ test('subagent frames, synthetic text, and empty thinking leave no rows', () => 
   assert.equal(render(transcript).messages.at(-1)?.text, 'Total cost: $0.00');
 });
 
+test('agent_id alone keeps subagent replies and tool results out of the conversation', () => {
+  const { transcript, step } = driver();
+  step(assistant({ type: 'tool_use', id: 'main-call', name: 'Read', input: {} }));
+  const before = transcript.view();
+  step(assistant({ type: 'text', text: 'Private reply' }, { agent_id: 'child' }));
+  step({ ...toolResult('main-call', 'Private output'), agent_id: 'child' });
+  assert.deepEqual(transcript.view(), before);
+  assert.equal(render(transcript).tools[0].status, 'running');
+});
+
 test('tool rows use the names the desktop reads, with bounded arguments and results', () => {
   assert.deepEqual(toolCall('Edit', { file_path: '/w/a.ts', old_string: 'x'.repeat(100), new_string: 'y' }), { name: 'edit', arguments: { path: '/w/a.ts', tool: 'Edit' } });
   assert.deepEqual(toolCall('Write', { file_path: '/w/b.ts', content: 'héllo' }), { name: 'write', arguments: { path: '/w/b.ts', bytes: 6 } });

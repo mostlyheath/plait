@@ -6,7 +6,9 @@ import type { Message, Part } from '../transcript.ts';
 import type { Usage } from '../protocol.ts';
 import type { Applied, Entry } from '../external/entries.ts';
 import { clipHead, clipTail } from '../text.ts';
-import { mcpName } from './approval.ts';
+import type { ClaudeAgents } from './agents.ts';
+import { toolCall } from './tool-call.ts';
+export { toolCall } from './tool-call.ts';
 
 export type TurnEnd = { status: 'completed' | 'interrupted' | 'failed'; error?: string; queued: number };
 
@@ -15,8 +17,6 @@ const VIEW_ENTRIES = 100;
 const LIVE_LIMIT = 65536;
 /** A persisted tool result keeps its tail, as the end of command output matters most. */
 const RESULT_LIMIT = 262144;
-/** Each string in persisted tool arguments; a whole written file does not belong in the call row. */
-const ARGUMENT_LIMIT = 8192;
 const ERROR_LIMIT = 1024;
 const UNFINISHED = 'The turn ended before this finished.';
 const ABORTED = new Set(['aborted_streaming', 'aborted_tools']);
@@ -30,7 +30,6 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 function bounded(output: string) {
   return output.length > RESULT_LIMIT ? `[Earlier output omitted]\n${clipTail(output, RESULT_LIMIT)}` : output;
 }
-const clipArgument = (value: unknown) => typeof value === 'string' && value.length > ARGUMENT_LIMIT ? `${clipHead(value, ARGUMENT_LIMIT)}…` : value;
 
 /** How a turn ended, from its `result` message. `error` is Claude Code's text and may quote the provider. */
 export function isTurnEnd(input: SDKMessage | Loose): TurnEnd | undefined {
@@ -42,23 +41,6 @@ export function isTurnEnd(input: SDKMessage | Loose): TurnEnd | undefined {
   const error = message.subtype === 'success' ? text(message.result)
     : (Array.isArray(message.errors) ? message.errors.filter((item: unknown) => typeof item === 'string').join('; ') : '') || String(message.subtype ?? '');
   return { status: 'failed', queued, ...(error ? { error: clipHead(error, ERROR_LIMIT) } : {}) };
-}
-
-/** The row name and arguments the desktop knows: `command` reads `command`, the others read `path`. */
-export function toolCall(name: string, input: Loose): { name: string; arguments: unknown } {
-  const path = text(input.file_path) || text(input.notebook_path) || text(input.path);
-  switch (name) {
-    case 'Bash': return { name: 'command', arguments: { command: clipArgument(text(input.command)), ...(input.description ? { description: clipArgument(input.description) } : {}) } };
-    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { name: 'edit', arguments: { path, tool: name } };
-    case 'Write': return { name: 'write', arguments: { path, bytes: Buffer.byteLength(text(input.content)) } };
-    case 'Read': return { name: 'read', arguments: { path, ...(input.offset !== undefined ? { offset: input.offset } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) } };
-    case 'WebFetch': return { name: 'web_fetch', arguments: { url: clipArgument(text(input.url)) } };
-    case 'WebSearch': return { name: 'web_search', arguments: { query: clipArgument(text(input.query)) } };
-  }
-  const mcp = mcpName(name);
-  const args: Loose = {};
-  for (const [key, value] of Object.entries(input).slice(0, 64)) args[key] = clipArgument(value);
-  return { name: mcp ? `mcp:${mcp.server}/${mcp.tool}` : name, arguments: args };
 }
 
 function resultText(content: unknown): string {
@@ -76,7 +58,7 @@ function resultText(content: unknown): string {
  * Turns one Claude Code session's SDK messages into append-only transcript
  * entries and live state. Complete assistant messages and tool results
  * persist; stream events only change the live document. Subagent frames
- * (`parent_tool_use_id` set) are left out; the Agent call and its result show.
+ * with a parent call or agent ID are left out; the Agent call and its result show.
  */
 export class ClaudeTranscript {
   private entries: Entry[];
@@ -147,11 +129,12 @@ export class ClaudeTranscript {
   permissionMode(): PermissionMode | null { return this.mode; }
   capabilityList(): readonly string[] { return this.capabilities; }
 
-  apply(message: SDKMessage): Applied {
+  apply(message: SDKMessage, agents?: ClaudeAgents): Applied {
     const result: Applied = { append: [], changed: false, placed: [] };
     if (!isObject(message)) return result;
     const before = this.nextId;
     if (typeof message.session_id === 'string' && message.session_id) this.session = message.session_id;
+    agents?.apply(message);
     result.changed = this.route(message as Loose, result);
     if (this.nextId !== before) {
       result.append = this.entries.filter(entry => entry.id >= before);
@@ -177,11 +160,13 @@ export class ClaudeTranscript {
   }
 
   private route(message: Loose, result: Applied): boolean {
+    // A subagent's frame is marked by its parent call or by its agent ID.
+    const own = message.parent_tool_use_id == null && message.agent_id == null;
     switch (message.type) {
       case 'system': return this.system(message);
-      case 'stream_event': return message.parent_tool_use_id == null && this.stream(message, result);
-      case 'assistant': return message.parent_tool_use_id == null && this.assistant(message, result);
-      case 'user': return message.parent_tool_use_id == null && this.user(message, result);
+      case 'stream_event': return own && this.stream(message, result);
+      case 'assistant': return own && this.assistant(message, result);
+      case 'user': return own && this.user(message, result);
       case 'result': return this.turnEnded(message, result);
       default: return false;
     }
