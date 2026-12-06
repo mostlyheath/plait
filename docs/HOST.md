@@ -3719,3 +3719,128 @@ These additive operations are versionless and do not change protocol versions 1â
 - `{"op":"drain_for_update"}` returns `{"draining":true,"active_runs":N}`. Running and approval-waiting threads count as active. New work returns `busy` while accepted work, Stop, approvals, reads and watches continue. Repeating the request is safe.
 - `{"op":"cancel_drain"}` returns `{"draining":false}` and wakes the checkout queue. Drain state is in memory and does not survive a host restart.
 - While draining, a retried request that would admit work also returns `busy`, even if an earlier attempt was already accepted; after the update the same request ID returns its saved result as usual, so a client retries after `busy` rather than treating it as a refusal of the original.
+
+## The plait command
+
+**Status: planned; needs agreement and independent review before code that
+depends on it merges.** Nothing in this section is built. It is the first of
+the host primitives in [The craft lane and the chore lane](CRAFT.md).
+
+`plait` is a command-line client of the host socket. A person, a script, or an
+agent running in a thread uses it to do what the desktop does today, with the
+same operations, request IDs, and receipts. It adds no operation to the host
+and no authority beyond the socket's.
+
+### Packaging and finding the host
+
+- A new crate, `crates/plait-cli`, builds the `plait` binary from
+  `plait-client` and `plait-protocol`. It has no GPUI dependency.
+- Every host package ships `bin/plait` beside `bin/plait-host`. The Linux
+  installer links `~/.local/bin/plait` the way it links `plait-host`, and
+  keeps the link on the same release. *Needs agreement:* how the Mac app puts
+  the command on `PATH` (a palette command that links it into `~/.local/bin`
+  is proposed; nothing is installed without that action).
+- The socket is the first of: `--socket PATH`, `PLAIT_SOCKET`,
+  `$PLAIT_HOST_STORE/host.sock`, then the default store's `host.sock`. The
+  command makes the same ownership, mode, and peer-UID checks as the desktop.
+- It reaches only the host on its own machine. For another machine, run it
+  there, for example `ssh MACHINE plait threads`. There is no bridge mode.
+- It starts with `host_info` and picks the highest protocol version both sides
+  support. A command whose operation or capability the host lacks exits with
+  code 5 and names the release that added it.
+
+### Commands
+
+| Command | Host operations | Notes |
+| --- | --- | --- |
+| `plait status` | `host_info`, `status` | Release, protocol range, default model |
+| `plait threads [--checkout PATH] [--all]` | `list_threads` | Defaults to the checkout containing the working directory |
+| `plait show [THREAD]` | `watch`, first frame only | One snapshot, then the connection closes |
+| `plait watch [THREAD]` | `watch` | Prints each snapshot until interrupted; `--json` only |
+| `plait new [--checkout PATH] [--harness ID] [--model PROVIDER/MODEL] [--mode ID] [--thinking LEVEL]` | `create_thread` | Never starts a run, as in the desktop |
+| `plait send [THREAD] [TEXT \| -] [--queue] [--wait]` | `submit`, then `watch` with `--wait` | `-` reads the message from standard input |
+| `plait stop [THREAD]` | `stop` | |
+| `plait automations` | `list_automations` | |
+| `plait automation show ID` | `get_automation` | |
+| `plait automation run ID` | `run_automation_now` | |
+
+Not in the first version, and each needs its own agreement before it is added:
+answering approvals, Git writes, provider keys and sign-in, command policy,
+Linear writes, and creating or editing automations. Keeping these out keeps
+the surface that the skill teaches to agents to reading, starting, and stopping
+work.
+
+A submission from the command always uses `ask` approval. `--wait` follows the
+thread until it is idle, failed, or waiting for an approval, prints the final
+reply or the reason it stopped, and has no deadline unless `--timeout SECONDS`
+is given. An approval is answered in the app; the command reports that one is
+waiting and exits with code 9.
+
+### The current thread
+
+The host adds two variables to the environment of each harness process it
+starts and each command a run executes: `PLAIT_THREAD_ID`, the run's thread,
+and `PLAIT_SOCKET`, the socket path. A login-shell value never replaces them.
+With `PLAIT_THREAD_ID` set, `THREAD` may be omitted from `show` and `watch`.
+
+`send`, `stop`, and `new` never default to the current thread, and the command
+refuses `send` and `stop` that name it, with code 2. A run reads its own thread
+but does not drive it. This is a guard against a loop, not a security boundary:
+the boundary is the socket, below.
+
+### Output
+
+By default the command prints short lines for a person. With `--json` it
+prints the host's reply line verbatim, `{"ok":true,"result":...}` or
+`{"ok":false,"error":...}`, one per line; `watch` prints one line per frame.
+The exit code is the same either way. Messages for a person go to standard
+error.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | `internal`, or a reply the command cannot read |
+| 2 | Usage error, `invalid_request`, or a message over the request limit |
+| 3 | `not_found` |
+| 4 | `busy` or `conflict` |
+| 5 | Host not reachable, not owned by this user, or older than the command needs |
+| 6 | `permission_denied` |
+| 7 | Outcome unknown |
+| 8 | `model_unavailable` |
+| 9 | `--wait` stopped at an approval |
+
+### Request IDs
+
+`new`, `send`, and `automation run` generate a request ID unless
+`--request-id ID` is given. If the connection fails after the request was
+sent, the command exits with code 7 and prints the ID. Running the same command
+again with `--request-id ID` returns the original receipt; it never retries
+with a fresh ID. During a drain for an update, a retry returns `busy` (code 4)
+even when the first attempt was accepted; retry it after the update.
+
+The command checks a message's size before sending it, so a message too large
+for the 64 KiB request limit fails with code 2 and is never sent.
+
+### Authority
+
+The socket is owner-only and checks the peer's user ID. Any process running as
+the person can already connect to it, so this command gives an agent nothing
+it could not do with a few lines of code. Under the Trusted command policy an
+agent already acts with the person's authority. Under the Sandboxed policy on
+macOS the sandbox denies the connection; the command exits with code 5 and
+says that Plait cannot be reached from the sandbox.
+
+### Speed
+
+On a running host with 100 threads, `plait status` and `plait threads` finish
+within 50 ms of starting, measured from process start to exit. The command
+does no work at startup beyond reading its arguments and environment.
+
+### Tests
+
+- Argument parsing, including `-` for standard input and the size check.
+- The mapping from each host error code to its exit code.
+- Request-ID reuse after a connection lost mid-request, against a test host.
+- An older host: a missing operation or capability exits with code 5.
+- The current-thread guard, with and without `PLAIT_THREAD_ID`.
+- `--wait` ending at idle, failure, and an approval.
