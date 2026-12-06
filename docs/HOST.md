@@ -3806,9 +3806,10 @@ another client started.
 
 A message from the command asks for `ask` approval, the same field the desktop
 sends. That field governs Pi's calls. Codex and Claude Code follow the
-thread's mode instead (see [Codex](#codex) and [Claude Code](#claude-code)): in
-Codex `full_access` or Claude Code `bypass`, calls run without asking whatever
-the message asked for. A receipt does not say which mode a run used, and a
+thread's selected mode instead (see [Codex](#codex) and
+[Claude Code](#claude-code)), whatever the message asked for. In Codex
+`full_access` or Claude Code `bypass` the harness is asked not to prompt, but
+the harness decides: Plait shows any approval request it still sends. A receipt does not say which mode a run used, and a
 mode can change after a message is accepted, so the command does not claim one;
 `plait show` reports the thread's current mode.
 
@@ -3846,7 +3847,7 @@ Three additions, the same for every harness:
   reads the conversation in the Plait app, perhaps on another machine.
 - The thread ID, the machine's name, the harness, and the Plait release.
 - How calls are approved: for Pi, the run's approval, `ask` or `auto`; for
-  Codex and Claude Code, the thread's mode as the harness names it, with its
+  Codex and Claude Code, the thread's selected mode as the harness names it, with its
   one-line description from the catalog. The block does not summarize what a
   mode allows; each harness decides that.
 - For Pi, the command policy: `trusted` or `sandboxed`. Codex and Claude
@@ -3927,14 +3928,17 @@ what is needed to find out what happened:
 
 - `new` and `send`: the request ID and the exact command line to repeat it,
   including the model `new` chose. Repeating it with `--request-id ID` returns
-  the original receipt. One exception: if the checkout was removed or replaced
-  in between, a repeated `new` returns `checkout_missing` (code 3), because the
-  host resolves the path before it looks up the request; `plait threads --all` then
-  shows whether the thread was made. The command never retries with a fresh ID.
+  the original receipt. The command never retries with a fresh ID.
 - `automation run`: the click ID. Repeating with `--click-id ID` returns what
   the host recorded for that click: its claim, `pending` while work is
   outstanding, or its receipt. Whether the click joined a scheduled run is
   known only from that reply.
+- A repeat cannot find the original when what it named is gone: a checkout
+  removed or replaced before a repeated `new`, or an automation deleted before
+  a repeated `automation run`. The host resolves those before it looks up the
+  request, so it returns an error, or for a replaced checkout possibly the
+  saved receipt. The command then says that the first attempt's outcome is
+  still unknown, keeps code 7, and does not guess from the thread list.
 - `stop`: the thread, and a suggestion to run `plait show THREAD`. Stop has no
   request ID, and repeating it could stop a run that started after the first
   Stop, so the command never repeats it.
