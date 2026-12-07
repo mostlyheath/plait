@@ -2,8 +2,9 @@
 
 **Status: planned.** Nothing on this page is built. The direction, the four
 milestones, and the build order below were agreed by the project owner on
-2026-12-06; their release versions on 2026-12-07. Each host contract named here still needs its own agreement and
-independent review before code that depends on it merges (see
+2026-12-06, and their release versions on 2026-12-07. Each host contract
+named here still needs its own agreement and independent review before code
+that depends on it merges (see
 [Contributing](../CONTRIBUTING.md)). Lines marked *Assumed* are defaults taken
 until someone decides otherwise.
 
