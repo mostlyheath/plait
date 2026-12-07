@@ -2,8 +2,9 @@
 
 **Status: planned.** Nothing on this page is built. The direction, the four
 milestones, and the build order below were agreed by the project owner on
-2026-12-06. Each host contract named here still needs its own agreement and
-independent review before code that depends on it merges (see
+2026-12-06, and their release versions on 2026-12-07. Each host contract
+named here still needs its own agreement and independent review before code
+that depends on it merges (see
 [Contributing](../CONTRIBUTING.md)). Lines marked *Assumed* are defaults taken
 until someone decides otherwise.
 
@@ -103,18 +104,23 @@ lines in the skill. The core knows nothing about boards or demos.
 
 ## Build order
 
-The milestones are worked in this order, and the core's primitives in this
-order inside the first:
+The milestones are worked in this order, and each is planned as a release.
+The core is split across the first two releases so that the `plait` command,
+waits, and checks ship before the rest:
 
-1. **Core.** The `plait` command for today's operations; then waits, with
-   approvals moved onto them and questions as the second kind; runs,
-   evidence, and checks; anchors; machine facts and devices; siblings, with
-   the thread graph.
-2. **Chore lane.** Its look is decided first, then issue-triggered runs, the
-   review view, and writing results back to Linear.
-3. **Checked work.** Questions for each harness, the extension switches,
-   Guides, Numbers, Taste, and Point and say.
-4. **Comparing tries.** Takes, then Boards and Demo ready.
+1. **Core, first half (v0.2.0).** The `plait` command for today's operations;
+   then waits, with approvals moved onto them and questions as the second
+   kind (Claude Code's question first); runs, evidence, and checks.
+2. **Core, second half, and the chore lane (v0.3.0).** Anchors; machine facts
+   and devices; siblings, with the thread graph. Then the chore lane: its look
+   is decided first, then issue-triggered runs, the review view, and writing
+   results back to Linear.
+3. **Checked work (v0.4.0).** Questions for each other harness, the extension
+   switches, Guides, Numbers, Taste, and Point and say.
+4. **Comparing tries (v0.5.0).** Takes, then Boards and Demo ready.
+
+A release may also carry work outside these milestones. Version numbers are
+planned, not promised: a release ships when its milestone is done.
 
 Checks and evidence come before siblings, and Guides and Numbers before Takes,
 because checking work is where agents need the most help and where Plait can
