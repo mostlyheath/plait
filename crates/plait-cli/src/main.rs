@@ -4,19 +4,23 @@ mod output;
 mod tests;
 mod versions;
 mod wire;
+mod write;
 
-use args::Command;
+use args::{Command, Message};
 use output::{Failure, Output, invalid_request};
 use plait_client::host::{Client, ThreadSnapshots, check_request_size, watch_request};
 use plait_protocol::host::{
-    Request, ThreadSummary, ThreadsPage,
+    ApprovalMode, ModelChoice, PROTOCOL_VERSION, QueueMode, REQUEST_LIMIT, Request, ThreadSummary,
+    ThreadsPage,
     automations::{self, DetailReply, ListReply},
+    harness::HarnessId,
 };
 use std::{
     collections::HashSet,
     env,
-    io::{self, Write},
-    path::PathBuf,
+    ffi::OsString,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 use wire::{HostFrame, Wire};
@@ -41,16 +45,50 @@ fn threads_request(checkout: Option<PathBuf>, version: u32, minimum: u32) -> Req
     }
 }
 
-fn preflight(command: &mut Command) -> Result<(), Failure> {
-    // Check the mandatory fields before the host_info probe. The transport checks
-    // the final frame again after negotiation adds any version-specific fields.
+fn read_stdin(reader: impl Read) -> Result<String, Failure> {
+    let mut bytes = Vec::new();
+    reader
+        .take(REQUEST_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > REQUEST_LIMIT {
+        return Err(Failure::usage(
+            "Message exceeds the host's 64 KiB request limit.",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| Failure::usage("Standard input must be valid UTF-8."))
+}
+
+fn preflight_id(supplied: Option<&str>, generated: &mut Option<String>) -> String {
+    if let Some(id) = supplied {
+        return id.to_owned();
+    }
+    let id = write::generate_id();
+    *generated = Some(id.clone());
+    id
+}
+
+fn preflight(command: &mut Command, stdin: impl Read) -> Result<Option<String>, Failure> {
+    // Check the mandatory fields with the real request ID before the host_info
+    // probe. The transport checks the final frame again after negotiation adds
+    // any version-specific fields.
+    let mut generated = None;
     match command {
         Command::Automation(id) => {
             check_request_size(&automations::Request::GetAutomation { id: id.clone() })?
         }
+        Command::AutomationRun { id, click_id } => {
+            let probe_id = preflight_id(click_id.as_deref(), &mut generated);
+            check_request_size(&automations::Request::RunAutomationNow {
+                id: id.clone(),
+                request_id: probe_id,
+            })?;
+        }
         Command::Show(id) | Command::Watch(id) => {
             check_request_size(&watch_request(id.clone(), 1))?
         }
+        Command::Stop(id) => check_request_size(&Request::Stop {
+            thread_id: id.clone(),
+        })?,
         Command::Threads {
             checkout,
             all: false,
@@ -62,9 +100,68 @@ fn preflight(command: &mut Command) -> Result<(), Failure> {
             *checkout = Some(path);
             check_request_size(&threads_request(checkout.clone(), 1, 1))?;
         }
+        Command::New {
+            checkout,
+            harness,
+            model,
+            mode,
+            thinking,
+            request_id,
+        } => {
+            let path = match checkout.take() {
+                Some(path) => std::path::absolute(path)?,
+                None => env::current_dir()?,
+            };
+            *checkout = Some(path.clone());
+            let probe_model = model.clone().unwrap_or_else(|| ModelChoice {
+                provider: String::new(),
+                model_id: String::new(),
+            });
+            let probe_id = preflight_id(request_id.as_deref(), &mut generated);
+            let probe = Request::create_thread(
+                path,
+                &probe_model,
+                probe_id,
+                *thinking,
+                harness.unwrap_or(HarnessId::Pi),
+                PROTOCOL_VERSION,
+            )
+            .with_mode(mode.clone());
+            check_request_size(&probe)?;
+        }
+        Command::Send {
+            thread,
+            message,
+            queue,
+            request_id,
+        } => {
+            if matches!(message, Message::Stdin) {
+                *message = Message::StdinText(read_stdin(stdin)?);
+            }
+            let text = match message {
+                Message::Text(text) | Message::StdinText(text) => text,
+                Message::Stdin => unreachable!("stdin loaded above"),
+            };
+            if text.trim().is_empty() {
+                return Err(Failure::usage("Message text must not be empty."));
+            }
+            let probe_id = preflight_id(request_id.as_deref(), &mut generated);
+            let probe = if *queue {
+                Request::submit_when_busy(
+                    thread.clone(),
+                    probe_id,
+                    text.clone(),
+                    ApprovalMode::Ask,
+                    QueueMode::FollowUp,
+                )
+            } else {
+                Request::submit(thread.clone(), probe_id, text.clone(), None)
+            };
+            check_request_size(&probe)?;
+        }
         _ => {}
     }
-    Ok(())
+    Ok(generated)
 }
 
 #[derive(serde::Deserialize)]
@@ -197,7 +294,7 @@ fn list_threads(
     Ok(())
 }
 
-fn unsupported_automations(line: Vec<u8>) -> Failure {
+pub(crate) fn unsupported_automations(line: Vec<u8>) -> Failure {
     Failure {
         line: Some(line),
         ..Failure::new(5, "This host does not support automations.")
@@ -230,8 +327,30 @@ fn show(
     }
 }
 
-fn read(client: &impl Wire, command: Command, out: &mut Output<impl Write>) -> Result<(), Failure> {
-    let host = versions::connect(client, &command)?;
+fn execute(
+    client: &impl Wire,
+    command: Command,
+    socket: &Path,
+    generated_id: Option<&str>,
+    out: &mut Output<impl Write>,
+) -> Result<(), Failure> {
+    let ctx = write::Context {
+        socket,
+        json: out.json,
+        generated_id,
+    };
+    // Build recovery before negotiating so any pre-request error on a repeated
+    // write keeps exit 7 and prints the repeat line.
+    let repeat_recovery = write::repeated_recovery(&command, &ctx);
+    let mut host = match versions::connect(client, &command) {
+        Ok(host) => host,
+        Err(error) => {
+            return Err(match repeat_recovery {
+                Some(recovery) => recovery.still_unknown(&error.message, error.line),
+                None => error,
+            });
+        }
+    };
     match command {
         Command::Status => {
             let mut frame = match host.status {
@@ -255,6 +374,45 @@ fn read(client: &impl Wire, command: Command, out: &mut Output<impl Write>) -> R
         Command::Threads { checkout, .. } => list_threads(client, checkout, &host, out),
         Command::Watch(thread) => show(client, thread, &host, true, out),
         Command::Show(thread) => show(client, thread, &host, false, out),
+        Command::New {
+            checkout,
+            harness,
+            model,
+            mode,
+            thinking,
+            request_id,
+        } => write::create_thread(
+            client,
+            write::NewThread {
+                checkout,
+                harness,
+                model,
+                mode,
+                thinking,
+                request_id,
+            },
+            &mut host,
+            &ctx,
+            out,
+        ),
+        Command::Send {
+            thread,
+            message,
+            queue,
+            request_id,
+        } => write::send(
+            client,
+            write::SendMessage {
+                thread,
+                message,
+                queue,
+                request_id,
+            },
+            &host,
+            &ctx,
+            out,
+        ),
+        Command::Stop(thread) => write::stop(client, thread, &host, &ctx, out),
         Command::Automations => {
             let frame = client.read_reply(&automations::Request::ListAutomations)?;
             if invalid_request(&frame) {
@@ -281,46 +439,142 @@ fn read(client: &impl Wire, command: Command, out: &mut Output<impl Write>) -> R
             }
             out.reply(frame, |w, detail| output::automation(w, &detail.automation))
         }
+        Command::AutomationRun { id, click_id } => {
+            write::run_automation(client, id, click_id, &ctx, out)
+        }
         Command::Help(_) => unreachable!("help is handled before connecting"),
     }
 }
 
-fn run() -> Result<(), Failure> {
-    let mut args = args::parse(
+/// The request or click ID a repeated write names, if this is one.
+fn repeat_id(command: &Command) -> Option<&str> {
+    match command {
+        Command::New { request_id, .. } | Command::Send { request_id, .. } => request_id.as_deref(),
+        Command::AutomationRun { click_id, .. } => click_id.as_deref(),
+        _ => None,
+    }
+}
+
+/// Without a socket there is no repeat line to print, but a repeat still
+/// leaves the first attempt's outcome unknown, so keep exit 7 and the ID.
+fn unknown_without_socket(reason: &str, id: &str) -> Failure {
+    Failure {
+        code: 7,
+        message: format!(
+            "Outcome of the first attempt is still unknown: {reason}\nID: {id}\nRestore the socket path the first attempt used, then repeat the command with the same ID."
+        ),
+        line: None,
+    }
+}
+
+fn resolve_socket(
+    flag: Option<PathBuf>,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, Failure> {
+    plait_client::local_socket::resolve(flag, env).map_err(|error| match error {
+        plait_client::host::Error::Protocol(message) => Failure::usage(message),
+        other => other.into(),
+    })
+}
+
+fn report_failure(
+    error: Failure,
+    json: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> u8 {
+    if error.code == 7 {
+        // Print recovery guidance first so a broken stdout pipe cannot lose
+        // the recovery ID or erase exit 7.
+        let _ = writeln!(stderr, "plait: {}", error.message);
+        let _ = stderr.flush();
+        if json
+            && let Some(line) = &error.line
+            && let Err(io_err) = stdout.write_all(line).and_then(|()| stdout.flush())
+        {
+            let _ = writeln!(stderr, "plait: {io_err}");
+        }
+        return 7;
+    }
+    if json
+        && let Some(line) = &error.line
+        && let Err(io_err) = stdout.write_all(line).and_then(|()| stdout.flush())
+    {
+        let _ = writeln!(stderr, "plait: {io_err}");
+        return 1;
+    }
+    let _ = writeln!(stderr, "plait: {}", error.message);
+    error.code
+}
+
+fn run(stdout: &mut impl Write, stderr: &mut impl Write) -> u8 {
+    let mut args = match args::parse(
         env::args_os().skip(1),
         env::var_os("PLAIT_THREAD_ID"),
         env::var_os("PLAIT_RUN").is_some(),
-    )?;
+    ) {
+        Ok(args) => args,
+        Err(error) => return report_failure(error, false, stdout, stderr),
+    };
+    let json = args.json;
     let mut out = Output {
-        writer: io::stdout().lock(),
-        json: args.json,
+        writer: stdout,
+        json,
     };
     if let Command::Help(usage) = args.command {
-        out.writer.write_all(usage.as_bytes())?;
-        return Ok(());
+        return match out.writer.write_all(usage.as_bytes()) {
+            Ok(()) => 0,
+            Err(error) => report_failure(error.into(), false, out.writer, stderr),
+        };
     }
-    preflight(&mut args.command)?;
-    let client = Client::local(args.socket).map_err(|error| match error {
+    let socket = match resolve_socket(args.socket, |name| env::var_os(name)) {
+        Ok(path) => path,
+        Err(error) => {
+            let error = match repeat_id(&args.command) {
+                Some(id) => unknown_without_socket(&error.message, id),
+                None => error,
+            };
+            return report_failure(error, json, out.writer, stderr);
+        }
+    };
+    let generated_id = match preflight(&mut args.command, io::stdin().lock()) {
+        Ok(id) => id,
+        Err(error) => {
+            // A repeat that fails its own checks still leaves the first
+            // attempt's outcome unknown, so it keeps exit 7 and the repeat line.
+            let ctx = write::Context {
+                socket: &socket,
+                json,
+                generated_id: None,
+            };
+            let error = match write::repeated_recovery(&args.command, &ctx) {
+                Some(recovery) => recovery.still_unknown(&error.message, None),
+                None => error,
+            };
+            return report_failure(error, json, out.writer, stderr);
+        }
+    };
+    let client = match Client::local(Some(socket.clone())).map_err(|error| match error {
         plait_client::host::Error::Protocol(message) => Failure::usage(message),
         other => other.into(),
-    })?;
-    if let Err(error) = read(&client, args.command, &mut out) {
-        if out.json
-            && let Some(line) = &error.line
-        {
-            out.writer.write_all(line)?;
-        }
-        return Err(error);
+    }) {
+        Ok(client) => client,
+        Err(error) => return report_failure(error, json, out.writer, stderr),
+    };
+    match execute(
+        &client,
+        args.command,
+        &socket,
+        generated_id.as_deref(),
+        &mut out,
+    ) {
+        Ok(()) => 0,
+        Err(error) => report_failure(error, json, out.writer, stderr),
     }
-    Ok(())
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("plait: {}", error.message);
-            ExitCode::from(error.code)
-        }
-    }
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+    ExitCode::from(run(&mut stdout, &mut stderr))
 }

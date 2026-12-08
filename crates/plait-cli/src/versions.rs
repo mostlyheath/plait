@@ -32,6 +32,13 @@ pub fn status(version: u32) -> Request {
     }
 }
 
+fn is_versionless(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Automations | Command::Automation(_) | Command::AutomationRun { .. }
+    )
+}
+
 pub fn connect(client: &impl Wire, command: &Command) -> Result<Negotiated, Failure> {
     let info = client.read_reply(&release::Request::HostInfo)?;
     let negotiated = if invalid_request(&info) {
@@ -40,9 +47,7 @@ pub fn connect(client: &impl Wire, command: &Command) -> Result<Negotiated, Fail
         let (info, _) = unpack(info)?;
         let info = verified_info(info)?;
         let version = PROTOCOL_VERSION.min(info.protocol_max);
-        if version < info.protocol_min
-            && !matches!(command, Command::Automation(_) | Command::Automations)
-        {
+        if version < info.protocol_min && !is_versionless(command) {
             return Err(Failure::new(
                 5,
                 format!(
@@ -61,7 +66,23 @@ pub fn connect(client: &impl Wire, command: &Command) -> Result<Negotiated, Fail
         Command::Threads { all: true, .. } if negotiated.version < 3 => {
             Err(Failure::new(5, "threads --all requires host protocol 3."))
         }
-        Command::Automations | Command::Automation(_) => Ok(negotiated),
+        Command::Send { queue: true, .. } if negotiated.version < 3 => {
+            Err(Failure::new(5, "send --queue requires host protocol 3."))
+        }
+        Command::New { harness, mode, .. }
+            if (harness.is_some() || mode.is_some()) && negotiated.version < 4 =>
+        {
+            Err(Failure::new(
+                5,
+                "new --harness and --mode require host protocol 4.",
+            ))
+        }
+        Command::New {
+            thinking: Some(_), ..
+        } if negotiated.version < 3 => {
+            Err(Failure::new(5, "new --thinking requires host protocol 3."))
+        }
+        cmd if is_versionless(cmd) => Ok(negotiated),
         _ if negotiated.version < 1 => {
             Err(Failure::new(5, "This command requires host protocol 1."))
         }

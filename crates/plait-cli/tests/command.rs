@@ -94,3 +94,28 @@ fn encoded_request_size_precedes_host_negotiation() {
         );
     }
 }
+
+#[test]
+fn a_repeat_that_fails_its_own_checks_keeps_exit_7_and_the_repeat_line() {
+    // Empty standard input fails the message check before any host contact,
+    // but the first attempt's outcome is still unknown.
+    let output = offline(&["send", "t1", "-", "--request-id", "r1"], false);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(7), "{stderr}");
+    assert!(stderr.contains("still unknown"), "{stderr}");
+    assert!(stderr.contains("--request-id r1"), "{stderr}");
+    assert!(stderr.contains("Pipe the same message again."), "{stderr}");
+}
+
+#[test]
+fn a_repeat_without_a_socket_keeps_exit_7_and_the_id() {
+    let output = Command::new(env!("CARGO_BIN_EXE_plait-cli"))
+        .args(["send", "t1", "hi", "--request-id", "r1"])
+        .env_clear()
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(7), "{stderr}");
+    assert!(stderr.contains("ID: r1"), "{stderr}");
+    assert!(stderr.contains("Restore the socket path"), "{stderr}");
+}

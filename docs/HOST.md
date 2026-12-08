@@ -3999,15 +3999,23 @@ what is needed to find out what happened:
   removed or replaced before a repeated `new`, or an automation deleted before
   a repeated `automation run`. The host resolves those before it looks up the
   request, so it returns an error, or for a replaced checkout possibly the
-  saved receipt. The command then says that the first attempt's outcome is
-  still unknown, keeps code 7, and does not guess from the thread list.
+  saved receipt. On a repeated `new` (with `--request-id`), any host error
+  (including `invalid_request`, `checkout_missing`, and `not_found`) keeps code
+  7 and says that the first attempt's outcome is still unknown, without
+  guessing from the thread list; a receipt from the host is accepted (code 0)
+  because it is the host's record of the original request. On a repeated
+  `automation run`, `not_found` likewise keeps code 7 and says that the first
+  attempt's outcome is still unknown.
 - `stop`: the thread, and a suggestion to run `plait show THREAD`. Stop has no
   request ID, and repeating it could stop a run that started after the first
   Stop, so the command never repeats it.
 
-During a drain for an update, a repeated `new` or `send` returns `busy` (code
-4) even when the first attempt was accepted; repeat it after the update. A
-repeated `automation run` may return its saved receipt instead.
+During a drain for an update, the host returns `busy` for a repeated `new` or
+`send` even when the first attempt was accepted. The host gives the same code
+when a queue is full, so on a repeat the command keeps code 7, prints the
+host's reason, which for a drain says to try again after the update, and
+prints the repeat line again. A repeated `automation run` may return its saved
+receipt instead.
 
 The command checks a message's size before sending it, so a message too large
 for the 64 KiB request limit fails with code 2 and is never sent.
