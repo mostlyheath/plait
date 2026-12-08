@@ -95,9 +95,16 @@ export function addEndpoint(file: EndpointFile, id: string, change: Required<End
  * Applies the change to the file in memory and says whether the entry moves to another origin,
  * where its stored credential must not follow it.
  */
-export function updateEndpoint(file: EndpointFile, id: string, change: EndpointChange): boolean {
+export function updateEndpoint(file: EndpointFile, id: string, change: EndpointChange, requireUnused: () => void): boolean {
   const entry = existing(file, id);
   const moved = change.baseUrl !== undefined && origin(change.baseUrl) !== origin(entry.baseUrl);
+  const models = Array.isArray(entry.models) ? entry.models.filter(object) : [];
+  // Retained models keep their overrides. Dropping one can put its ID back on the provider origin.
+  const nextModels = change.modelIds?.map(id => models.find(model => model.id === id) ?? { id });
+  if (moved || (nextModels && models.some(model => {
+    const next = nextModels.find(item => item.id === model.id);
+    return origin(model.baseUrl ?? entry.baseUrl) !== origin(next?.baseUrl ?? entry.baseUrl);
+  }))) requireUnused();
   // A key or header that reads the environment or runs a command, or a sign-in, was set up for
   // one server and lives in models.json, so only an entry with literal values moves here.
   if (moved && !literalOnly(entry)) {
@@ -105,11 +112,7 @@ export function updateEndpoint(file: EndpointFile, id: string, change: EndpointC
   }
   if (change.name !== undefined) entry.name = change.name;
   if (change.baseUrl !== undefined) entry.baseUrl = change.baseUrl;
-  if (change.modelIds !== undefined) {
-    const models = Array.isArray(entry.models) ? entry.models.filter(object) : [];
-    // A model that stays keeps the fields written for it by hand, such as its context window.
-    entry.models = change.modelIds.map(model => models.find(item => item.id === model) ?? { id: model });
-  }
+  if (nextModels) entry.models = nextModels;
   return moved;
 }
 

@@ -105,7 +105,9 @@ for evidence and limits.
   Numbers, Demo ready) whose features are off by default. The direction,
   milestones and order were agreed on 2026-12-06; each host contract, the
   chore lane's look, and writing results back to Linear still need
-  agreement. See [The craft lane and the chore lane](CRAFT.md).
+  agreement. The first of them, the `plait` command's contract, was agreed on
+  2026-12-08 (see [Host contract](HOST.md#the-plait-command)). See
+  [The craft lane and the chore lane](CRAFT.md).
 
 ### Later
 

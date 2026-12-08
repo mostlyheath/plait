@@ -940,10 +940,16 @@ login environment and the result also has
 the last successful read is not yet in use. The field is absent otherwise, and
 older clients ignore it.
 
-A run in progress keeps the registry it started with, including a provider or
-endpoint that the reload removed. Credentials are read from Pi's store for each
-model request, so signing out of a provider fails a run that needs it at its
-next model request.
+A run in progress keeps the registry it started with. Pi reads credentials
+from its store for each model request, so signing out of a provider fails a run
+that needs it at its next model request. While a run, thread-naming job, or
+saved endpoint check uses a custom provider, the host refuses to remove it or
+change the origin of its address or any model override. Key and path changes
+on the same origin are allowed. This keeps an edit made through this host
+from re-pointing a provider that something is using. It does not yet make a
+saved key unable to reach another server in every case; the known gaps are
+listed under [Custom endpoints](#custom-endpoints).
+
 Every operation below that changes a credential or an endpoint reloads before it
 replies; the next `status` already shows the change.
 
@@ -965,11 +971,13 @@ login shell, read the same way as a trusted command's environment (see
 - **Detached runs.** Detached Pi runners (opt-in, off by default) resolve
   credentials from the host environment only, without the login shell. Before
   accepting a detached run, the host resolves the run's provider with its own
-  registry. If that credential uses a login-shell value, or the lookup fails,
-  the host refuses the run before accepting it with `model_unavailable`: "This
-  provider's key comes from your shell; detached runs can't use it yet. Turn
-  off detached runs or set the key on the host." A detached run never uses a
-  different credential from the host's.
+  registry. If that credential uses a login-shell value, the host refuses the
+  run before accepting it with `model_unavailable`: "This provider's key comes
+  from your shell; detached runs can't use it yet. Turn off detached runs or
+  set the key on the host." If the lookup fails, the refusal is "The host could
+  not read this provider’s credential. Check the provider in Settings and retry
+  the detached run." A detached run never uses a different credential from the
+  host's.
 - **Precedence.** A variable the host process has wins over the shell's, even
   when it is set to an empty or blank value, which Pi treats as unset.
   `PLAIT_`-prefixed names are never answered from the shell. Neither are the
@@ -1131,14 +1139,29 @@ Pi's `models.json`:
   set up for one server; change the address in `models.json` itself. A new path
   on the same origin can still be set.
 - **A saved key is bound to its server.** Pi uses a credential stored for an
-  entry in `auth.json` before the entry's own `apiKey`. When `update_endpoint`
+  entry in `auth.json` before the entry's own `apiKey`. While a run,
+  thread-naming job, or saved endpoint check uses that provider ID,
+  `remove_endpoint` and any `update_endpoint` that changes the provider's
+  origin (scheme, host, or port) or a model override's effective origin
+  return `busy` before writing either file. The message is “A run is using
+  this endpoint. Wait for it to finish or stop it, then change the address.”
+  A key or path change on the same origin is allowed. When `update_endpoint`
   moves an entry to another origin, the host removes that credential first,
   then writes the new address, and only then stores the request's `key`, if
   any. If removing fails, nothing changes. If a later step fails, the reply is
   an error and the entry is left without a saved key (at its old address if the
-  address write failed), so a saved key is never sent to a server it was not
-  entered for. `add_endpoint` likewise
+  address write failed). `add_endpoint` likewise
   removes a credential left under the new entry's ID before writing the entry.
+  **Known gaps.** The host does not yet promise that a saved key reaches only
+  the server it was entered for. Still possible: two hosts with different
+  stores sharing one Pi agent folder (each checks only its own uses); a model
+  whose API or inherited address changes without its own `baseUrl` changing
+  (for example an Azure model whose address comes from the environment, or
+  reordered models that supply the provider's default); a move that keeps a
+  model override at the old origin, so the new key is later sent there; a
+  `set_provider_key` sent for an endpoint that another client moved since it
+  was read; a model server that redirects a request to another origin; and
+  any edit to `models.json` outside Plait.
 - Built-in providers cannot be edited or removed here. `remove_endpoint` deletes
   the stored key first, then the entry.
 - With `key`, `add_endpoint` and `update_endpoint` save the entry first. If
@@ -1165,7 +1188,9 @@ replies.
 The reply codes are the existing ones. `invalid_request`: malformed input, an
 unknown field, a provider that lacks the requested method, or a built-in provider
 given as an endpoint. `not_found`: unknown provider, endpoint, or sign-in ID.
-`busy`: four sign-ins already in progress. `conflict`: an existing endpoint or
+`busy`: four sign-ins already in progress, or `update_endpoint` would change
+an origin or `remove_endpoint` would remove a custom endpoint while a run,
+thread-naming job, or saved endpoint check is using it. `conflict`: an existing endpoint or
 provider ID, an `answer_sign_in` when no input is pending, or a `models.json` the
 host will not rewrite. `internal`: Pi could not store, remove, or reload. Messages
 name the field at fault and never repeat its value.
@@ -3735,12 +3760,14 @@ These additive operations are versionless and do not change protocol versions 1�
 
 ## The plait command
 
-**Implementation in progress.** The workspace binary implements `status`,
-`threads`, `show`, `watch`, `automations`, and `automation show`.
-Packaging, commands that change host state, and run context integration are
-planned. Changes still require agreement and independent review before merge.
-This command is the first of the host primitives in
-[The craft lane and the chore lane](CRAFT.md). A first independent review (GPT-6.2 Astra, high, via Codex) shaped this version.
+**Status: in progress; agreed on 2026-12-08.** The workspace binary
+`plait-cli` implements the read commands: `status`, `threads`, `show`,
+`watch`, `automations`, and `automation show`. Commands that change host
+state, packaging, and the run environment are planned and not yet built. It
+is the first of the host primitives in
+[The craft lane and the chore lane](CRAFT.md). Four rounds of independent
+review (GPT-6.2 Astra, high, via Codex) shaped this version, and the project
+owner agreed to it, including the binary name below, on 2026-12-08.
 
 `plait` is a command-line client of the host socket. A person or a script uses
 it to do what the desktop does today, with the same operations, request IDs,
@@ -3752,8 +3779,8 @@ authority beyond the socket's.
 - A new crate, `crates/plait-cli`, builds a binary from `plait-client` and
   `plait-protocol`, with no GPUI dependency. The desktop crate's binary is
   already named `plait`, so in the workspace the command's binary is
-  `plait-cli`; packages install it as `bin/plait`. *Needs agreement:* this,
-  or renaming the desktop's binary.
+  `plait-cli`; packages install it as `bin/plait`. The desktop's binary keeps
+  its name (agreed 2026-12-08).
 - Every host package ships `bin/plait` beside `bin/plait-host`. On Linux, the
   installer and the host's own update both link `~/.local/bin/plait` to the
   same release as `~/.local/bin/plait-host`, and move both links together.

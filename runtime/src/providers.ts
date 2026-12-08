@@ -38,7 +38,7 @@ export type ProviderSource = {
 /** A login-shell read, numbered when it started so a slower, older read cannot win. */
 type Reading = { ticket: number; env: Record<string, string> };
 /** What a reload replaces. `Runtime` has this shape. */
-export type RegistryHolder = { models: Models; authenticated: Set<string> };
+export type RegistryHolder = { models: Models; authenticated: Set<string>; runUsesEndpoint?(id: string): boolean };
 
 export type ProviderView = {
   id: string; name: string; kind: 'builtin' | 'custom'; authenticated: boolean;
@@ -148,6 +148,8 @@ export class Providers {
   private readonly source: ProviderSource;
   readonly signIns: SignIns;
   private reloading: Promise<void> = Promise.resolve();
+  private endpointEdits: Promise<void> = Promise.resolve();
+  private readonly endpointUses = new Map<string, number>();
   private closed = false;
   // The login environment the current registry resolves keys with; it is replaced only with the registry.
   private environment?: Record<string, string>;
@@ -181,10 +183,34 @@ export class Providers {
       case 'cancel_sign_in': return { sign_in: this.signIns.cancel(identifier(request, 'sign_in_id')) };
       case 'set_provider_key': return { provider: await this.setKey(text(request, 'provider', 128), text(request, 'key', SECRET_LIMIT)) };
       case 'sign_out_provider': return { provider: await this.signOut(text(request, 'provider', 128)) };
-      case 'add_endpoint': return { provider: await this.addEndpoint(request) };
-      case 'update_endpoint': return { provider: await this.updateEndpoint(request) };
-      case 'remove_endpoint': return { removed: await this.removeEndpoint(text(request, 'id', 128)) };
+      case 'add_endpoint': return { provider: await this.serializeEndpoint(() => this.addEndpoint(request)) };
+      case 'update_endpoint': return { provider: await this.serializeEndpoint(() => this.updateEndpoint(request)) };
+      case 'remove_endpoint': return { removed: await this.serializeEndpoint(() => this.removeEndpoint(text(request, 'id', 128))) };
       default: return this.checkEndpoint(request);
+    }
+  }
+
+  private serializeEndpoint<T>(work: () => T | Promise<T>): Promise<T> {
+    const result = this.endpointEdits.then(work);
+    this.endpointEdits = result.then(() => {}, () => {});
+    return result;
+  }
+
+  /** Share the edit queue only for registration so an edit can report busy while the request runs. */
+  async usingEndpoint<T>(id: string, use: () => Promise<T>): Promise<T> {
+    if (this.source.builtin.has(id)) return use();
+    await this.serializeEndpoint(() => { this.endpointUses.set(id, (this.endpointUses.get(id) ?? 0) + 1); });
+    try { return await use(); }
+    finally {
+      const remaining = this.endpointUses.get(id)! - 1;
+      if (remaining) this.endpointUses.set(id, remaining);
+      else this.endpointUses.delete(id);
+    }
+  }
+
+  private requireUnused(id: string): void {
+    if (this.endpointUses.has(id) || this.holder.runUsesEndpoint?.(id)) {
+      fail('busy', 'A run is using this endpoint. Wait for it to finish or stop it, then change the address.');
     }
   }
 
@@ -256,9 +282,13 @@ export class Providers {
    */
   async detachedRunProblem(providerId: string): Promise<string | undefined> {
     const models = this.registry.models;
-    let failed = false;
-    const values = await shellValuesUsed(() => models.getAuth(providerId, { signal: AbortSignal.timeout(PI_DEADLINE_MS) }).catch(() => { failed = true; }));
-    return failed || Object.keys(values).length > 0 ? DETACHED_SHELL_KEY : undefined;
+    try {
+      const values = await shellValuesUsed(() => models.getAuth(providerId, { signal: AbortSignal.timeout(PI_DEADLINE_MS) }));
+      return Object.keys(values).length > 0 ? DETACHED_SHELL_KEY : undefined;
+    } catch {
+      // A store that cannot be read is not a shell key; say what to check instead.
+      return 'The host could not read this provider’s credential. Check the provider in Settings and retry the detached run.';
+    }
   }
 
   /** The provider list, for `list_providers` and for any reply that later wants to include it. */
@@ -270,6 +300,7 @@ export class Providers {
   async close(): Promise<void> {
     this.closed = true;
     await this.signIns.close();
+    await this.endpointEdits;
     await this.reloading;
     await Promise.allSettled([this.registry, ...this.retired].map(registry => registry.settle()));
   }
@@ -400,7 +431,7 @@ export class Providers {
     const key = request.key === undefined ? undefined : text(request, 'key', SECRET_LIMIT);
     if (name === undefined && baseUrl === undefined && models === undefined) return key === undefined ? this.one(id) : this.setKey(id, key);
     const file = await readEndpoints(this.modelsPath());
-    const moved = updateEndpoint(file, id, { name, baseUrl, modelIds: models });
+    const moved = updateEndpoint(file, id, { name, baseUrl, modelIds: models }, () => this.requireUnused(id));
     if (!moved) {
       await this.commit(file, () => this.lists(id, models));
       return key === undefined ? this.one(id) : this.setKey(id, key);
@@ -415,6 +446,7 @@ export class Providers {
 
   private async removeEndpoint(value: string): Promise<string> {
     const id = this.custom(value);
+    this.requireUnused(id);
     const file = await readEndpoints(this.modelsPath());
     removeEndpoint(file, id);
     // The key goes first: a listed endpoint without its key is visible, an orphaned key is not.
@@ -436,7 +468,12 @@ export class Providers {
       const key = request.key === undefined ? undefined : text(request, 'key', SECRET_LIMIT);
       return checkEndpoint(endpointUrl(text(request, 'base_url', 2048)), key === undefined ? {} : { authorization: `Bearer ${key}` });
     }
-    const provider = this.provider(this.custom(text(request, 'id', 128)));
+    const id = this.custom(text(request, 'id', 128));
+    return this.usingEndpoint(id, () => this.checkSavedEndpoint(id));
+  }
+
+  private async checkSavedEndpoint(id: string) {
+    const provider = this.provider(id);
     // The saved endpoint is checked with its saved key; neither is sent back.
     const auth = await this.registry.models.getAuth(provider.id, { signal: AbortSignal.timeout(PI_DEADLINE_MS) }).catch(() => undefined);
     const baseUrl = auth?.auth.baseUrl ?? provider.baseUrl;

@@ -395,7 +395,10 @@ impl Plait {
         workspace.source = Source::Host(view.host);
         workspace.failed = false;
         // New providers on the host, such as keys read from the login shell, change the catalog.
-        self.host.connection.providers_revision = view.providers_revision;
+        if self.host.connection.providers_revision != view.providers_revision {
+            self.host.connection.providers_revision = view.providers_revision;
+            self.providers.rows_stale = true;
+        }
         self.refresh_stale_catalog(cx);
         self.update_window_title(window);
         if !self.tabs.persistence.host_loaded && !self.tabs.persistence.host_loading {

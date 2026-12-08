@@ -3,6 +3,7 @@ import type { Models } from '@earendil-works/pi-ai';
 import { fail } from './protocol.ts';
 import type { ModelChoice, Snapshot } from './protocol.ts';
 import type { Store } from './store.ts';
+import type { Providers } from './providers.ts';
 import { clipHead } from './text.ts';
 
 export type NamingSettings = { enabled: boolean; model: ModelChoice | null };
@@ -57,7 +58,7 @@ export async function nameThread(models: Models, model: ModelChoice, text: strin
 
 type Job = { id: string; request: string; text: string; fallback: string | undefined; model: ModelChoice; revision: number };
 type Owner = {
-  models: Models; authenticated: Set<string>;
+  models: Models; authenticated: Set<string>; providers?: Providers;
   snapshot(id: string): Snapshot;
   save(snapshot: Snapshot): void;
 };
@@ -136,7 +137,15 @@ export class ThreadNaming {
         if (before.renamed || before.title !== job.fallback) continue;
         // Race the deadline as well as passing it through: a broken endpoint must not hold the queue.
         const aborted = new Promise<undefined>(resolve => controller.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
-        const title = await Promise.race([this.call(this.owner.models, job.model, job.text, controller.signal), aborted]);
+        const call = async () => {
+          if (controller.signal.aborted || !this.owner.authenticated.has(job.model.provider)) return;
+          return this.call(this.owner.models, job.model, job.text, controller.signal);
+        };
+        // Hold the endpoint until the request settles or the deadline aborts it: an aborted fetch
+        // sends nothing more, and a request that never settles must not block endpoint edits.
+        const bounded = () => Promise.race([call(), aborted]);
+        const request = this.owner.providers ? this.owner.providers.usingEndpoint(job.model.provider, bounded) : bounded();
+        const title = await Promise.race([request, aborted]);
         if (!title || controller.signal.aborted || this.closed || job.revision !== this.revision) continue;
         const current = this.owner.snapshot(job.id);
         if (current.renamed || current.title !== job.fallback || !this.first(job.id, job.request)) continue;

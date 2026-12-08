@@ -84,6 +84,13 @@ class NextPreview(unittest.TestCase):
         self.assertEqual(plan.next_tag("0.2.0", tags), "v0.2.0-preview.1")
         self.assertEqual(plan.next_tag("0.1.0", tags), "v0.1.0-preview.24")
 
+    def test_a_new_versions_notes_start_after_the_newest_earlier_release(self):
+        tags = ["v0.1.0-preview.93", "v0.1.0", "v0.1.0-preview.9", "v0.2.0-preview.1", "notes"]
+        self.assertEqual(plan.notes_base("0.1.1", tags), "v0.1.0")
+        self.assertEqual(plan.notes_base("0.1.0", tags), "v0.1.0-preview.93")
+        self.assertEqual(plan.notes_base("0.3.0", tags), "v0.2.0-preview.1")
+        self.assertIsNone(plan.notes_base("0.0.1", tags))
+
     def test_the_version_is_matched_whole(self):
         self.assertEqual(plan.next_tag("0.1.0", ["v0.1.00-preview.7", "v0x1x0-preview.8"]), "v0.1.0-preview.1")
 
