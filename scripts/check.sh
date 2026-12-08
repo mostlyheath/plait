@@ -54,6 +54,8 @@ check_rust() {
     else
         python3 -m unittest discover -s scripts/acceptance -p 'test_*.py'
     fi
+    # The installer's file moves, with signing and copying faked, on every platform.
+    bash scripts/tests/test-update-installed-app.sh
     # The protocol dependency closure must stay free of platform I/O and UI crates, on
     # every target. The cryptography entries are pure Ed25519/SHA-2 implementations
     # (fiat-crypto is curve25519-dalek's verified pure-Rust backend on some targets);
