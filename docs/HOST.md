@@ -940,10 +940,16 @@ login environment and the result also has
 the last successful read is not yet in use. The field is absent otherwise, and
 older clients ignore it.
 
-A run in progress keeps the registry it started with, including a provider or
-endpoint that the reload removed. Credentials are read from Pi's store for each
-model request, so signing out of a provider fails a run that needs it at its
-next model request.
+A run in progress keeps the registry it started with. Pi reads credentials
+from its store for each model request, so signing out of a provider fails a run
+that needs it at its next model request. While a run, thread-naming job, or
+saved endpoint check uses a custom provider, the host refuses to remove it or
+change the origin of its address or any model override. Key and path changes
+on the same origin are allowed. This keeps an edit made through this host
+from re-pointing a provider that something is using. It does not yet make a
+saved key unable to reach another server in every case; the known gaps are
+listed under [Custom endpoints](#custom-endpoints).
+
 Every operation below that changes a credential or an endpoint reloads before it
 replies; the next `status` already shows the change.
 
@@ -1131,14 +1137,29 @@ Pi's `models.json`:
   set up for one server; change the address in `models.json` itself. A new path
   on the same origin can still be set.
 - **A saved key is bound to its server.** Pi uses a credential stored for an
-  entry in `auth.json` before the entry's own `apiKey`. When `update_endpoint`
+  entry in `auth.json` before the entry's own `apiKey`. While a run,
+  thread-naming job, or saved endpoint check uses that provider ID,
+  `remove_endpoint` and any `update_endpoint` that changes the provider's
+  origin (scheme, host, or port) or a model override's effective origin
+  return `busy` before writing either file. The message is “A run is using
+  this endpoint. Wait for it to finish or stop it, then change the address.”
+  A key or path change on the same origin is allowed. When `update_endpoint`
   moves an entry to another origin, the host removes that credential first,
   then writes the new address, and only then stores the request's `key`, if
   any. If removing fails, nothing changes. If a later step fails, the reply is
   an error and the entry is left without a saved key (at its old address if the
-  address write failed), so a saved key is never sent to a server it was not
-  entered for. `add_endpoint` likewise
+  address write failed). `add_endpoint` likewise
   removes a credential left under the new entry's ID before writing the entry.
+  **Known gaps.** The host does not yet promise that a saved key reaches only
+  the server it was entered for. Still possible: two hosts with different
+  stores sharing one Pi agent folder (each checks only its own uses); a model
+  whose API or inherited address changes without its own `baseUrl` changing
+  (for example an Azure model whose address comes from the environment, or
+  reordered models that supply the provider's default); a move that keeps a
+  model override at the old origin, so the new key is later sent there; a
+  `set_provider_key` sent for an endpoint that another client moved since it
+  was read; a model server that redirects a request to another origin; and
+  any edit to `models.json` outside Plait.
 - Built-in providers cannot be edited or removed here. `remove_endpoint` deletes
   the stored key first, then the entry.
 - With `key`, `add_endpoint` and `update_endpoint` save the entry first. If
@@ -1165,7 +1186,9 @@ replies.
 The reply codes are the existing ones. `invalid_request`: malformed input, an
 unknown field, a provider that lacks the requested method, or a built-in provider
 given as an endpoint. `not_found`: unknown provider, endpoint, or sign-in ID.
-`busy`: four sign-ins already in progress. `conflict`: an existing endpoint or
+`busy`: four sign-ins already in progress, or `update_endpoint` would change
+an origin or `remove_endpoint` would remove a custom endpoint while a run,
+thread-naming job, or saved endpoint check is using it. `conflict`: an existing endpoint or
 provider ID, an `answer_sign_in` when no input is pending, or a `models.json` the
 host will not rewrite. `internal`: Pi could not store, remove, or reload. Messages
 name the field at fault and never repeat its value.
