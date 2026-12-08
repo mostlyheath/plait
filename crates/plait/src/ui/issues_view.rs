@@ -42,7 +42,7 @@ pub(super) struct IssuesUi {
     /// Drafts started from an issue, by draft ID: linked once the host creates the thread.
     pub pending_links: HashMap<String, IssueRef>,
     /// The issue offered to "Add to thread…" while its picker is open.
-    offer: Option<(IssueRef, String)>,
+    offer: Option<IssueDraft>,
     /// Each thread's source issue, read once per connection.
     pub links: HashMap<String, linear::Link>,
     links_epoch: Option<u64>,
@@ -172,11 +172,10 @@ const IMAGE_EDGE: u32 = 1600;
 /// Decoded issue images held at once, across every issue.
 const IMAGE_MEMORY: usize = 48 * 1024 * 1024;
 
-/// Where a reference is waiting to be added.
-#[derive(Clone, PartialEq, Eq)]
-enum Destination {
-    Draft(String),
-    Thread(String),
+#[derive(Clone)]
+pub(super) struct IssueDraft {
+    issue: IssueRef,
+    text: String,
 }
 
 /// How many times, 100 ms apart, a reference waits for its destination.
@@ -230,7 +229,7 @@ impl Plait {
         // Asking the host again would only delay the tab, and a newer tab
         // request meanwhile would drop it.
         if self.tabs.identity.verified && target.checkout().directory.is_some() {
-            self.request_tab(Intent::Open(target, None), window, cx);
+            self.request_tab(Intent::Open(target.into()), window, cx);
         } else {
             self.open_tab_target(target, window, cx);
         }
@@ -2239,27 +2238,40 @@ fn state_kind(kind: &str) -> &'static str {
 }
 
 impl Plait {
-    fn issue_reference(&self) -> Option<(IssueRef, String)> {
+    fn issue_reference(&self) -> Option<IssueDraft> {
         let detail = &self.issues.view.detail.as_ref()?.issue;
         let workspace = self.issues.view.team().and_then(|b| b.workspace_id.clone());
         let issue = IssueRef::of(&detail.summary, workspace);
         let text = linear_issues::reference(&issue, detail.description.as_deref());
-        Some((issue, text))
+        Some(IssueDraft { issue, text })
     }
 
     /// A new draft in this project, with the issue in it. Nothing is sent;
     /// the thread is linked to the issue once the host creates it.
     pub(super) fn start_thread_from_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((issue, text)) = self.issue_reference() else {
+        let Some(issue) = self.issue_reference() else {
             return;
         };
-        let project = self.visible_project_checkout().to_owned();
-        self.open_draft_in(project, window, cx);
-        let Some(draft) = self.draft.id.clone() else {
-            return;
-        };
-        self.issues.pending_links.insert(draft.clone(), issue);
-        self.add_reference(Destination::Draft(draft), text, window, cx);
+        let open = self.project_draft(self.visible_project_checkout().to_owned(), Some(issue));
+        self.open_tab_target(open, window, cx);
+    }
+
+    /// Mount the new tab with its first message already in the draft. This
+    /// does not depend on when its composer becomes ready for input.
+    pub(super) fn seed_issue_draft(&mut self, id: String, seed: IssueDraft) {
+        self.issues.pending_links.insert(id.clone(), seed.issue);
+        self.tabs.lifecycle.drafts.insert(
+            id.clone(),
+            super::new_thread::Draft {
+                id: Some(id),
+                saved: plait_client::session::Draft {
+                    text: format!("{}\n\n", seed.text),
+                    revision: 1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
     }
 
     /// The project's threads, to add the issue to one of their drafts.
@@ -2305,11 +2317,11 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, text)) = self.issues.offer.take() else {
+        let Some(offer) = self.issues.offer.take() else {
             return;
         };
         self.select_host_thread(id.clone(), window, cx);
-        self.add_reference(Destination::Thread(id), text, window, cx);
+        self.add_reference(id, offer.text, window, cx);
     }
 
     /// Appends `text` to the destination's message box once it accepts input,
@@ -2318,7 +2330,7 @@ impl Plait {
     /// for it; leaving the destination once it has arrived drops the text.
     fn add_reference(
         &mut self,
-        to: Destination,
+        id: String,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2328,25 +2340,13 @@ impl Plait {
             for _ in 0..REFERENCE_TRIES {
                 let done = this
                     .update_in(cx, |this, window, cx| {
-                        let shown = match &to {
-                            Destination::Draft(id) => {
-                                this.draft.id.as_ref() == Some(id) && this.draft.open
-                            }
-                            Destination::Thread(id) => {
-                                this.host.thread.selected.as_ref() == Some(id)
-                            }
-                        };
+                        let shown = this.host.thread.selected.as_ref() == Some(&id);
                         match reference_step(arrived, shown) {
                             ReferenceStep::Drop => true,
                             ReferenceStep::Wait => false,
                             ReferenceStep::Try => {
                                 arrived = true;
-                                let composer = match &to {
-                                    Destination::Draft(_) => this.draft.composer.clone(),
-                                    Destination::Thread(id) => {
-                                        this.workspace.composers.get(id).cloned()
-                                    }
-                                };
+                                let composer = this.workspace.composers.get(&id).cloned();
                                 composer.is_some_and(|composer| {
                                     composer.update(cx, |composer, cx| {
                                         composer.append_block(&text, window, cx)

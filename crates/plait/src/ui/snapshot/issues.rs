@@ -468,8 +468,17 @@ fn starting_a_thread_from_an_issue_fills_a_draft_and_links_on_creation() {
     h.connect(&repo, false);
     open(&mut h);
     linked(&mut h, false, true);
-    h.update(|p, window, cx| p.start_thread_from_issue(window, cx));
-    h.settle();
+    // Saving the Issues tab keeps it active until the journal flush finishes.
+    let (journal, _) =
+        plait_client::session::Journal::open(&scratch.join("session"), "/fixture-host".into())
+            .unwrap();
+    h.update(|p, window, cx| {
+        p.session.journal = Some(journal);
+        p.start_thread_from_issue(window, cx);
+        assert!(p.issues_visible());
+        assert!(p.issues.pending_links.is_empty());
+    });
+    undo::wait(&mut h, |p| p.draft_visible() && !p.tabs.lifecycle.busy);
     h.update(|p, _, cx| {
         let draft = p.draft.id.clone().expect("a new draft opened");
         let issue = p
@@ -490,6 +499,9 @@ fn starting_a_thread_from_an_issue_fills_a_draft_and_links_on_creation() {
             text.starts_with("Linear issue PLA-142: Retry rate-limited requests"),
             "{text}"
         );
+        assert!(text.contains(&issue.url));
+        assert!(text.contains(DESCRIPTION));
+        assert!(p.draft.sending.is_none());
         // Creation confirmed by the host: the pending link is used once.
         p.link_created_thread(Some(&draft), "thread-x", cx);
         assert!(p.issues.pending_links.is_empty());

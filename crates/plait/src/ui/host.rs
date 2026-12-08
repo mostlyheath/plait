@@ -409,15 +409,13 @@ impl Plait {
         };
         // Selecting the thread already open changes no tab, so nothing else closes it.
         self.close_overview(window, cx);
-        self.verify_and_open_target(
-            plait_client::tabs::TabTarget::Existing {
+        let mut open =
+            super::tab_lifecycle::OpenTab::from(plait_client::tabs::TabTarget::Existing {
                 id,
                 checkout: self.tab_checkout(checkout),
-            },
-            agent,
-            window,
-            cx,
-        );
+            });
+        open.agent = agent;
+        self.verify_and_open_target(open, window, cx);
     }
 
     /// Select no thread. The archive question is about the selected thread, so

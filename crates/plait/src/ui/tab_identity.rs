@@ -501,23 +501,24 @@ impl Plait {
 
     pub(super) fn open_tab_target(
         &mut self,
-        target: TabTarget,
+        open: impl Into<super::tab_lifecycle::OpenTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.cancel_agent_reveal();
-        self.verify_and_open_target(target, None, window, cx);
+        self.verify_and_open_target(open.into(), window, cx);
     }
 
+    /// Opens without cancelling a pending agent reveal: the request may carry one.
     pub(super) fn verify_and_open_target(
         &mut self,
-        mut target: TabTarget,
-        agent: Option<super::agents::CardSelection>,
+        mut open: super::tab_lifecycle::OpenTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = &open.target;
         if (!self.tabs.identity.verified && !target.is_worktrees()) || cfg!(test) {
-            self.continue_tab(Intent::Open(target, agent), window, cx);
+            self.continue_tab(Intent::Open(open), window, cx);
             return;
         }
         self.tabs.identity.opening += 1;
@@ -562,7 +563,7 @@ impl Plait {
                 {
                     return;
                 }
-                let checkout = match &mut target {
+                let checkout = match &mut open.target {
                     TabTarget::Existing { checkout, .. }
                     | TabTarget::Draft { checkout, .. }
                     | TabTarget::Worktrees { checkout }
@@ -577,7 +578,7 @@ impl Plait {
                         .checkouts
                         .insert(checkout.root.clone(), directory);
                 }
-                this.continue_tab(Intent::Open(target, agent), window, cx);
+                this.continue_tab(Intent::Open(open), window, cx);
             });
         })
         .detach();
