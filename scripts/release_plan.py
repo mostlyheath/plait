@@ -70,6 +70,26 @@ def last_tag(version, tags):
     return f"v{version}-preview.{used[-1]}" if used else None
 
 
+def release_key(tag):
+    """Sort key for vX.Y.Z and vX.Y.Z-preview.N; a final sorts after its previews."""
+    match = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$", tag)
+    if not match:
+        return None
+    major, minor, patch, preview = match.groups()
+    return (int(major), int(minor), int(patch), int(preview) if preview else float("inf"))
+
+
+def notes_base(version, tags):
+    """The tag a release's notes start after: this version's last preview, or
+    else the newest tag of an earlier version, so a new version's first release
+    does not repeat notes already published."""
+    if (tag := last_tag(version, tags)) is not None:
+        return tag
+    current = release_key(f"v{version}")
+    earlier = [tag for tag in tags if (key := release_key(tag)) and current and key[:3] < current[:3]]
+    return max(earlier, key=release_key, default=None)
+
+
 def next_tag(version, tags):
     used = previews(version, tags)
     return f"v{version}-preview.{used[-1] + 1 if used else 1}"
@@ -121,7 +141,7 @@ def main(argv):
         print("test=false")
         print(f"release={str(release).lower()}")
         print(f"tag={final_tag if final else next_tag(version, tags)}")
-        print(f"previous={previous or ''}")
+        print(f"previous={notes_base(version, tags) or ''}")
         return 0
     print("Usage: release_plan.py pull-request <base> | merged <before> | main [--final]", file=sys.stderr)
     return 2
