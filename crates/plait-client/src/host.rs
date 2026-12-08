@@ -13,6 +13,7 @@ const REPLY_LIMIT: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum Error {
+    RequestTooLarge,
     Transport(String),
     Protocol(String),
     Rejected(HostError),
@@ -21,6 +22,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Transport(message) | Self::Protocol(message) => f.write_str(message),
+            Self::RequestTooLarge => f.write_str("Request exceeds the host's 64 KiB limit."),
             Self::Rejected(error) => write!(f, "{}: {}", error.code, error.message),
         }
     }
@@ -56,7 +58,7 @@ struct Envelope<T> {
     error: Option<HostError>,
 }
 
-fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T, Error> {
+pub fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T, Error> {
     let envelope: Envelope<T> = serde_json::from_slice(line).map_err(|_| {
         Error::Protocol("Invalid host reply. Update the host and desktop together.".into())
     })?;
@@ -67,6 +69,32 @@ fn decode<T: DeserializeOwned>(line: &[u8]) -> Result<T, Error> {
             "Inconsistent host reply; no action was confirmed.".into(),
         )),
     }
+}
+
+fn check_frame_length(payload: usize) -> Result<(), Error> {
+    // The terminating newline counts toward the frame limit.
+    if payload >= REQUEST_LIMIT {
+        return Err(Error::RequestTooLarge);
+    }
+    Ok(())
+}
+
+pub fn check_request_size(request: &impl Serialize) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(request)
+        .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
+    check_frame_length(bytes.len())
+}
+
+/// Preserve the status fields exactly as supplied by the negotiated protocol version.
+pub fn status_line_with_info(line: &[u8], info: &release::HostInfo) -> Result<Vec<u8>, Error> {
+    let mut result: serde_json::Map<String, serde_json::Value> = decode(line)?;
+    result.insert("release".into(), serde_json::json!(info.release));
+    result.insert("protocol_min".into(), info.protocol_min.into());
+    result.insert("protocol_max".into(), info.protocol_max.into());
+    let mut bytes = serde_json::to_vec(&serde_json::json!({"ok": true, "result": result}))
+        .map_err(|_| Error::Protocol("Cannot encode host status.".into()))?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 fn validate_created_checkout(line: &[u8], expected: &std::path::Path) -> Result<(), Error> {
@@ -143,24 +171,16 @@ impl Client {
 
     #[cfg(feature = "local-host")]
     pub fn from_environment() -> Result<Self, Error> {
-        let path = if let Some(path) = std::env::var_os("PLAIT_HOST_STORE") {
-            PathBuf::from(path).join("host.sock")
-        } else {
-            PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
-                Error::Transport("HOME is not set; cannot locate the local host.".into())
-            })?)
-            .join(".local/share/plait/host.sock")
-        };
-        if !path.is_absolute() {
-            return Err(Error::Transport(
-                "PLAIT_HOST_STORE must be an absolute path.".into(),
-            ));
-        }
-        Ok(Self {
-            include_pins: false,
-            include_agents: false,
-            transport: Transport::Local(path),
-        })
+        let path = crate::local_socket::desktop_path(|key| std::env::var_os(key))?;
+        Ok(Self::at_socket(path))
+    }
+
+    /// Resolves the local endpoint without opening it. Each request verifies the socket
+    /// and the connected peer through the same transport used by the desktop.
+    #[cfg(feature = "local-host")]
+    pub fn local(socket: Option<PathBuf>) -> Result<Self, Error> {
+        let path = crate::local_socket::resolve(socket, |key| std::env::var_os(key))?;
+        Ok(Self::at_socket(path))
     }
 
     /// This Mac's host, or a client whose every request returns the
@@ -175,8 +195,7 @@ impl Client {
         })
     }
 
-    /// A client for a test host's socket.
-    #[cfg(all(test, feature = "local-host"))]
+    #[cfg(feature = "local-host")]
     pub(crate) fn at_socket(path: PathBuf) -> Self {
         Self {
             include_pins: false,
@@ -223,7 +242,16 @@ impl Client {
                 "The test read handler has no streaming connection.",
             )),
             #[cfg(feature = "local-host")]
-            Transport::Local(path) => crate::local_socket::connect(path),
+            Transport::Local(path) => crate::local_socket::connect(path).map_err(|error| {
+                if error.raw_os_error() == Some(libc::EPERM) {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!("Plait cannot be reached from the sandbox: {error}"),
+                    )
+                } else {
+                    error
+                }
+            }),
             Transport::Link(link) => link.open(),
             #[cfg(feature = "test-host")]
             Transport::TestHost {
@@ -281,11 +309,7 @@ impl Client {
         let bytes =
             serde_json::to_vec(&request.with_thread_fields(self.include_pins, self.include_agents))
                 .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
-        if bytes.len() + 1 > REQUEST_LIMIT {
-            return Err(Error::Protocol(
-                "Message exceeds the host's 64 KiB request limit.".into(),
-            ));
-        }
+        check_frame_length(bytes.len())?;
         Ok(bytes)
     }
 
@@ -350,14 +374,8 @@ impl Client {
 
     pub fn watch(&self, thread_id: String, protocol: u32) -> Result<Watch, Error> {
         Ok(Watch {
-            frames: self.connect(&Request::Watch {
-                thread_id: thread_id.clone(),
-                // Version 1 hosts reject the field; newer ones answer in the version asked.
-                protocol_version: (protocol >= 2).then_some(protocol.min(PROTOCOL_VERSION)),
-            })?,
-            thread_id,
-            identity: None,
-            first: true,
+            frames: self.connect(&watch_request(thread_id.clone(), protocol))?,
+            snapshots: ThreadSnapshots::new(thread_id),
             initial_deadline: Instant::now() + Duration::from_secs(15),
         })
     }
@@ -517,12 +535,21 @@ impl Client {
         decode(&frames.next(Some(Instant::now() + wait))?)
     }
 
+    /// Open one request for a client that needs the original newline-delimited replies.
+    /// After the first reply an idle watch waits until the next event begins.
+    pub fn read_lines<R: Serialize>(
+        &self,
+        request: &R,
+    ) -> Result<impl FnMut() -> Result<Vec<u8>, Error> + use<R>, Error> {
+        let bytes = serde_json::to_vec(request)
+            .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
+        let mut frames = self.send_encoded(&bytes)?;
+        let mut deadline = Some(Instant::now() + Duration::from_secs(20));
+        Ok(move || frames.next(deadline.take()))
+    }
+
     fn send_encoded(&self, bytes: &[u8]) -> Result<Frames, Error> {
-        if bytes.len() + 1 > REQUEST_LIMIT {
-            return Err(Error::Protocol(
-                "Request exceeds the host's 64 KiB limit.".into(),
-            ));
-        }
+        check_frame_length(bytes.len())?;
         let mut socket = self.socket_for_encoded(bytes)?;
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         socket.write_all(bytes)?;
@@ -535,20 +562,46 @@ impl Client {
     }
 }
 
+pub fn watch_request(thread_id: String, protocol: u32) -> Request {
+    Request::Watch {
+        thread_id,
+        // Version 1 hosts reject the protocol field.
+        protocol_version: (protocol >= 2).then_some(protocol.min(PROTOCOL_VERSION)),
+    }
+}
+
 pub struct Watch {
     frames: Frames,
-    thread_id: String,
-    identity: Option<PathBuf>,
-    first: bool,
+    snapshots: ThreadSnapshots,
     initial_deadline: Instant,
 }
 impl Watch {
     pub fn next_snapshot(&mut self) -> Result<Snapshot, Error> {
         let line = self
             .frames
-            .next(self.first.then_some(self.initial_deadline))?;
+            .next(self.snapshots.first.then_some(self.initial_deadline))?;
+        self.snapshots.decode(&line)
+    }
+}
+
+/// Checks the initial reply and subsequent events against the same thread and checkout.
+pub struct ThreadSnapshots {
+    thread_id: String,
+    identity: Option<PathBuf>,
+    first: bool,
+}
+impl ThreadSnapshots {
+    pub fn new(thread_id: String) -> Self {
+        Self {
+            thread_id,
+            identity: None,
+            first: true,
+        }
+    }
+
+    pub fn decode(&mut self, line: &[u8]) -> Result<Snapshot, Error> {
         let snapshot = if self.first {
-            let reply: ThreadReply = decode(&line)?;
+            let reply: ThreadReply = decode(line)?;
             self.first = false;
             reply.thread
         } else {
@@ -558,8 +611,14 @@ impl Watch {
                 event: String,
                 thread: Snapshot,
             }
-            let event: Event = serde_json::from_slice(&line).map_err(|_| {
-                Error::Protocol("Invalid host event; reconnect to load current state.".into())
+            let event: Event = serde_json::from_slice(line).map_err(|_| {
+                // A watch may end with a host rejection instead of a snapshot event.
+                match decode::<serde::de::IgnoredAny>(line) {
+                    Err(rejected @ Error::Rejected(_)) => rejected,
+                    _ => Error::Protocol(
+                        "Invalid host event; reconnect to load current state.".into(),
+                    ),
+                }
             })?;
             if event.event != "snapshot" {
                 return Err(Error::Protocol("Unsupported host event.".into()));

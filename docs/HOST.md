@@ -3760,8 +3760,11 @@ These additive operations are versionless and do not change protocol versions 1â
 
 ## The plait command
 
-**Status: planned; agreed on 2026-12-08.** Nothing in this section is built.
-It is the first of the host primitives in
+**Status: in progress; agreed on 2026-12-08.** The workspace binary
+`plait-cli` implements the read commands: `status`, `threads`, `show`,
+`watch`, `automations`, and `automation show`. Commands that change host
+state, packaging, and the run environment are planned and not yet built. It
+is the first of the host primitives in
 [The craft lane and the chore lane](CRAFT.md). Four rounds of independent
 review (GPT-6.2 Astra, high, via Codex) shaped this version, and the project
 owner agreed to it, including the binary name below, on 2026-12-08.
@@ -3788,7 +3791,7 @@ authority beyond the socket's.
   `$PLAIT_HOST_STORE/host.sock`, then the default store's `host.sock`. A path
   from a flag or variable must be absolute. Every path gets the desktop's
   ownership, mode, and peer-UID checks through one shared constructor in
-  `plait-client`.
+  `plait-client`. The desktop continues to select its socket from the store.
 - It reaches only the host on its own machine. For another machine, run it
   there, for example `ssh MACHINE plait threads`. There is no bridge mode.
 
@@ -3815,7 +3818,7 @@ missing. At version 1, `submit` takes no approval field and the host uses
 | Command | Host operations | Notes |
 | --- | --- | --- |
 | `plait status` | `host_info`, `status` | Release, protocol range, default model |
-| `plait threads [--checkout PATH] [--all]` | `list_threads` | Defaults to the checkout containing the working directory |
+| `plait threads [--checkout PATH \| --all]` | `list_threads` | Defaults to the checkout containing the working directory. `--all` lists every checkout |
 | `plait show [THREAD]` | `watch` | Reads the first reply, then closes the connection |
 | `plait watch [THREAD]` | `watch` | Prints each snapshot until interrupted; `--json` only |
 | `plait new [--checkout PATH] [--harness ID] [--model PROVIDER/MODEL] [--mode ID] [--thinking LEVEL]` | `status`, `create_thread` | Never starts a run, as in the desktop |
@@ -3938,9 +3941,30 @@ the block. The block says only that the command exists.
 ### Output
 
 By default the command prints short lines for a person. With `--json` it
-prints the host's reply line verbatim, `{"ok":true,"result":...}` or
-`{"ok":false,"error":...}`, one per line; `watch` prints the first reply and
-then each `{"event":"snapshot",...}` line as the host sends it.
+uses the host's envelope, `{"ok":true,"result":...}` or
+`{"ok":false,"error":...}`, one per line. `threads`, `show`, `watch`,
+`automations`, and `automation show` copy each host line verbatim.
+`watch` prints the first reply and then each `{"event":"snapshot",...}` line
+as the host sends it.
+
+`threads --json` prints one reply line per page. Human output merges threads
+by ID across pages. The command follows the host's cursor and reports an error
+if the listing exceeds 10,000 entries. Hosts using protocol 1 or 2 return
+only their latest 100 summaries for the checkout.
+
+On hosts with `host_info`, a successful `status --json` adds `release`,
+`protocol_min`, and `protocol_max` to the status result. This example shows a
+tagged host with an empty model catalog.
+
+```json
+{"ok":true,"result":{"release":"v0.1.0-preview.1","protocol_min":1,"protocol_max":7,"protocol_version":7,"default_model":null,"models":[]}}
+```
+
+An untagged host reports `release: null`. On older hosts without `host_info`,
+the command prints the original status envelope with the three status fields
+`protocol_version`, `default_model`, and `models`. Host errors keep their
+original envelope.
+
 The exit code is the same either way. Messages for a person go to standard
 error.
 

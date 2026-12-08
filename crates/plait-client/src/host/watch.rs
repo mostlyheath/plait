@@ -154,9 +154,11 @@ mod tests {
                 pending: Vec::new(),
                 partial_since: None,
             },
-            thread_id: "thread".into(),
-            identity: None,
-            first: false,
+            snapshots: super::super::ThreadSnapshots {
+                thread_id: "thread".into(),
+                identity: None,
+                first: false,
+            },
             initial_deadline: Instant::now() + Duration::from_secs(15),
         };
         (watch, cancel, peer)
@@ -187,7 +189,7 @@ mod tests {
     #[test]
     fn initial_snapshot_still_has_an_absolute_deadline() {
         let (mut watch, _cancel, _peer) = reader();
-        watch.first = true;
+        watch.snapshots.first = true;
         watch.initial_deadline = Instant::now() + Duration::from_millis(20);
         assert!(watch.next_snapshot().is_err());
     }
@@ -247,7 +249,7 @@ mod tests {
             }
         }
         let (mut watch, _cancel, mut peer) = reader();
-        watch.first = true;
+        watch.snapshots.first = true;
         let mut snapshots = Snapshots::start(watch).unwrap();
         let snapshot = serde_json::json!({
             "id":"thread", "checkout":"/repo", "model":{"provider":"p", "model_id":"m"},
@@ -290,7 +292,7 @@ mod tests {
         use std::io::Write;
         for field in ["id", "checkout"] {
             let (mut watch, _cancel, mut peer) = reader();
-            watch.first = true;
+            watch.snapshots.first = true;
             let snapshot = serde_json::json!({
                 "id":"thread", "checkout":"/repo", "model":{"provider":"p", "model_id":"m"},
                 "status":"running", "messages":[], "live_text":"", "tools":[],
@@ -312,7 +314,7 @@ mod tests {
     fn a_thread_may_change_model_between_runs_and_carry_version_three_fields() {
         use std::io::Write;
         let (mut watch, _cancel, mut peer) = reader();
-        watch.first = true;
+        watch.snapshots.first = true;
         let first = serde_json::json!({"ok":true,"result":{"thread":{
             "id":"thread", "checkout":"/repo", "model":{"provider":"p", "model_id":"m"},
             "status":"idle", "messages":[], "live_text":"", "tools":[],
