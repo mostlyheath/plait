@@ -76,6 +76,15 @@ use plait_client::{
     transcript::{self, Row, Slot},
 };
 
+/// Cleanup confirmation is delivered in the host's error field.
+pub(super) fn resolved_cleanup(snapshot: &Snapshot) -> Option<&str> {
+    snapshot
+        .error
+        .as_ref()
+        .filter(|error| error.code == "cleanup_resolved")
+        .map(|notice| notice.message.as_str())
+}
+
 /// Full-width line above the conversation for host and submission state.
 fn banner(tint: u32) -> Div {
     row()
@@ -1905,6 +1914,7 @@ Tone::Filled,
         if let Some(snapshot) = &snapshot {
             let run = self.current_agent_run();
             let words = run.and_then(|run| self.agent_words(run));
+            let cleanup = resolved_cleanup(snapshot);
             let state = self
                 .preparation_label()
                 .map(|label| (label.to_owned(), false))
@@ -1915,6 +1925,7 @@ Tone::Filled,
                         })
                         .map(|words| (words.to_owned(), false))
                 })
+                .or_else(|| cleanup.map(|notice| (notice.to_owned(), false)))
                 .or_else(|| history::run_state(snapshot, self.workspace.history.now));
             // The turn line runs from the rows to the state's node. It is
             // broken while the rows on screen stop short of the latest turn:
@@ -1949,6 +1960,12 @@ Tone::Filled,
                 .as_ref()
                 .filter(|_| self.host.protocol() >= 5 && !snapshot.status.busy())
             {
+                if let Some(notice) = cleanup {
+                    main = main.child(
+                        banner(colors().muted)
+                            .child(a11y_text("cleanup-notice", notice.to_owned())),
+                    );
+                }
                 main = main.child(
                     div().px(px(CONVERSATION_PADDING)).child(
                         div()
@@ -1980,6 +1997,7 @@ Tone::Filled,
                 // The node takes the thread's state color, as the rail does;
                 // a finished turn is quiet.
                 let tint = match snapshot.status {
+                    _ if cleanup.is_some() => colors().muted,
                     ThreadStatus::Idle => colors().muted,
                     status => host_status_color(status),
                 };

@@ -516,9 +516,12 @@ impl Plait {
         });
         let available = line.availability == Availability::Ready;
         let open = state.open_files.contains(run);
-        let live = latest
-            .then(|| self.host.thread.snapshot.as_ref().map(|s| s.status))
-            .flatten();
+        let snapshot = self.host.thread.snapshot.as_deref().filter(|_| latest);
+        let cleanup = snapshot.and_then(super::live_conversation::resolved_cleanup);
+        // A resolved checkout hold cannot establish that the last recorded turn failed.
+        let live = snapshot
+            .map(|s| s.status)
+            .filter(|status| cleanup.is_none() || *status != host::ThreadStatus::Error);
         let (glyph, word, tint) = closing_state(line, live);
         let agents = self
             .current_agent_run()
@@ -530,9 +533,9 @@ impl Plait {
             .map(|n| format!("{n} {}", if n == 1 { "step" } else { "steps" }));
         // What the state line said when the turn ended and the record does not
         // carry: a failure's message, or that a restart interrupted the turn.
-        let ending = latest
-            .then(|| self.ending_note())
-            .flatten()
+        let ending = snapshot
+            .filter(|_| cleanup.is_none())
+            .and_then(|snapshot| self.ending_note(snapshot))
             .filter(|(outcome, _)| *outcome == word)
             .map(|(_, note)| note);
         let mut name = steps
@@ -908,9 +911,8 @@ impl Plait {
             .into_any_element())
     }
     /// Words of the live state that the closing line's outcome word leaves out.
-    fn ending_note(&self) -> Option<(&'static str, String)> {
+    fn ending_note(&self, snapshot: &host::Snapshot) -> Option<(&'static str, String)> {
         use host::ThreadStatus;
-        let snapshot = self.host.thread.snapshot.as_deref()?;
         let (text, _) = plait_client::history::run_state(snapshot, self.workspace.history.now)?;
         match snapshot.status {
             ThreadStatus::Error => Some((

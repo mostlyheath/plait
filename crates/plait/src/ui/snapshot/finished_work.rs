@@ -139,6 +139,24 @@ fn counts_and_endings(h: &mut Harness, repository: &Path) {
         1
     );
     assert_eq!(drawn(h, "Run failed"), 0);
+    let notice = "Cleanup is finished. Send a message to continue.";
+    h.change_snapshot(|s| {
+        let error = s.error.as_mut().unwrap();
+        error.code = "cleanup_resolved".into();
+        error.message = notice.into();
+    });
+    install_records(h, vec![record("failed")]);
+    assert_eq!(drawn(h, notice), 1);
+    assert_eq!(drawn(h, &format!("Failed · 2 steps · {notice}")), 0);
+    assert_eq!(
+        drawn(h, "Failed · 2 steps"),
+        1,
+        "the recorded outcome is preserved"
+    );
+    install_records(h, vec![]);
+    assert_eq!(drawn(h, notice), 1);
+    assert_eq!(drawn(h, "Run failed"), 0);
+
     h.change_snapshot(|s| {
         s.status = ThreadStatus::Idle;
         s.error = None;
