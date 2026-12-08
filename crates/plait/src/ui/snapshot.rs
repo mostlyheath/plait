@@ -3377,10 +3377,13 @@ fn picker_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
                 model_id: "gemini-3-pro".into(),
             },
         );
-        preferences.record_recent(&ModelChoice {
-            provider: "openai-codex".into(),
-            model_id: "gpt-6-astra".into(),
-        });
+        preferences.record_recent(
+            HarnessId::Pi,
+            &ModelChoice {
+                provider: "openai-codex".into(),
+                model_id: "gpt-6-astra".into(),
+            },
+        );
         let status = plait.host.connection.status.as_mut().unwrap();
         for model in &mut status.models {
             model.authenticated |= model.provider.starts_with("sample-provider-");
@@ -4148,7 +4151,10 @@ fn a_codex_draft_starts_a_codex_thread_in_its_mode() {
             model_id: "sample-codex-mini".into(),
         };
         // In memory only: the test does not write a preferences file.
-        plait.preferences.value.record_recent(&mini);
+        plait
+            .preferences
+            .value
+            .record_recent(HarnessId::Codex, &mini);
         assert_eq!(plait.draft_model(), Some(mini.clone()));
         assert_eq!(plait.draft_mode().as_deref(), Some("full_access"));
         plait.choose_draft_mode(HarnessId::Codex, "yolo".into(), cx);
@@ -4236,7 +4242,10 @@ fn a_draft_keeps_its_default_harness_when_unavailable() {
         let named = plait.new_thread_model().map(|model| model.choice());
         assert_eq!(named, Some(codex_choice()));
         // The model of Codex used most recently, once there is one.
-        plait.preferences.value.record_recent(&mini);
+        plait
+            .preferences
+            .value
+            .record_recent(HarnessId::Codex, &mini);
         assert_eq!(plait.draft_model(), Some(mini.clone()));
         // Choosing Pi in this draft keeps the default, and Pi's own defaults apply.
         plait.choose_draft_harness(HarnessId::Pi, cx);

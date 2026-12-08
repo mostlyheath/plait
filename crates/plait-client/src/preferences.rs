@@ -5,7 +5,7 @@
 
 use crate::{
     handoff::{self, EditorChoice, Purpose, TerminalChoice},
-    host::{ModelChoice, ThinkingLevel, harness::HarnessId},
+    host::{Model, ModelChoice, ThinkingLevel, harness::HarnessId},
     model::Project,
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ impl JumpTarget {
 
 /// Favorites kept in the picker. The oldest is dropped beyond this.
 pub const FAVORITE_LIMIT: usize = 64;
-/// Recently used models kept, newest first.
+/// Recently used models kept per harness, newest first.
 pub const RECENT_LIMIT: usize = 8;
 /// Longer identifiers are not remembered, so full lists always fit the file limit.
 const MODEL_KEY_LIMIT: usize = 512;
@@ -104,9 +104,10 @@ pub fn clamp_code_size(size: u8) -> u8 {
 pub struct ModelKey {
     pub provider: String,
     pub model_id: String,
-    /// The harness whose list the model came from. Absent means Pi, so the
-    /// favorites saved before harnesses had models keep working. A custom Pi
-    /// endpoint may share a provider name with a harness, hence the field.
+    /// The harness whose list the model came from. Absent means Pi (and recents
+    /// saved before recents were kept by harness), so saved lists keep working.
+    /// A custom Pi endpoint may share a provider name with a harness, hence the
+    /// field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessId>,
 }
@@ -487,15 +488,50 @@ impl Preferences {
         true
     }
 
-    /// Move a model to the front of the recent list.
-    pub fn record_recent(&mut self, choice: &ModelChoice) {
-        let key = ModelKey::from(choice);
+    /// Recent model keys for `harness`, newest first.
+    ///
+    /// Pi entries have no `harness` field. Before recents were stored by
+    /// harness, Codex and Claude Code recents were saved untagged too, so those
+    /// harnesses keep reading untagged entries until they have a tagged one.
+    pub fn recent_models_for(&self, harness: HarnessId) -> impl Iterator<Item = &ModelKey> {
+        let fallback = matches!(harness, HarnessId::Codex | HarnessId::Claude)
+            && !self
+                .recent_models
+                .iter()
+                .any(|key| key.harness == Some(harness));
+        self.recent_models.iter().filter(move |key| {
+            key.harness.unwrap_or_default() == harness || (fallback && key.harness.is_none())
+        })
+    }
+
+    /// The model of `harness` used most recently among `models`, else the first
+    /// one `models` lists. Used as the default model for harnesses other than
+    /// Pi, whose default is owned by the host.
+    pub fn default_model_for(&self, harness: HarnessId, models: &[Model]) -> Option<ModelChoice> {
+        self.recent_models_for(harness)
+            .find_map(|key| {
+                models
+                    .iter()
+                    .find(|model| model.provider == key.provider && model.model_id == key.model_id)
+            })
+            .or_else(|| models.first())
+            .map(Model::choice)
+    }
+
+    /// Move a model to the front of `harness`'s recent list.
+    pub fn record_recent(&mut self, harness: HarnessId, choice: &ModelChoice) {
+        // A harness from a newer host has no name to save a recent under.
+        if harness == HarnessId::Other {
+            return;
+        }
+        let key = ModelKey::in_harness(harness, choice);
         if !key.fits() {
             return;
         }
-        self.recent_models.retain(|recent| recent != choice);
+        self.recent_models
+            .retain(|recent| !recent.is(harness, choice));
         self.recent_models.insert(0, key);
-        self.recent_models.truncate(RECENT_LIMIT);
+        trim_recent_per_harness(&mut self.recent_models, RECENT_LIMIT);
     }
 
     /// Choose what opens files. A custom command that cannot be used is not
@@ -535,25 +571,21 @@ impl Preferences {
     /// A hand-edited file may repeat entries or exceed the limits.
     fn normalize(mut self) -> Self {
         self.navigation.normalize();
-        // A favorite from a harness this build does not know cannot be listed
+        // Entries from a harness this build does not know cannot be listed
         // here or written back: `Other` has no name, and one failed encode
         // would block every save. Pi has one spelling: no harness.
-        self.favorite_models.retain_mut(|key| {
-            if key.harness == Some(HarnessId::Pi) {
-                key.harness = None;
-            }
-            key.harness != Some(HarnessId::Other)
-        });
-        // Recent models are not kept by harness.
-        for key in &mut self.recent_models {
-            key.harness = None;
-        }
         for list in [&mut self.favorite_models, &mut self.recent_models] {
+            list.retain_mut(|key| {
+                if key.harness == Some(HarnessId::Pi) {
+                    key.harness = None;
+                }
+                key.harness != Some(HarnessId::Other)
+            });
             let mut seen = std::collections::HashSet::new();
             list.retain(|key| key.fits() && seen.insert(key.clone()));
         }
         trim_oldest(&mut self.favorite_models, FAVORITE_LIMIT);
-        self.recent_models.truncate(RECENT_LIMIT);
+        trim_recent_per_harness(&mut self.recent_models, RECENT_LIMIT);
         self.trim_keymap();
         self.code_size = self.code_size.map(clamp_code_size);
         // A hand-edited command that cannot be used reads as the default.
@@ -568,6 +600,15 @@ impl Preferences {
 fn trim_oldest(list: &mut Vec<ModelKey>, limit: usize) {
     let excess = list.len().saturating_sub(limit);
     list.drain(..excess);
+}
+
+fn trim_recent_per_harness(list: &mut Vec<ModelKey>, limit: usize) {
+    let mut counts = std::collections::HashMap::new();
+    list.retain(|key| {
+        let count = counts.entry(key.harness.unwrap_or_default()).or_insert(0);
+        *count += 1;
+        *count <= limit
+    });
 }
 
 /// Overlay changes made before disk loading finished without losing untouched
@@ -1341,7 +1382,10 @@ mod tests {
             ..Preferences::default()
         };
         chosen.toggle_favorite(HarnessId::Pi, &choice("openai-codex", "gpt-5.6-luna"));
-        chosen.record_recent(&choice("openrouter", "anthropic/claude-fable-5"));
+        chosen.record_recent(
+            HarnessId::Pi,
+            &choice("openrouter", "anthropic/claude-fable-5"),
+        );
         chosen.set_keymap(keymap(&[("thread.new", "cmd-t"), ("app.quit", "")]));
         chosen.default_harness = HarnessId::Codex;
         save(&path, &chosen).unwrap();
@@ -1583,29 +1627,179 @@ mod tests {
                     {"provider": "p", "model_id": "m", "harness": "codex"}],
                 "recent_models": [
                     {"provider": "p", "model_id": "m", "harness": "later"},
-                    {"provider": "p", "model_id": "m"}]}"#,
+                    {"provider": "p", "model_id": "m", "harness": "pi"},
+                    {"provider": "p", "model_id": "m"},
+                    {"provider": "p", "model_id": "m", "harness": "codex"}]}"#,
         )
         .unwrap();
         let same = choice("p", "m");
         let loaded = load(&path).unwrap();
-        // The unknown harness's favorite is dropped; Pi's two spellings are one.
-        assert_eq!(
-            loaded.favorite_models,
-            vec![
-                ModelKey::from(&same),
-                ModelKey::in_harness(HarnessId::Codex, &same)
-            ]
-        );
-        assert_eq!(loaded.recent_models, vec![ModelKey::from(&same)]);
+        // The unknown harness's entries are dropped; Pi's two spellings are one.
+        let expected = vec![
+            ModelKey::from(&same),
+            ModelKey::in_harness(HarnessId::Codex, &same),
+        ];
+        assert_eq!(loaded.favorite_models, expected);
+        assert_eq!(loaded.recent_models, expected);
         // Startup merges and saves what it loaded, with the other settings kept.
         let mut merged = merge_startup(loaded.clone(), &Preferences::default()).unwrap();
         assert!(merged.hide_changed_files);
         assert_eq!(merged.favorite_models, loaded.favorite_models);
-        // A star in a harness with no name is not kept, so the next save works.
+        assert_eq!(merged.recent_models, loaded.recent_models);
+        // A star or recent in a harness with no name is not kept, so the next save works.
         assert!(!merged.toggle_favorite(HarnessId::Other, &same));
         assert!(!merged.is_favorite(HarnessId::Other, &same));
+        merged.record_recent(HarnessId::Other, &same);
+        assert_eq!(merged.recent_models, loaded.recent_models);
         save(&path, &merged).unwrap();
         assert_eq!(load(&path).unwrap(), merged);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn model(provider: &str, model_id: &str) -> Model {
+        Model {
+            provider: provider.into(),
+            model_id: model_id.into(),
+            name: model_id.to_owned(),
+            authenticated: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_recent_belongs_to_one_harness() {
+        let mut preferences = Preferences::default();
+        // A custom Pi endpoint named like Codex, with the same model IDs.
+        let shared = choice("codex", "gpt");
+        let other = choice("codex", "mini");
+        let codex_models = [model("codex", "gpt"), model("codex", "mini")];
+        let pi_models = [model("codex", "gpt"), model("codex", "mini")];
+
+        // Starting a Codex thread does not list it under Pi's recents.
+        preferences.record_recent(HarnessId::Codex, &other);
+        assert!(
+            preferences
+                .recent_models_for(HarnessId::Pi)
+                .next()
+                .is_none()
+        );
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(other.clone())
+        );
+
+        // Recording the same provider and model ID in Pi and Codex keeps each
+        // list and default independent.
+        preferences.record_recent(HarnessId::Pi, &shared);
+        preferences.record_recent(HarnessId::Codex, &shared);
+        preferences.record_recent(HarnessId::Pi, &other);
+        let pi_recent: Vec<_> = preferences
+            .recent_models_for(HarnessId::Pi)
+            .map(|key| choice(&key.provider, &key.model_id))
+            .collect();
+        let codex_recent: Vec<_> = preferences
+            .recent_models_for(HarnessId::Codex)
+            .map(|key| choice(&key.provider, &key.model_id))
+            .collect();
+        assert_eq!(pi_recent, vec![other.clone(), shared.clone()]);
+        assert_eq!(codex_recent, vec![shared.clone(), other.clone()]);
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Pi, &pi_models),
+            Some(other.clone())
+        );
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(shared.clone())
+        );
+
+        // Filling Pi past RECENT_LIMIT does not evict Codex's recents or default.
+        for index in 0..RECENT_LIMIT + 2 {
+            preferences.record_recent(HarnessId::Pi, &choice("codex", &format!("pi-{index}")));
+        }
+        assert_eq!(
+            preferences.recent_models_for(HarnessId::Pi).count(),
+            RECENT_LIMIT
+        );
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(shared)
+        );
+
+        // Pi's recents stay untagged on disk; Codex's carry their harness.
+        let root = scratch("recent-harness");
+        let path = root.join("desktop.json");
+        save(&path, &preferences).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded, preferences);
+        let pi_key = loaded.recent_models_for(HarnessId::Pi).next().unwrap();
+        assert!(!serde_json::to_string(pi_key).unwrap().contains("harness"));
+        let codex_key = loaded.recent_models_for(HarnessId::Codex).next().unwrap();
+        assert_eq!(codex_key.harness, Some(HarnessId::Codex));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn untagged_recents_serve_codex_and_claude_until_they_have_a_tagged_one() {
+        let root = scratch("legacy-recents");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("desktop.json");
+        // Saved before recents carried a harness.
+        fs::write(
+            &path,
+            r#"{"recent_models": [
+                {"provider": "codex", "model_id": "mini"},
+                {"provider": "claude", "model_id": "haiku"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut preferences = load(&path).unwrap();
+        let codex_models = [model("codex", "default"), model("codex", "mini")];
+        let claude_models = [model("claude", "default"), model("claude", "haiku")];
+
+        // Both harnesses keep reading an untagged recent until they have a tagged one.
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(choice("codex", "mini"))
+        );
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Claude, &claude_models),
+            Some(choice("claude", "haiku"))
+        );
+
+        // Once Codex has a tagged recent, Codex reads only Codex-tagged recents.
+        preferences.record_recent(HarnessId::Codex, &choice("codex", "default"));
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(choice("codex", "default"))
+        );
+        let codex_without_default = [model("codex", "other"), model("codex", "mini")];
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_without_default),
+            Some(choice("codex", "other"))
+        );
+        // A Pi thread with the same provider and ID leaves Codex's default alone.
+        preferences.record_recent(HarnessId::Pi, &choice("codex", "mini"));
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Codex, &codex_models),
+            Some(choice("codex", "default"))
+        );
+        // Claude Code still has no tagged recent, so it keeps reading the untagged one.
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Claude, &claude_models),
+            Some(choice("claude", "haiku"))
+        );
+
+        // Once Claude Code has a tagged recent, it stops reading untagged ones too.
+        preferences.record_recent(HarnessId::Claude, &choice("claude", "default"));
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Claude, &claude_models),
+            Some(choice("claude", "default"))
+        );
+        let claude_without_default = [model("claude", "other"), model("claude", "haiku")];
+        assert_eq!(
+            preferences.default_model_for(HarnessId::Claude, &claude_without_default),
+            Some(choice("claude", "other"))
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1620,15 +1814,15 @@ mod tests {
         assert!(!preferences.is_favorite(HarnessId::Pi, &a));
         assert_eq!(preferences.favorite_models, vec![ModelKey::from(&b)]);
 
-        preferences.record_recent(&a);
-        preferences.record_recent(&b);
-        preferences.record_recent(&a);
+        preferences.record_recent(HarnessId::Pi, &a);
+        preferences.record_recent(HarnessId::Pi, &b);
+        preferences.record_recent(HarnessId::Pi, &a);
         assert_eq!(
             preferences.recent_models,
             vec![ModelKey::from(&a), ModelKey::from(&b)]
         );
         for index in 0..RECENT_LIMIT + 2 {
-            preferences.record_recent(&choice("p", &format!("m{index}")));
+            preferences.record_recent(HarnessId::Pi, &choice("p", &format!("m{index}")));
         }
         assert_eq!(preferences.recent_models.len(), RECENT_LIMIT);
         assert_eq!(
@@ -1646,13 +1840,16 @@ mod tests {
         for index in 0..FAVORITE_LIMIT + 5 {
             let model = choice("p", &format!("{long}{index:03}"));
             assert!(preferences.toggle_favorite(HarnessId::Pi, &model));
-            preferences.record_recent(&model);
+            for harness in [HarnessId::Pi, HarnessId::Codex, HarnessId::Claude] {
+                preferences.record_recent(harness, &model);
+            }
         }
         assert_eq!(preferences.favorite_models.len(), FAVORITE_LIMIT);
+        assert_eq!(preferences.recent_models.len(), RECENT_LIMIT * 3);
         // An identifier too long to remember is skipped, not stored.
         let oversized = choice("p", &"x".repeat(MODEL_KEY_LIMIT));
         assert!(!preferences.toggle_favorite(HarnessId::Pi, &oversized));
-        preferences.record_recent(&oversized);
+        preferences.record_recent(HarnessId::Pi, &oversized);
         assert!(
             !preferences
                 .recent_models
