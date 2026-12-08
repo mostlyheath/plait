@@ -261,17 +261,7 @@ impl Plait {
             return self.host.connection.status.as_ref()?.default_model.clone();
         }
         let models = &self.harness_row(harness)?.models;
-        self.preferences
-            .value
-            .recent_models
-            .iter()
-            .find_map(|key| {
-                models
-                    .iter()
-                    .find(|model| model.provider == key.provider && model.model_id == key.model_id)
-            })
-            .or_else(|| models.first())
-            .map(|model| model.choice())
+        self.preferences.value.default_model_for(harness, models)
     }
 
     /// The harness mode the thread starts in; `None` for Pi.

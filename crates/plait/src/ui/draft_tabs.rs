@@ -640,7 +640,7 @@ impl Plait {
             }
             Err(error) => self.set_thread_notice(id.clone(), error, true),
         }
-        self.record_recent_model(&created.choice, cx);
+        self.record_recent_model(created.harness, &created.choice, cx);
         self.refresh_tab_rows();
         self.capture_session(cx);
         self.load_threads(window, cx);

@@ -69,12 +69,14 @@ fn find<'a>(models: &'a [Model], key: &ModelKey) -> Option<&'a Model> {
         .find(|model| model.provider == key.provider && model.model_id == key.model_id)
 }
 
-/// Signed-in models from `keys`, in the order they are kept.
+/// Signed-in models of `harness` from `keys`, in the order they are kept.
 fn signed_in<'a, 'b: 'a>(
+    harness: HarnessId,
     models: &'b [Model],
     keys: &'a [ModelKey],
 ) -> impl Iterator<Item = &'b Model> + 'a {
     keys.iter()
+        .filter(move |key| key.harness.unwrap_or_default() == harness)
         .filter_map(|key| find(models, key))
         .filter(|model| model.authenticated)
 }
@@ -86,12 +88,7 @@ pub(super) fn favorites<'a, 'b: 'a>(
     models: &'b [Model],
     preferences: &'a Preferences,
 ) -> impl Iterator<Item = &'b Model> + 'a {
-    preferences
-        .favorite_models
-        .iter()
-        .filter(move |key| key.harness.unwrap_or_default() == harness)
-        .filter_map(|key| find(models, key))
-        .filter(|model| model.authenticated)
+    signed_in(harness, models, &preferences.favorite_models)
 }
 
 /// Signed-in models in the order a person reaches for them: favorites, then
@@ -99,7 +96,7 @@ pub(super) fn favorites<'a, 'b: 'a>(
 pub(super) fn usable_models<'a>(models: &'a [Model], preferences: &Preferences) -> Vec<&'a Model> {
     // Collected so the result borrows only the catalog, not the preferences.
     let remembered: Vec<&Model> = favorites(HarnessId::Pi, models, preferences)
-        .chain(signed_in(models, &preferences.recent_models))
+        .chain(signed_in(HarnessId::Pi, models, &preferences.recent_models))
         .collect();
     let mut seen = HashSet::new();
     remembered
@@ -138,7 +135,10 @@ pub(super) fn picker_items(
     let mut items = favorites(HarnessId::Pi, models, preferences)
         .map(|model| item(model, "Favorites"))
         .collect::<Vec<_>>();
-    items.extend(signed_in(models, &preferences.recent_models).map(|model| item(model, "Recent")));
+    items.extend(
+        signed_in(HarnessId::Pi, models, &preferences.recent_models)
+            .map(|model| item(model, "Recent")),
+    );
 
     // Providers keep the catalog's order.
     let mut groups: Vec<(&str, Vec<&Model>)> = Vec::new();
@@ -455,12 +455,17 @@ impl Plait {
         self.set_preferences(value, PreferenceGroup::Models, cx);
     }
 
-    /// Called once the host confirms a thread was created with `choice`, in any
-    /// harness. Each list shows only its own models, and a new thread in a
-    /// harness other than Pi starts with the one used most recently.
-    pub(super) fn record_recent_model(&mut self, choice: &ModelChoice, cx: &mut Context<Self>) {
+    /// Called once the host confirms a thread was created with `choice` in
+    /// `harness`. Each harness keeps its own recent list, and a new thread in
+    /// a harness other than Pi starts with the one used most recently.
+    pub(super) fn record_recent_model(
+        &mut self,
+        harness: HarnessId,
+        choice: &ModelChoice,
+        cx: &mut Context<Self>,
+    ) {
         let mut value = self.preferences.value.clone();
-        value.record_recent(choice);
+        value.record_recent(harness, choice);
         self.set_preferences(value, PreferenceGroup::Models, cx);
     }
 
@@ -742,9 +747,9 @@ mod tests {
         // No longer in the catalog: remembered, but not shown.
         preferences.toggle_favorite(HarnessId::Pi, &choice("gone", "model"));
         preferences.toggle_favorite(HarnessId::Pi, &choice("openai", "luna"));
-        preferences.record_recent(&choice("openai", "sol"));
-        preferences.record_recent(&choice("google", "flash"));
-        preferences.record_recent(&choice("gone", "model"));
+        preferences.record_recent(HarnessId::Pi, &choice("openai", "sol"));
+        preferences.record_recent(HarnessId::Pi, &choice("google", "flash"));
+        preferences.record_recent(HarnessId::Pi, &choice("gone", "model"));
         let items = picker_items(&catalog(), &preferences, None);
         assert_eq!(
             listed(&items),
@@ -796,10 +801,43 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(order(&preferences), vec!["luna", "sol", "vendor/opus"]);
-        preferences.record_recent(&choice("openai", "sol"));
+        preferences.record_recent(HarnessId::Pi, &choice("openai", "sol"));
         preferences.toggle_favorite(HarnessId::Pi, &choice("router", "vendor/opus"));
         preferences.toggle_favorite(HarnessId::Pi, &choice("google", "gemini"));
-        preferences.record_recent(&choice("router", "vendor/opus"));
+        preferences.record_recent(HarnessId::Pi, &choice("router", "vendor/opus"));
         assert_eq!(order(&preferences), vec!["vendor/opus", "sol", "luna"]);
+    }
+
+    #[test]
+    fn other_harnesses_recents_do_not_appear_in_the_pi_picker() {
+        let models = vec![
+            model("openai", "luna", true),
+            model("codex", "gpt", true),
+            model("claude", "sonnet", true),
+        ];
+        let mut preferences = Preferences::default();
+        preferences.record_recent(HarnessId::Codex, &choice("codex", "gpt"));
+        preferences.record_recent(HarnessId::Claude, &choice("claude", "sonnet"));
+
+        let items = picker_items(&models, &preferences, None);
+        assert!(items.iter().all(|item| item.section.as_ref() != "Recent"));
+        let order: Vec<_> = usable_models(&models, &preferences)
+            .into_iter()
+            .map(|model| model.model_id.as_str())
+            .collect();
+        assert_eq!(order, vec!["luna", "gpt", "sonnet"]);
+
+        preferences.record_recent(HarnessId::Pi, &choice("codex", "gpt"));
+        let recent: Vec<_> = picker_items(&models, &preferences, None)
+            .into_iter()
+            .filter(|item| item.section.as_ref() == "Recent")
+            .map(|item| item.detail.to_string())
+            .collect();
+        assert_eq!(recent, vec!["codex/gpt"]);
+        let order: Vec<_> = usable_models(&models, &preferences)
+            .into_iter()
+            .map(|model| model.model_id.as_str())
+            .collect();
+        assert_eq!(order, vec!["gpt", "luna", "sonnet"]);
     }
 }

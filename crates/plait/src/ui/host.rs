@@ -1003,7 +1003,7 @@ impl Plait {
                 if self.new_thread_open && self.host.thread.watch_epoch == selection_epoch {
                     self.open_created_thread(id, window, cx);
                 }
-                self.record_recent_model(&choice, cx);
+                self.record_recent_model(harness, &choice, cx);
                 self.load_threads(window, cx);
             }
             Ok(_) => {
