@@ -40,6 +40,7 @@ pub(super) struct ThreadWorkspace {
     pub(super) opened_turns: HashSet<String>,
     pub(super) formatted: Arc<plait_client::markdown::Transcript>,
     pub(super) history: history::HistoryView,
+    pub(super) agents: super::agents::Conversation,
     pub(super) images: images::ImageCache,
     /// Diff lines picked in Changes to ask the selected thread about.
     pub(super) line_pick: Option<changes::LinePick>,
@@ -87,6 +88,7 @@ impl ThreadWorkspace {
             opened_turns: HashSet::new(),
             formatted: Default::default(),
             history: Default::default(),
+            agents: Default::default(),
             images: Default::default(),
             line_pick: None,
             thread_files: Default::default(),
@@ -144,6 +146,7 @@ impl ThreadWorkspace {
         self.host_watch = None;
         self.images = Default::default();
         self.history = Default::default();
+        self.agents = Default::default();
         self.turn_review.generation += 1;
         self.approval_reply_id = None;
     }
@@ -154,6 +157,7 @@ impl ThreadWorkspace {
         self.images = Default::default();
         self.clear_turn_review();
         self.history = Default::default();
+        self.agents = Default::default();
         self.opened_turns.clear();
         self.tab = Workspace::Conversation;
         self.formatted = Default::default();
@@ -163,6 +167,7 @@ impl ThreadWorkspace {
     /// Reset checkout-bound presentation handles when switching checkouts.
     pub(super) fn reset_for_checkout_change(&mut self) {
         self.history = Default::default();
+        self.agents = Default::default();
         self.host_watch = None;
         self.file_scroll = UniformListScrollHandle::new();
     }

@@ -1,0 +1,5 @@
+ReadableStream async iterator fallback by Mattias Buelens
+https://github.com/MattiasBuelens/web-streams-polyfill/pull/122#issuecomment-1627354490
+
+The OpenAI and Anthropic SDKs adapt the example posted in this comment.
+The comment does not specify a license for the snippet.

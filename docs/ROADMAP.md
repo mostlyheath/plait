@@ -55,6 +55,18 @@ for evidence and limits.
   in the message box. A window still works on one machine at a time. The
   time to build the sidebar's rows with several machines is not yet
   measured.
+- Show the agents a thread starts, as they start: each agent or background
+  command the thread's harness reports, with what it is, whether it is
+  still running, and what it is doing. Built for Claude Code threads:
+  read-only rows at the call, the turn state line's list, the thread card's
+  count, and the `Agents` panel tab. Agreed on 2026-12-05
+  ([#353](https://github.com/mostlyheath/plait/issues/353)); see
+  [Agents a thread starts](#harnesses-and-tools), the
+  [design](../DESIGN.md#agents--built-steps-59-and-60), steps 59 and 60,
+  and the [host contract](HOST.md#agents-a-thread-starts). Only Claude
+  Code reports agents in this version. Still to do: look at it in the
+  native Mac app with a real Claude Code thread
+  ([#451](https://github.com/mostlyheath/plait/issues/451)).
 - Make an automation's runs readable and its form plain: the card shows its
   thread's state, runs are listed, and the form shows the next three runs
   and reads the automation back. Agreed on 2026-12-01; see the
@@ -85,6 +97,15 @@ for evidence and limits.
   Editing the rendered page and web previews stay in Sidelit, with an
   **Open in Sidelit** handoff. Rendered Markdown is built. The design and
   host contract are agreed; see [Documents](DOCUMENTS.md).
+- Build the craft lane and the chore lane on new host primitives: a `plait`
+  command and skill, waits (approvals and an agent's questions), anchors,
+  runs with evidence and checks, machine facts and devices, and siblings.
+  Then the chore lane, the craft features (Point and say, Questions in every
+  harness, Takes, Taste), and a hardware and docs extension (Boards, Guides,
+  Numbers, Demo ready) whose features are off by default. The direction,
+  milestones and order were agreed on 2026-12-06; each host contract, the
+  chore lane's look, and writing results back to Linear still need
+  agreement. See [The craft lane and the chore lane](CRAFT.md).
 
 ### Later
 
@@ -104,6 +125,8 @@ for evidence and limits.
 - Explore Linux command containment; trusted execution is built. See
   [Linux sandbox](LINUX-SANDBOX.md).
 - Complete installed first-launch and live remote and Linear verification.
+- Build the iPhone and iPad app, a Swift client of the host over Tailscale.
+  See [Plait for iPhone and iPad](IOS.md); its open points are agreed first.
 
 ## Milestones
 
@@ -243,6 +266,24 @@ permission and sandbox modes, which the UI must identify accurately. The host
 stores translated events and never replays interrupted work. Agree capability,
 protocol, and version checks before adding an adapter.
 
+**Agents a thread starts (agreed).** The owner agreed this change to the
+host contract and to stored state on 2026-12-05, for
+[#353](https://github.com/mostlyheath/plait/issues/353). The host reports,
+read-only, the agents a thread's harness starts and the commands it leaves
+running in the background: a kind, a state, a task, and whatever else the
+harness reported. Plait starts, steers, and stops none of them and adds no
+orchestration. The desktop draws only what was reported and never infers a
+state, a model, or progress. The host keeps each agent with the thread's
+conversation; one whose end was never reported stays unknown and is not
+run again. The additions are opt-in under a capability, with no new
+protocol version, so older clients and hosts keep their reply shapes and a
+thread on an older host looks as it does today. The report's shape names
+no harness; only the Claude Code adapter fills it in the first build, and
+Codex, Pi, and ACP need their own agreement. A command is matched to a
+harness only by its program's name. An agent's whole transcript and a
+command's output are not part of it. See
+[Host](HOST.md#agents-a-thread-starts).
+
 Pi discovers skills, instructions, templates, and configured MCP tools.
 Project resources require trust; changed MCP configurations require renewed
 enablement. Sandboxed projects require approval for every MCP call. Approval
@@ -268,6 +309,9 @@ Saved diffs are built; matching current changes to a turn and staging safe
 changes, and tracking review per file, remain planned.
 
 ## Thread tabs and Linear
+
+Project pins are shared host state (agreed 2026-12-05). A thread stays in pin
+order until unpinned or archived. See [Pinned threads](HOST.md#pinned-threads).
 
 Thread and draft tabs have persisted order, bookmarks, keyboard navigation,
 overflow, and per-thread view state. The host stores tabs, layout, and selection
@@ -309,8 +353,6 @@ an older host shows no such controls.
   thread's branch, when its run started, totals of what it changed, what it
   is doing, and its pending approval. Send when a turn started and finished
   with its record. See the [design](../DESIGN.md#needs-agreement).
-- Report, read-only, the agents a thread's harness starts itself. Plait
-  starts none and adds no orchestration.
 - Read provider limits and reset times, and say so when a limit ends a run.
 - Read pull-request and remote check state for a pushed branch.
 

@@ -4,6 +4,9 @@
 //! transcript slots into turns, builds the virtualized display row list, and
 //! diffs two display layouts into incremental list splices and remeasures.
 
+mod agent_rows;
+pub use agent_rows::AgentGroup;
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -12,6 +15,7 @@ use std::{
 };
 
 use crate::{
+    agents::AgentStore,
     display_text,
     history::records,
     host::{MessageRole, RecordKind, Snapshot, ThreadStatus, ToolStatus, TurnOutcome, TurnRecord},
@@ -281,6 +285,10 @@ fn latest_turn_state(snapshot: &Snapshot) -> TurnState {
 /// One row in the virtualized conversation list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DisplayRow {
+    Agent {
+        agent: crate::agents::PlacedAgent,
+        closing_slot: Option<Slot>,
+    },
     /// An unfolded transcript slot.
     Slot(Slot),
     /// A folded earlier turn: draws as its request disclosure row and its closing line.
@@ -312,17 +320,19 @@ impl WorkFold {
         first_row: usize,
         find: Option<&str>,
         opened: &HashSet<String>,
+        trailing_agents: bool,
     ) -> Option<Self> {
-        if !turn.complete_finished_run || slots.len() < 3 {
+        if !turn.complete_finished_run {
             return None;
         }
-        let Slot::Message(last) = *slots.last()? else {
+        let [_, work @ .., Slot::Message(last)] = slots else {
             return None;
         };
-        if snapshot.messages[last].role != MessageRole::Assistant {
+        if snapshot.messages[*last].role != MessageRole::Assistant
+            || (work.is_empty() && !trailing_agents)
+        {
             return None;
         }
-        let work = &slots[1..slots.len() - 1];
         // The live snapshot can clip tools independently of its messages.
         let summary = if snapshot.truncated {
             "Work".into()
@@ -362,6 +372,11 @@ impl WorkFold {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     pub rows: Vec<DisplayRow>,
+    pub row_of_agent: HashMap<String, usize>,
+    pub agent_turn_ends: HashMap<usize, String>,
+    pub agent_work: HashSet<usize>,
+    pub agent_groups: HashMap<usize, AgentGroup>,
+    pub agent_folded: HashMap<usize, String>,
     pub work: Arc<[WorkFold]>,
     pub slots: Vec<Slot>,
     pub raw_index_by_key: HashMap<String, usize>,
@@ -426,9 +441,9 @@ pub fn build_layout(
     snapshot: &Snapshot,
     live_end: bool,
     records: &[TurnRecord],
-    opened: &HashSet<String>,
+    fold_earlier: Option<&HashSet<String>>,
     find_match_message: Option<&str>,
-    fold_earlier_turns: bool,
+    agents: Option<&AgentStore>,
     outcomes: &ObservedOutcomes,
 ) -> Layout {
     let slots = transcript::layout(snapshot);
@@ -448,6 +463,7 @@ pub fn build_layout(
         row_of_message: HashMap::with_capacity(snapshot.messages.len()),
         row_of_tool: HashMap::with_capacity(snapshot.tools.len()),
         raw_index_of_row: Vec::with_capacity(slots.len()),
+        ..Default::default()
     };
 
     for turn in &turns {
@@ -471,6 +487,7 @@ pub fn build_layout(
         push_slot(&mut layout, snapshot, raw_ix, slot);
     }
 
+    let agents = agents.filter(|s| !s.is_empty()).map(|s| (s, s.placement()));
     let mut work = Vec::new();
     let opened_work = outcomes.opened_work.borrow();
     for turn in &turns {
@@ -479,12 +496,9 @@ pub fn build_layout(
             state: turn.state,
             is_latest: turn.is_latest,
         };
-        if is_folded(
-            &input,
-            opened,
-            find_match_turn.as_deref(),
-            fold_earlier_turns,
-        ) {
+        if fold_earlier
+            .is_some_and(|opened| is_folded(&input, opened, find_match_turn.as_deref(), true))
+        {
             layout.rows.push(DisplayRow::FoldedTurn {
                 id: turn.id.clone(),
                 request_message: turn.request_message,
@@ -500,6 +514,9 @@ pub fn build_layout(
                 layout.rows.len(),
                 find_match_message,
                 &opened_work,
+                agents
+                    .as_ref()
+                    .is_some_and(|(_, placement)| !placement.for_run_end(&turn.id).is_empty()),
             ) {
                 work.push(fold);
             }
@@ -511,6 +528,9 @@ pub fn build_layout(
 
     layout.work = work.into();
     layout.slots = slots;
+    if let Some((store, placement)) = agents {
+        layout.place_agents(snapshot, store, placement);
+    }
     layout
 }
 
@@ -541,11 +561,13 @@ enum RowKey<'a> {
     LiveReasoning,
     Tool(&'a str),
     FoldedTurn(&'a str),
+    Agent(&'a str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Resolved<'a> {
     Slot(Row<'a>),
+    Agent(&'a str, usize, Option<Slot>),
     FoldedTurn {
         id: &'a str,
         request_text: &'a str,
@@ -558,6 +580,7 @@ impl<'a> Resolved<'a> {
     fn key(self) -> RowKey<'a> {
         match self {
             Self::Slot(row) => slot_key(row),
+            Self::Agent(id, ..) => RowKey::Agent(id),
             Self::FoldedTurn { id, .. } => RowKey::FoldedTurn(id),
         }
     }
@@ -576,6 +599,10 @@ fn slot_key(row: Row<'_>) -> RowKey<'_> {
 fn resolve_display<'a>(snapshot: &'a Snapshot, row: &'a DisplayRow) -> Option<Resolved<'a>> {
     match row {
         DisplayRow::Slot(slot) => transcript::resolve(snapshot, *slot).map(Resolved::Slot),
+        DisplayRow::Agent {
+            agent,
+            closing_slot,
+        } => Some(Resolved::Agent(&agent.id, agent.depth, *closing_slot)),
         DisplayRow::FoldedTurn {
             id,
             request_message,
@@ -597,17 +624,51 @@ fn resolve_display<'a>(snapshot: &'a Snapshot, row: &'a DisplayRow) -> Option<Re
 
 /// Diff two display layouts into incremental `ListState` splices and remeasures.
 ///
-/// Mirrors `transcript::changes`: retains ordered stable row keys in linear
-/// time so measured heights and scroll anchors stay intact across streaming,
-/// history paging, opening a folded turn, and Find jumps.
+/// Retain stable rows across streaming, history paging, agent moves and folding
+/// so their measured heights and scroll anchors survive.
 pub fn diff_layout(
     previous: Option<(&Snapshot, &[DisplayRow])>,
     next: Option<(&Snapshot, &[DisplayRow])>,
 ) -> Update {
-    let count = next.map_or(0, |(_, rows)| rows.len());
-    let (Some((prev_snap, prev_rows)), Some((next_snap, next_rows))) = (previous, next) else {
-        return Update::Reset(count);
+    diff_rows(previous, next, |_, _| false)
+}
+
+/// Include disclosure and background-line changes on retained rows, after a move.
+pub fn diff_measured_layout(
+    previous: Option<(&Snapshot, &Layout)>,
+    next: Option<(&Snapshot, &Layout)>,
+) -> Update {
+    let (Some((before, old)), Some((after, new))) = (previous, next) else {
+        return Update::Reset(next.map_or(0, |(_, layout)| layout.len()));
     };
+    let rows = (
+        Some((before, old.rows.as_slice())),
+        Some((after, new.rows.as_slice())),
+    );
+    if old.agent_work.is_empty()
+        && new.agent_work.is_empty()
+        && old.agent_turn_ends.is_empty()
+        && new.agent_turn_ends.is_empty()
+    {
+        return diff_layout(rows.0, rows.1);
+    }
+    diff_rows(rows.0, rows.1, |i, j| {
+        old.agent_groups.get(&i) != new.agent_groups.get(&j)
+            || old.agent_folded.get(&i) != new.agent_folded.get(&j)
+            || old.agent_turn_ends.get(&i) != new.agent_turn_ends.get(&j)
+            || old.agent_work.contains(&i) != new.agent_work.contains(&j)
+    })
+}
+
+fn diff_rows(
+    previous: Option<(&Snapshot, &[DisplayRow])>,
+    next: Option<(&Snapshot, &[DisplayRow])>,
+    resized: impl Fn(usize, usize) -> bool,
+) -> Update {
+    let (Some((prev_snap, prev_rows)), Some((next_snap, next_rows))) = (previous, next) else {
+        return Update::Reset(next.map_or(0, |(_, rows)| rows.len()));
+    };
+    let count = next_rows.len();
     if prev_snap.id != next_snap.id || prev_snap.checkout != next_snap.checkout {
         return Update::Reset(count);
     }
@@ -636,20 +697,42 @@ pub fn diff_layout(
     let mut splices = Vec::new();
     let mut remeasure: Vec<Range<usize>> = Vec::new();
     let (mut old_start, mut new_start) = (0, 0);
-    for (new_index, row) in new.iter().enumerate() {
-        let Some(&old_index) = positions
-            .get(&row.key())
-            .filter(|&&index| index >= old_start)
-        else {
+    // Keep the longest ordered sequence of common rows. A late parent can
+    // move a child across an entire screen of otherwise unchanged messages.
+    let mut tails: Vec<(usize, usize)> = Vec::new();
+    let mut predecessors = vec![None; new.len()];
+    for (index, row) in new.iter().enumerate() {
+        let Some(&position) = positions.get(&row.key()) else {
             continue;
         };
+        let length = if tails.last().is_none_or(|&(end, _)| end < position) {
+            tails.len()
+        } else {
+            tails.partition_point(|&(end, _)| end < position)
+        };
+        predecessors[index] = length.checked_sub(1).map(|i| tails[i].1);
+        if length == tails.len() {
+            tails.push((position, index));
+        } else {
+            tails[length] = (position, index);
+        }
+    }
+    let mut retained = Vec::with_capacity(tails.len());
+    let mut last = tails.last().map(|&(_, index)| index);
+    while let Some(index) = last {
+        retained.push(index);
+        last = predecessors[index];
+    }
+    for new_index in retained.into_iter().rev() {
+        let row = &new[new_index];
+        let old_index = positions[&row.key()];
         push_splice(
             &mut splices,
             new_start,
             old_index - old_start,
             new_index - new_start,
         );
-        if old[old_index] != *row {
+        if old[old_index] != *row || resized(old_index, new_index) {
             if let Some(range) = remeasure.last_mut().filter(|range| range.end == new_index) {
                 range.end += 1;
             } else {
@@ -788,7 +871,15 @@ mod tests {
             let turns = segment_turns(&snap, &slots, live_end, &[], &outcomes);
             assert_eq!(turns[0].state, TurnState::Failed);
             assert_eq!(turns[1].state, TurnState::Stopped);
-            let layout = build_layout(&snap, live_end, &[], &HashSet::new(), None, true, &outcomes);
+            let layout = build_layout(
+                &snap,
+                live_end,
+                &[],
+                Some(&HashSet::new()),
+                None,
+                None,
+                &outcomes,
+            );
             assert_eq!(
                 layout.rows[..2],
                 [DisplayRow::Slot(slots[0]), DisplayRow::Slot(slots[1])]
@@ -904,9 +995,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         // Turn 1 (u1, t1, a1) folds into 1 row; Turn 2 has an interrupted tool so stays open (3 rows);
@@ -1006,9 +1097,9 @@ mod tests {
             &snap,
             true,
             &[record],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         // r1 + a1 + r2 + a2 fold into ONE FoldedTurn closing at a2 (index 3); r3 + a3 stay open.
@@ -1025,6 +1116,82 @@ mod tests {
             layout.turn_of_message.get("a2").map(String::as_str),
             Some("request-r1")
         );
+    }
+
+    #[test]
+    fn history_agents_share_reported_work_and_never_make_an_empty_fold() {
+        use crate::{
+            agents::{AgentStore, tests::agent},
+            host::agents::AgentState,
+        };
+        let mut snapshot = snapshot_with(
+            vec![
+                message("request-start", MessageRole::User, "Start"),
+                message("reply", MessageRole::Assistant, "Done"),
+                message("request-next", MessageRole::User, "Next"),
+            ],
+            vec![],
+            ThreadStatus::Running,
+        );
+        let record: TurnRecord = serde_json::from_value(serde_json::json!({
+            "id":"turn","request_ids":["start"],"request_ids_offset":0,"request_ids_total":1,
+            "kind":"turn","state":"ready","outcome":"finished","head_moved":false,"after_restart":false,
+            "paths":[],"paths_offset":0,"paths_total":0,"not_covered":[],"not_covered_offset":0,
+            "not_covered_total":0,"created_at":1
+        })).unwrap();
+        let layout = |snapshot: &Snapshot, store: &AgentStore| {
+            build_layout(
+                snapshot,
+                true,
+                std::slice::from_ref(&record),
+                None,
+                None,
+                Some(store),
+                &Default::default(),
+            )
+        };
+        let tail = agent("tail", "request-start", AgentState::Completed);
+        for history in [false, true] {
+            let mut store = AgentStore::default();
+            if history {
+                store.prepend_page(vec![tail.clone()]);
+            } else {
+                snapshot.agents = vec![tail.clone()];
+                store.apply(snapshot.agents.clone(), false);
+            }
+            let display = layout(&snapshot, &store);
+            let fold = display.work_at(display.row_of_agent["tail"]).unwrap();
+            assert_eq!(fold.rows, 1..2);
+            assert_eq!(fold.summary, "Work");
+            assert_eq!(fold.open(true), Some(false));
+            assert_eq!(fold.open(false), None);
+            snapshot.agents.clear();
+        }
+        let mut store = AgentStore::default();
+        store.prepend_page(vec![tail.clone()]);
+        snapshot
+            .tools
+            .push(tool("t", "request-start", ToolStatus::Done));
+        let display = layout(&snapshot, &store);
+        assert_eq!(
+            display
+                .work_at(display.row_of_agent["tail"])
+                .unwrap()
+                .summary,
+            "1 step · 1 read"
+        );
+        let mut parent = tail.clone();
+        parent.id = "parent".into();
+        parent.call = Some("unloaded".into());
+        let mut child = tail;
+        child.parent = Some(parent.id.clone());
+        snapshot.tools.clear();
+        snapshot.agents = vec![parent, child];
+        let mut store = AgentStore::default();
+        store.apply(snapshot.agents.clone(), false);
+        let display = layout(&snapshot, &store);
+        assert!(display.row_of_agent.is_empty());
+        assert!(display.work.is_empty());
     }
 
     #[test]
@@ -1052,9 +1219,9 @@ mod tests {
                 s,
                 live_end,
                 std::slice::from_ref(r),
-                &HashSet::new(),
+                None,
                 find,
-                false,
+                None,
                 &Default::default(),
             )
         };
@@ -1092,9 +1259,9 @@ mod tests {
             &snapshot,
             true,
             std::slice::from_ref(&record),
-            &HashSet::new(),
             None,
-            false,
+            None,
+            None,
             &tab,
         );
         assert_eq!(reopened.work[0].open(true), Some(true));
@@ -1129,7 +1296,7 @@ mod tests {
         record.request_ids_total = 1;
         assert_eq!(
             layout(&snapshot, &record, true, None).work[0].summary,
-            "0 steps"
+            "Work"
         );
         snapshot.messages[0].id = "request-steer".into();
         assert!(layout(&snapshot, &record, true, None).work.is_empty());
@@ -1153,9 +1320,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &HashSet::new(),
+            Some(&HashSet::new()),
             None,
-            true,
+            None,
             &Default::default(),
         );
         let opened_set = HashSet::from(["u2".to_owned()]);
@@ -1163,9 +1330,9 @@ mod tests {
             &snap,
             true,
             &[],
-            &opened_set,
+            Some(&opened_set),
             None,
-            true,
+            None,
             &Default::default(),
         );
         assert_eq!(

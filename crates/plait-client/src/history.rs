@@ -104,8 +104,16 @@ impl Entry {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct PageAgents {
+    pub agents: Vec<crate::host::agents::Agent>,
+    pub truncated: bool,
+    pub older: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Page {
+    pub agents: PageAgents,
     pub entries: Vec<Arc<Entry>>,
     pub before: Option<String>,
 }
@@ -219,7 +227,7 @@ impl History {
             .and_then(|entry| entry.cursor.clone())
     }
 
-    pub fn latest(&mut self, mut page: Page) {
+    pub fn latest(&mut self, mut page: Page) -> PageAgents {
         for entry in &mut page.entries {
             if let Some(previous) = self.get(&entry.key()) {
                 let next = Arc::make_mut(entry);
@@ -262,8 +270,9 @@ impl History {
         self.loaded = true;
         self.detached = false;
         self.bound(false);
+        page.agents
     }
-    pub fn prepend(&mut self, page: Page) {
+    pub fn prepend(&mut self, page: Page) -> PageAgents {
         let known: HashSet<_> = self.entries.iter().map(|entry| entry.key()).collect();
         let mut entries: Vec<_> = page
             .entries
@@ -283,6 +292,7 @@ impl History {
         self.entries = entries;
         self.loaded = true;
         self.bound(true);
+        page.agents
     }
     pub fn replace(&mut self, entry: Entry) {
         let key = entry.key();
@@ -526,6 +536,11 @@ pub fn prepare_page(
         entries.push(Arc::new(entry));
     }
     Ok(Page {
+        agents: PageAgents {
+            agents: page.agents,
+            truncated: page.agents_truncated,
+            older: cursor.is_some(),
+        },
         entries,
         before: page.before,
     })
@@ -757,6 +772,8 @@ mod tests {
     fn page(ids: &[&str], before: Option<&str>) -> Page {
         prepare_page(
             HistoryPage {
+                agents: Vec::new(),
+                agents_truncated: false,
                 items: ids
                     .iter()
                     .map(|id| message(id, &format!("Full {id}")))
@@ -835,6 +852,8 @@ mod tests {
         };
         let page = prepare_page(
             HistoryPage {
+                agents: Vec::new(),
+                agents_truncated: false,
                 items: vec![message("a", "complete"), tool],
                 before: None,
             },
@@ -948,6 +967,7 @@ mod tests {
         assert_eq!(cache.entries.len(), 1);
         let large = "a".repeat(MAX_BYTES / 4);
         cache.latest(Page {
+            agents: Default::default(),
             entries: (0..6)
                 .map(|i| {
                     Arc::new(Entry {
@@ -1004,6 +1024,8 @@ mod tests {
         };
         let full = prepare_page(
             HistoryPage {
+                agents: Vec::new(),
+                agents_truncated: false,
                 items: vec![item],
                 before: None,
             },
@@ -1044,6 +1066,8 @@ mod tests {
         };
         let full = prepare_page(
             HistoryPage {
+                agents: Vec::new(),
+                agents_truncated: false,
                 items: vec![item.clone()],
                 before: None,
             },
@@ -1064,6 +1088,8 @@ mod tests {
         assert!(
             prepare_page(
                 HistoryPage {
+                    agents: Vec::new(),
+                    agents_truncated: false,
                     items: vec![item],
                     before: None
                 },
@@ -1084,6 +1110,8 @@ mod tests {
         assert!(
             prepare_page(
                 HistoryPage {
+                    agents: Vec::new(),
+                    agents_truncated: false,
                     items: vec![message("a", "x"), message("a", "y")],
                     before: None
                 },
@@ -1103,6 +1131,8 @@ mod tests {
         assert!(
             prepare_page(
                 HistoryPage {
+                    agents: Vec::new(),
+                    agents_truncated: false,
                     items: vec![message("a", "x"), tool],
                     before: None
                 },
@@ -1141,10 +1171,12 @@ mod tests {
         old.parts[0].end = 11;
         old.parts[0].number = 2;
         cache.latest(Page {
+            agents: Default::default(),
             entries: vec![Arc::new(old)],
             before: None,
         });
         cache.latest(Page {
+            agents: Default::default(),
             entries: vec![Arc::new(make())],
             before: None,
         });

@@ -1,6 +1,7 @@
 pub(crate) mod a11y;
 mod actions;
 mod admission;
+mod agents;
 mod anchors;
 mod appearance;
 mod automation_form;
@@ -118,6 +119,7 @@ actions!(
         Conversation,
         Changes,
         CommitHistory,
+        ShowAgents,
         ShowFiles,
         QuickOpen,
         CheckDocumentLinks,
@@ -152,6 +154,7 @@ actions!(
         ToggleChangedFiles,
         RenameThread,
         ArchiveThread,
+        PinThread,
         ToggleArchived,
         FilterThreads,
         ToggleNotifications,
@@ -175,6 +178,7 @@ pub struct Plait {
     host_client: plait_client::host::Client,
     host_local: bool,
     navigation: navigation::Navigation,
+    agent_cards: agents::Cards,
     automation_timer: Option<Task<()>>,
     automations: plait_client::automations::AutomationsState,
     automation_form: Option<automation_form::AutomationForm>,
@@ -201,6 +205,13 @@ pub struct Plait {
     /// Whether Project settings' Advanced section is open. Closed every time
     /// Project settings opens, and never saved.
     settings_project_advanced: bool,
+    /// Whether Project settings' MCP servers list is unfolded inside the Pi
+    /// agent card. Closed every time Project settings opens, and never saved.
+    settings_project_mcp: bool,
+    /// Whether Project settings' skills and prompt templates list is unfolded
+    /// inside the Pi agent card. Closed every time Project settings opens, and
+    /// never saved.
+    settings_project_skills: bool,
     /// A person asked for an update check, so its result is reported.
     update_asked: bool,
     /// Shared by both pages: opening either starts it at the top.
@@ -251,7 +262,8 @@ pub struct Plait {
     panels: panels::Panels,
     focus: FocusHandle,
     /// The conversation field that gets focus back after changing views.
-    panel_focus: [FocusHandle; 4],
+    agent_list_focus: FocusHandle,
+    panel_focus: [FocusHandle; 5],
     conversation_focus: Option<FocusHandle>,
     /// The window control that had focus before conversation find opened.
     conversation_find_focus: Option<FocusHandle>,
@@ -280,7 +292,10 @@ pub struct Plait {
 
 impl Plait {
     fn host_client(&self) -> plait_client::host::Client {
-        self.host_client.clone()
+        self.host_client
+            .clone()
+            .with_pin_fields(self.host.connection.has_thread_pins)
+            .with_agent_fields(self.host.connection.has_thread_agents())
     }
     fn host_is_local(&self) -> bool {
         self.host_local
@@ -324,6 +339,7 @@ impl Plait {
         // A new link to the same machine keeps what is on screen; another
         // machine starts empty, so nothing of the previous one shows as its.
         if another {
+            self.cancel_agent_reveal();
             self.machines.active = machine;
             self.host.connection.threads_mut().clear();
             self.navigation.available.clear();
@@ -418,6 +434,7 @@ impl Plait {
             host_client,
             host_local: true,
             navigation: navigation::Navigation::new(),
+            agent_cards: Default::default(),
             automation_timer: None,
             automations: Default::default(),
             automation_form: None,
@@ -442,6 +459,8 @@ impl Plait {
             settings_tab: Default::default(),
             settings_advanced: Default::default(),
             settings_project_advanced: false,
+            settings_project_mcp: false,
+            settings_project_skills: false,
             update_asked: false,
             settings_scroll: ScrollHandle::new(),
             keyboard: Default::default(),
@@ -477,6 +496,7 @@ impl Plait {
             remote_listing: None,
             panels: Default::default(),
             focus,
+            agent_list_focus: cx.focus_handle().tab_stop(true),
             panel_focus: std::array::from_fn(|_| cx.focus_handle()),
             conversation_focus: None,
             conversation_find_focus: None,
@@ -546,6 +566,8 @@ impl Plait {
         let entity = cx.entity();
         cx.observe_in(&entity, window, |this, _, window, cx| {
             this.sync_graph_capability(window, cx);
+            this.sync_agents_panel(window, cx);
+            this.dismiss_unfocused_agent_menu(window, cx);
             this.restore_machine(window, cx)
         })
         .detach();
@@ -907,6 +929,9 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.agents.menu.is_some() {
+            self.close_agent_menu(window, cx);
+        }
         self.close_overlay(true, window, cx);
         self.cancel_harness_path();
         if page.is_some() {
@@ -918,6 +943,8 @@ impl Plait {
             && (!self.settings_open || self.settings_page != settings::SettingsPage::Project)
         {
             self.settings_project_advanced = false;
+            self.settings_project_mcp = false;
+            self.settings_project_skills = false;
         }
         if page.is_some() && !self.settings_open {
             self.settings_restore = window.focused(cx);
@@ -987,35 +1014,49 @@ impl Plait {
     }
 
     fn show_tab(&mut self, tab: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        use plait_client::panel::PanelKind;
+        let kind = match tab {
+            Workspace::Conversation => None,
+            Workspace::Changes => Some(PanelKind::Changes),
+            Workspace::History => Some(PanelKind::History),
+            Workspace::Files => Some(PanelKind::Files),
+        };
+        self.show_panel(kind, window, cx);
+    }
+
+    fn show_panel(
+        &mut self,
+        kind: Option<plait_client::panel::PanelKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use plait_client::panel::PanelKind;
         if self.worktrees_visible() || self.graph_visible() || !self.ensure_view_tab() {
             return;
         }
-        if tab != Workspace::Conversation && !self.panel_is_open() {
+        if kind.is_some() && !self.panel_is_open() {
             self.leave_conversation_focus(window, cx);
         }
-        if tab != Workspace::Changes {
+        if kind != Some(PanelKind::Changes) {
             self.changes_hint.set(self.changes_hint.get().left());
         }
         let Some(panel) = self.tabs.model.panel_mut() else {
             return;
         };
-        use plait_client::panel::PanelKind;
-        match tab {
-            Workspace::Conversation => panel.close(),
-            Workspace::Changes => panel.open_on(PanelKind::Changes),
-            Workspace::History => panel.open_on(PanelKind::History),
-            Workspace::Files => panel.open_on(PanelKind::Files),
+        match kind {
+            None => panel.close(),
+            Some(kind) => panel.open_on(kind),
         }
         self.present_workspace(Workspace::Conversation, window, cx);
-        if tab == Workspace::Changes && self.workspace.turn_review.target.is_none() {
+        if kind == Some(PanelKind::Changes) && self.workspace.turn_review.target.is_none() {
             self.sync_panel_scope(self.panel_recorded(), window, cx);
         }
-        if tab == Workspace::Conversation {
+        if kind.is_none() {
             window.focus(&self.focus, cx);
             self.return_conversation_focus(window, cx);
         } else {
             self.panels.focused = Some(self.panel_focus_kind());
-            window.focus(&self.panel_focus[self.panel_focus_kind() as usize], cx);
+            window.focus(self.panel_entry_focus(), cx);
         }
     }
 
@@ -1049,6 +1090,9 @@ impl Plait {
             && let Some(id) = self.host.thread.selected.clone()
         {
             self.watch_thread(id, window, cx);
+        }
+        if tab == conversation && previous != conversation {
+            self.refresh_agent_details(cx);
         }
         self.queue_tab_save(cx);
         self.load_workspace_locations(cx);
@@ -1198,6 +1242,17 @@ impl Plait {
             .when_some(
                 self.header_state().filter(|_| current_thread),
                 |el, (word, tint, mark)| {
+                    if word == "Working"
+                        && let Some(run) = self.header_agent_run()
+                    {
+                        return el.child(self.agent_list_control(
+                            "header-agents",
+                            run,
+                            self.agent_words(run).unwrap_or(word),
+                            tint,
+                            cx,
+                        ));
+                    }
                     el.child(
                         row()
                             .id("header-state")
@@ -1366,6 +1421,19 @@ impl Plait {
             // The running mark at the end of the conversation says it while that
             // end is on screen; the pill takes over when it is not.
             Working if !self.conversation_end_hidden() => None,
+            Other | FinishedUnread
+                if self.conversation_end_hidden()
+                    && self
+                        .header_agent_run()
+                        .and_then(|run| self.agent_words(run))
+                        .is_some() =>
+            {
+                Some((
+                    "Working",
+                    colors().blue,
+                    dot(colors().blue).into_any_element(),
+                ))
+            }
             Working | Approval | Failed | Interrupted => {
                 let tint = thread_row_colors(state, true).0;
                 let mark = if state == Working && self.host.connection.connected {
@@ -1598,6 +1666,11 @@ impl Render for Plait {
                     this.begin_rename(id, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &PinThread, window, cx| {
+                if let Some(id) = this.host.thread.selected.clone() {
+                    this.toggle_thread_pin(&id, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ArchiveThread, window, cx| {
                 if let Some(id) = this.host.thread.selected.clone() {
                     this.request_archive(id, window, cx);
@@ -1714,6 +1787,7 @@ impl Render for Plait {
             .on_action(cx.listener(|this, _: &CommitHistory, window, cx| {
                 this.show_tab(Workspace::History, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ShowAgents, w, cx| this.open_agents(None, w, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 this.show_tab(Workspace::Files, window, cx)
             }))

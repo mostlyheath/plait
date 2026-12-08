@@ -45,6 +45,7 @@ use std::{
 #[cfg(debug_assertions)]
 mod a11y;
 mod admission;
+mod agents;
 mod automations;
 mod branches;
 mod bubbles;
@@ -926,8 +927,12 @@ impl Harness {
     /// Run layout and paint with the debug accessibility collector active.
     #[cfg(debug_assertions)]
     fn draw_a11y(&mut self) -> super::a11y::A11yFrame {
-        let (_, frame) = super::a11y::collect(|| self.draw());
-        frame
+        // update_window may flush another frame after the explicit draw.
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                super::a11y::collect(|| window.draw(cx).clear(cx)).1
+            })
+            .expect("draw accessibility frame")
     }
 
     /// Draw the scene, which runs layout and paint, and save it when rendering.
@@ -2333,7 +2338,7 @@ fn keys_drive_the_palette_and_picker() {
         2 + super::actions::ACTIONS
             .iter()
             .filter(|action| action.place != super::actions::Place::Hidden
-                && !matches!(action.id, "palette.toggle" | "view.graph"))
+                && !matches!(action.id, "palette.toggle" | "view.graph" | "view.agents"))
             .count()
             + 1
             + 5
@@ -2427,6 +2432,13 @@ fn walk(output: Option<&Path>) {
     let _ = std::fs::remove_dir_all(&scratch);
     let repository = fixture_repository(&scratch);
 
+    for (suffix, w, h) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        agents::walk(&repository, output, suffix, w, h);
+    }
+    if std::env::var_os("PLAIT_SNAPSHOT_AGENTS_ONLY").is_some() {
+        std::fs::remove_dir_all(scratch).unwrap();
+        return;
+    }
     machine_name::walk(output);
     header::walk(output);
     documents::walk(output);
@@ -5148,6 +5160,8 @@ fn stored_page(
 ) -> plait_client::history::Page {
     plait_client::history::prepare_page(
         plait_client::host::HistoryPage {
+            agents: Vec::new(),
+            agents_truncated: false,
             items,
             before: before.map(str::to_owned),
         },
@@ -5275,7 +5289,7 @@ fn history_walk(harness: &mut Harness, repository: &Path, suffix: &str) {
         let item = HistoryItem::Message {
  images: Vec::new(), id: "h-answer".into(), role: MessageRole::Assistant, text: text.into(), reasoning: String::new(), more: vec![plait_client::host::More { field: plait_client::host::HistoryField::Text, reference: "fixture-part".into(), offset: text.len() as u64, length: 500_000 }] };
         let entry = plait_client::history::Entry::from_inline(item, None).unwrap();
-        let mut cache = History::default(); cache.latest(plait_client::history::Page { entries: vec![Arc::new(entry)], before: None });
+        let mut cache = History::default(); cache.latest(plait_client::history::Page { agents: Default::default(), entries: vec![Arc::new(entry)], before: None });
         install_history(plait, cache);
     });
     harness.capture(&format!("history-text-parts-{suffix}"));
@@ -7081,12 +7095,13 @@ fn ownership_scenes(
         assert!(plait.host.apply_snapshot(
             plait.host.connection.epoch,
             plait.host.thread.watch_epoch,
+            0,
             current
         ));
         assert!(
             !plait
                 .host
-                .apply_snapshot(stamp.connection, stamp.selection, stale)
+                .apply_snapshot(stamp.connection, stamp.selection, 0, stale)
         );
         plait.conversation_changed(window, cx);
     });

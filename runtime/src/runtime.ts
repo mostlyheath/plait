@@ -32,8 +32,9 @@ import { createRegistry, Harness, ROOT_CONVERSATION_ID } from '@earendil-works/p
 import type { Conversation, ConversationRetryPolicy, ConversationWatch, Cursor, EntryQuery, EntryRecord, Submission, SubmissionDraft } from '@earendil-works/pi-durable';
 import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { ThreadAgents } from './thread-agents.ts';
 import { HostError, PROTOCOL_VERSIONS, fail, failure, queuedView, steersRun, summaryView, THINKING_LEVELS, validate, version, view } from './protocol.ts';
-import type { ApprovalMode, HarnessId, ModelChoice, Protocol, QueueMode, Request, Snapshot, InputRecord, ThinkingLevel } from './protocol.ts';
+import type { ApprovalMode, HarnessId, ModelChoice, Protocol, QueueMode, Request, Snapshot, Summary, InputRecord, ThinkingLevel } from './protocol.ts';
 import { Store } from './store.ts';
 import { RunnerRegistry, type RunnerEntry } from './runner/registry.ts';
 import { RunnerSession, applyRunnerReceipt } from './runner/session.ts';
@@ -98,6 +99,7 @@ function capabilities(model: Model<Api>) {
 export class Runtime {
   private graph?: Graph;
   store: Store;
+  readonly agents: ThreadAgents;
   /** The checkout as each run found and left it, in the host's own store. */
   records: Records;
   turnReview: TurnReview;
@@ -160,6 +162,8 @@ export class Runtime {
     this.directory = directory; this.models = models; this.authenticated = authenticated;
     this.runnerRegistry = new RunnerRegistry(directory);
     this.store = new Store(directory);
+    this.agents = new ThreadAgents(this.store);
+    this.agents.recover();
     const runtime = this;
     this.naming = new ThreadNaming(this.store, {
       get models() { return runtime.models; },
@@ -516,7 +520,7 @@ export class Runtime {
             build_id = typeof metadata.build_id === 'string' ? metadata.build_id : null;
           }
         } catch { /* Development hosts have no packaged metadata. */ }
-        return { schema: 1, release, build_id, protocol_min: PROTOCOL_VERSIONS[0], protocol_max: PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1], capabilities: ['drain_v1', 'checkout_identity_v1', 'project_fingerprint_v1', 'guarded_discard_v1', 'build_cache_v1'], storage_schema: 1 };
+        return { schema: 1, release, build_id, protocol_min: PROTOCOL_VERSIONS[0], protocol_max: PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1], capabilities: ['drain_v1', 'checkout_identity_v1', 'project_fingerprint_v1', 'guarded_discard_v1', 'build_cache_v1', 'thread_pins_v1', 'thread_agents_v1'], storage_schema: 1 };
       }
       if (op === 'drain_for_update') {
         this.draining = true;
@@ -548,11 +552,24 @@ export class Runtime {
     if (queueOperation(input)) return this.checkoutQueue(input);
     const stored = op === 'stored_thread' && (this.graph || this.automations);
     const request = validate(stored ? { ...input as object, op: 'watch' } : input);
-    const protocol = version(request);
+    if (stored && request.include_agents !== undefined) fail('invalid_request', 'Unknown operation or field.');
+    const protocol = op === 'pin_thread' ? 7 : version(request);
     const result = stored ? { thread: this.snapshot(String(request.thread_id)) } : await this.dispatch(request, protocol, expectedCheckout, folderOnly);
     // Every snapshot leaves through the negotiated wire shape.
-    if (result && typeof result === 'object' && 'thread' in result) return { ...result, thread: view({ ...(result.thread as Snapshot), image_input: this.imageInput(result.thread as Snapshot), records_revision: this.records.revision((result.thread as Snapshot).id) }, protocol) };
+    if (result && typeof result === 'object' && 'thread' in result) {
+      const snapshot = result.thread as Snapshot;
+      const current = { ...snapshot, image_input: this.imageInput(snapshot), records_revision: this.records.revision(snapshot.id) };
+      const pins = op === 'pin_thread' || request.include_pins === true;
+      return { ...result, thread: op === 'watch' && request.include_agents === true
+        ? this.agents.snapshot(current, protocol, pins) : view(current, protocol, pins) };
+    }
     return result;
+  }
+
+  private summaries(threads: Summary[], protocol: Protocol, request: ReturnType<typeof validate>) {
+    const include = request.include_agents === true;
+    return (include ? this.agents.summaries(threads) : threads)
+      .map(summary => summaryView(summary, protocol, request.include_pins === true, include));
   }
   private async dispatch(request: ReturnType<typeof validate>, protocol: Protocol, expectedCheckout?: FileIdentity, folderOnly = false): Promise<unknown> {
     switch (request.op) {
@@ -569,13 +586,13 @@ export class Runtime {
         }
         const root = request.checkout === undefined ? undefined : await checkout(String(request.checkout));
         if (root) await verifyExpectedIdentity(root, request.identity);
-        const page = this.store.summaries({ checkout: root, limit: Number(request.limit ?? 100), cursor: request.cursor as string | undefined, archived: request.archived === true });
-        return { ...page, threads: page.threads.map(summary => summaryView(summary, protocol)) };
+        const page = this.store.summaries({ checkout: root, limit: Number(request.limit ?? 100), cursor: request.cursor as string | undefined, archived: request.archived === true, pinnedOnly: request.pinned_only === true });
+        return { ...page, threads: this.summaries(page.threads, protocol, request) };
       }
       // The host repeats this read after each summary change and sends what differs.
       case 'watch_threads': {
-        const threads = this.store.summaries({ limit: 200, archived: request.archived === true }).threads;
-        return { threads: threads.map(summary => summaryView(summary, protocol)) };
+        const threads = this.store.summaries({ limit: 200, archived: request.archived === true, watchPins: request.include_pins === true }).threads;
+        return { threads: this.summaries(threads, protocol, request) };
       }
       case 'create_thread': {
         const { root, vcs } = await projectKind(String(request.checkout));
@@ -707,6 +724,13 @@ export class Runtime {
         this.save(snapshot);
         return { thread: snapshot };
       }
+      case 'pin_thread': {
+        const snapshot = this.snapshot(String(request.thread_id));
+        const pinned = request.pinned === true;
+        if (pinned && snapshot.archived) fail('conflict', 'Unarchive the thread before pinning it.');
+        this.notify(snapshot.id, this.store.save(snapshot, 0, pinned));
+        return { thread: snapshot };
+      }
       case 'archive_thread': {
         const snapshot = this.snapshot(String(request.thread_id));
         snapshot.archived = request.archived === true;
@@ -731,16 +755,22 @@ export class Runtime {
         if (threadKind(this.store, snapshot.id) === 'folder') fail('unsupported', 'Undo needs a Git repository; this folder is not one.');
         return this.records.undo(snapshot, String(request.record_id), String(request.request_id), request.leave_changed === true, this.active.has(snapshot.checkout));
       }
+      case 'thread_agents': {
+        const id = String(request.thread_id); this.store.get(id);
+        return this.agents.page(id, request.run === 'latest', Number(request.limit ?? 50), request.before as string | undefined);
+      }
+      case 'thread_agent': {
+        const id = String(request.thread_id); this.store.get(id);
+        return this.agents.detail(id, String(request.agent_id));
+      }
       case 'history': {
         const id = String(request.thread_id); this.snapshot(id);
-        return this.read(id, async source => {
-          const page = await historyPage(source, request.before as string | undefined, Number(request.limit ?? 100));
-          for (const item of page.items) {
+        return this.read(id, source => historyPage(source, request.before as string | undefined, Number(request.limit ?? 100),
+          request.include_agents === true ? calls => this.agents.forCalls(id, calls) : undefined,
+          item => {
             if (item.type === 'tool' && item.name.startsWith('mcp__')) item.name = this.store.setting(nameKey(id, item.name)) ?? item.name;
             if (protocol < 6 && item.type === 'message') delete item.images;
-          }
-          return page;
-        });
+          }));
       }
       case 'history_text': {
         const id = String(request.thread_id); this.snapshot(id);
@@ -1516,28 +1546,32 @@ export class Runtime {
     snapshot.harness = { ...snapshot.harness, id: 'claude', version: launch.install.version ?? null, mode };
     const entries = await this.gate(id, async () => new ExternalEntries(transcriptPath(this.directory, id, 'claude')));
     session.external = { harness: 'claude', supportsSteer: this.claude.supportsSteer, entries, close() { this.run?.close(); this.entries?.close(); } };
-    const run = new ClaudeRun({
-      snapshot, mode, launch, instructions, cleanup: session.lease?.cleanup, model: snapshot.model.model_id, level: snapshot.thinking_level, entries,
-      approvals: session.approvals, signal: session.authorization.signal, dirty,
-      inputs: () => session.inputs,
-      place: (request, entry) => {
-        this.store.place(id, request, entry);
-        session.inputs = this.store.inputs(id);
-        snapshot.queued = this.store.queue(id).map(queuedView);
-      },
-      persist: head => this.save(snapshot, head), publish: () => this.changed(id),
-      changed: path => this.store.recordWrite(id, path),
-      initialized: init => this.claude.observe(launch, init),
-      opened: () => void this.steer(session),
-    });
-    session.external.run = run;
-    session.external.setMode = mode => run.setMode(mode);
-    this.save(snapshot);
-    if (session.authorization.signal.aborted) return;
-    session.authorization.activate();
-    const turn = run.run(requestId, text, this.imageData(id, requestId));
-    session.started = true; this.capacity.phases.set(snapshot.id, 'running');
-    return turn;
+    const agents = this.agents.record(id, `request-${requestId}`, summary => this.notify(id, summary));
+    try {
+      const run = new ClaudeRun({
+        agentsChanged: changes => agents.update(changes),
+        snapshot, mode, launch, instructions, cleanup: session.lease?.cleanup, model: snapshot.model.model_id, level: snapshot.thinking_level, entries,
+        approvals: session.approvals, signal: session.authorization.signal, dirty,
+        inputs: () => session.inputs,
+        place: (request, entry) => {
+          this.store.place(id, request, entry);
+          session.inputs = this.store.inputs(id);
+          snapshot.queued = this.store.queue(id).map(queuedView);
+        },
+        persist: head => this.save(snapshot, head), publish: () => this.changed(id),
+        changed: path => this.store.recordWrite(id, path),
+        initialized: init => this.claude.observe(launch, init),
+        opened: () => void this.steer(session),
+      });
+      session.external.run = run;
+      session.external.setMode = mode => run.setMode(mode);
+      this.save(snapshot);
+      if (session.authorization.signal.aborted) return;
+      session.authorization.activate();
+      const turn = run.run(requestId, text, this.imageData(id, requestId));
+      session.started = true; this.capacity.phases.set(snapshot.id, 'running');
+      return await turn;
+    } finally { this.agents.finish(id); }
   }
   async close() {
     if (this.automations) await this.automations.close();

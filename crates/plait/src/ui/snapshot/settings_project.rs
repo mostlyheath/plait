@@ -1,6 +1,6 @@
-//! Project settings opens on its commands. Build output and the Pi agent's
-//! lists are under Advanced, closed every time the page opens; a row's
-//! `Open folder` keeps its place and shows on hover and focus.
+//! Project settings opens on its commands. Build output is under Advanced and
+//! the Pi agent's long lists fold behind their card rows, closed every time the
+//! page opens; a row's `Open folder` keeps its place and shows on hover and focus.
 use super::*;
 use crate::ui::settings_agent::AgentView;
 use plait_client::host::{agent::*, build_output::Info};
@@ -194,8 +194,7 @@ fn click_id(h: &mut Harness, id: &str) {
 
 #[cfg(debug_assertions)]
 fn harness(repo: &Path) -> Harness {
-    // Tall, so every control is on screen at once.
-    let mut h = Harness::new(repo, None, 1380., 2600.);
+    let mut h = super::settings_pages::settings_harness(repo, None, 1380., 2600.);
     h.connect(repo, false);
     open(&mut h);
     h
@@ -217,16 +216,25 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
             .filter(|n| n.label.as_deref() == Some("Open folder"))
             .count()
     };
-    let moved = ["Show all 15", "Remove", "Approve", "Refresh"];
-    // At rest the page has the commands, the Advanced toggle, and a problem.
+    let moved = ["Remove", "Approve"];
+    // At rest the page has commands, the Pi agent card (with Refresh,
+    // Instructions, folded lists, and Problems), and the Advanced toggle.
     assert!(has(&mut h, "Sandboxed") && has(&mut h, "Trusted"));
     assert!(has(&mut h, "Advanced"));
     for label in moved {
         assert!(!has(&mut h, label), "{label} is under Advanced");
     }
-    assert!(!has_path(&mut h, "agent-refresh"));
-    // Only the visible problem's folder, not the lists'.
-    assert_eq!(folders(&mut h), 1);
+    assert!(
+        !has_path(&mut h, "build-refresh"),
+        "build Refresh is under Advanced"
+    );
+    assert!(!has(&mut h, "Show all 15"), "skills list starts folded");
+    assert!(
+        has_path(&mut h, "agent-refresh"),
+        "Pi setup header holds Refresh"
+    );
+    // Instructions and the visible problem, not the folded skills/templates lists.
+    assert_eq!(folders(&mut h), 2);
     assert!(
         h.draw_a11y()
             .nodes
@@ -235,20 +243,19 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
         "a problem stays in view"
     );
 
-    // The toggle opens it with the pointer, and closes and opens by key.
-    super::settings_lists::click_label(&mut h, "Advanced");
+    // The toggle opens Advanced with the pointer, and closes and opens by key.
+    click_id(&mut h, "Advanced");
     h.update(|p, _, _| assert!(p.settings_project_advanced));
     for label in moved {
         assert!(has(&mut h, label), "{label} after opening Advanced");
     }
-    assert!(folders(&mut h) > 1);
+    assert!(has_path(&mut h, "build-refresh"));
     super::settings_lists::activate(&mut h, "enter");
     h.update(|p, _, _| assert!(!p.settings_project_advanced, "Enter closes it"));
-    assert_eq!(folders(&mut h), 1);
+    assert!(!has_path(&mut h, "build-refresh"));
     super::settings_lists::activate(&mut h, "space");
     h.update(|p, _, _| assert!(p.settings_project_advanced, "Space opens it"));
 
-    // Each moved item still works.
     // Build output: Refresh, Remove, and the suggestion's Approve reach the host.
     for (label, id) in [
         ("Refresh", "build-refresh"),
@@ -256,6 +263,8 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
         ("Approve", "build-approve"),
     ] {
         h.update(|p, _, _| {
+            // Refresh can replace the loaded choices, so each click gets its own fixture.
+            p.build_output.info = Some(build_info(p.settings_checkout()));
             // The host's answer replaces this note, whatever the answer is.
             p.build_output.note = Some("not run".into());
             p.build_output.busy = false;
@@ -268,22 +277,36 @@ fn advanced_starts_closed_and_holds_what_moved_under_it() {
             )
         });
     }
-    // The agent's lists: Show all unfolds the skills.
+    // The Pi agent's lists fold behind their row; opening it reveals Show all.
     h.update(|p, _, _| p.build_output.busy = false);
+    click_id(&mut h, "agent-lists-toggle");
+    h.update(|p, _, _| assert!(p.settings_project_skills));
+    assert!(has(&mut h, "Show all 15"));
+    assert!(folders(&mut h) > 2);
     click_id(&mut h, "Show all 15");
     h.update(|p, _, _| assert!(p.project_agent().expanded));
     assert!(!has(&mut h, "Show all 15"));
-    assert!(folders(&mut h) > 1);
+    assert!(folders(&mut h) > 2);
 
     // Closed again every time the page opens, and for another project.
     h.update(|p, w, cx| {
+        p.settings_project_mcp = true;
         p.show_settings(false, w, cx);
         p.show_project_settings(w, cx);
         assert!(!p.settings_project_advanced, "reopened closed");
+        assert!(!p.settings_project_mcp, "mcp fold reopened closed");
+        assert!(!p.settings_project_skills, "skills fold reopened closed");
         p.settings_project_advanced = true;
+        p.settings_project_mcp = true;
+        p.settings_project_skills = true;
         let other = p.settings_checkout().join("other");
         p.show_settings_for_project(other, w, cx);
         assert!(!p.settings_project_advanced, "another project opens closed");
+        assert!(!p.settings_project_mcp, "another project closes mcp fold");
+        assert!(
+            !p.settings_project_skills,
+            "another project closes skills fold"
+        );
     });
     drop(h);
     std::fs::remove_dir_all(scratch).unwrap();
@@ -298,7 +321,8 @@ fn open_folder_keeps_its_place_and_is_named() {
     let scratch = std::env::temp_dir().join(format!("plait-project-folder-{}", std::process::id()));
     let repo = fixture_repository(&scratch);
     let mut h = harness(&repo);
-    advanced(&mut h, true);
+    h.update(|p, _, _| p.settings_project_skills = true);
+    h.draw();
     // It is in the accessibility tree at rest, so keyboard and screen-reader
     // users reach it without the pointer.
     let frame = h.draw_a11y();
@@ -338,8 +362,8 @@ fn refresh_is_in_the_palette_and_on_the_page_only_after_a_failed_read() {
     };
     assert_eq!(item(&mut h), Some(true), "listed in the palette");
     assert!(
-        !has_path(&mut h, "agent-refresh"),
-        "no button on a good page"
+        has_path(&mut h, "agent-refresh"),
+        "Refresh sits on the Pi setup header row"
     );
     // Running it reads the setup again (the read itself is skipped in tests,
     // but it re-keys the state to this connection and checkout).

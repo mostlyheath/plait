@@ -250,7 +250,8 @@ State mark and word, by thread state (`ThreadRowState`):
   not a list of uniform rows.
 
 More on a card (the branch of every thread, change totals, elapsed time,
-what the agent is doing, helper agents) [needs agreement](#thread-summary-additions).
+what the agent is doing) [needs agreement](#thread-summary-additions). The
+agents a thread starts are [built](#on-the-threads-card--built-step-59).
 
 ### Foot — Planned (step 14)
 
@@ -622,8 +623,8 @@ open.
 - Cards update as thread state changes. Nothing here needs a request per
   thread: it reads the thread list the sidebar reads.
 
-Answering an approval from a card, what an agent is doing now, change
-totals, and helper agents on a card [need agreement](#thread-summary-additions).
+Answering an approval from a card, what an agent is doing now, and change
+totals [need agreement](#thread-summary-additions).
 
 ## Machines — Planned (steps 28 to 30 and 34 to 36)
 
@@ -1073,6 +1074,190 @@ and creating with a first run are built; `starting from` is planned.
   still going after two minutes says so on the card. Retrying an attempt
   the host did not confirm keeps the wish; an edit is never offered it.
 
+## Agents — Built (steps 59 and 60)
+
+A harness can start agents of its own, and commands that keep running in
+the background. Today the adapters drop them: the parent's call sits with a
+running mark until it returns. Plait shows each one as it starts: what it
+is, whether it is still running, and what it is doing. Each is called an
+agent and the list is `Agents`, as
+[Stillwater for apps](https://github.com/mostlyheath/stillwater/blob/main/APPS.md#words)
+has it.
+
+Unlike the other planned parts, this one changes the host contract. The
+[roadmap](docs/ROADMAP.md#harnesses-and-tools) agrees it and
+[Host](docs/HOST.md#agents-a-thread-starts) specifies it. Three rules hold
+everywhere below:
+
+- **Read-only.** Plait starts, steers, and stops none of them and adds no
+  orchestration. Nothing here has a control that acts on an agent.
+- **Only what was reported.** The desktop draws a field only when the host
+  sent it. It never infers a state, a model, or progress, and it does not
+  call an agent finished because its parent's call returned.
+- **Nothing without a report.** A thread on a host that does not send the
+  report, or under a harness that reports none, looks as it does today.
+
+### What an agent is drawn with
+
+| Part | Drawn |
+| --- | --- |
+| Mark | A 7-point dot: blue and still while the agent is starting or running; hollow, in the hint tone, once it ended or while it is paused; coral when it failed. Never the running mark |
+| Harness mark | Only when the host names a harness for the agent and it is not the thread's own: that harness's mark at 13 (11 on a sidebar card) in the hint tone, and the harness's name where the agent's name would be |
+| Name | What the harness calls this kind of agent (`Explore`), in main text at medium weight. Left out when not reported |
+| Task | One line in secondary text, truncated. For a command, the command in the code font |
+| State word | `Failed` in coral; `Stopped` and `Paused` in hint text. Running, finished, and an end that was never reported have no word |
+| Doing | While it runs: its latest step, a verb and a target in the code font, in hint text, as a work row reads. Only when reported |
+| Time | Once it ended: how long it ran, in the code font and the hint tone, when reported. Its step and token counts are drawn under Counts and Hints and are always in its hover text and accessible name |
+
+- **One running mark per region.** A running agent is a still dot, the
+  [mark for one part of a task](https://github.com/mostlyheath/stillwater/blob/main/APPS.md#marks).
+  The running mark stays on the line that sums them: the turn's state line
+  and the thread's card. In the panel it is on a step of the open agent
+  that is itself running, or on that agent's heading when the agent runs
+  and no step is known to. Several agents at once never make a row of
+  running marks. Tool calls keep the running mark they have today
+  ([step 46](#46-conversation)), so a region can show theirs as well.
+- **No end reported.** When the harness's process ended before saying how
+  an agent ended (the run was stopped, or the host restarted), the agent
+  has a hollow dot and no word. Its hover text and accessible name say `No
+  end was reported`. Plait does not guess one.
+- **Another harness as an agent.** When Claude Code starts Codex or Pi from
+  a shell, Plait is told only that a command is running. The host names a
+  harness for it when the command's program is that harness's own, and the
+  row then shows that harness's mark and name. Nothing inside that agent
+  is visible: it has no steps, no tokens, and no model. A command wrapped
+  in a script is not recognised and stays a command.
+- **Accessible name.** The agent's name, task, and state in words, then
+  what it is doing or how long it ran.
+
+### At the call — Built (step 59)
+
+An agent's row takes the place of the work row of the call that started it.
+It is a [work row](#work--built): 26 high, 12-point, one line, and its
+height never changes.
+
+```
+● Explore   Find where frames are dropped      Read transcript.ts
+○ Explore   Read the SDK's task events                       28s
+● Codex     Review the contract draft
+```
+
+- The mark, the harness mark if any, the name, and the task are at the
+  left; at the right, what it is doing while it runs, then its state word
+  and its time once it ended.
+- Until the host reports an agent for a call, the call is the tool row it
+  is today. When the report arrives the row changes in place.
+- An agent started by another agent is a row under the one that started it,
+  indented 16. It is added below its parent's other rows, at the live end
+  of a running turn, where rows are arriving anyway.
+- A call that started several agents has one row for each, in the order
+  they started.
+- An agent the host ties to no call has a row at the end of its turn's
+  work. An agent whose parent the desktop does not have yet is drawn
+  without the indent and moves under its parent when that arrives. No row
+  is made for a call the conversation does not have.
+- A row that is added, moved, or removed above what the person is reading
+  keeps what they are reading where it is.
+- A running agent's row stays out of the `N earlier steps` fold, which
+  otherwise hides all but the latest five calls. An ended agent's row folds
+  like any other.
+- The row opens in place, as a work row does, to what the agent was asked,
+  its latest steps as work rows (five, then `N earlier steps`), and its
+  result or the harness's own words about how it ended. It shows no
+  transcript.
+- A finished turn folds its agents' rows with the rest of its
+  [work](#folded-work--planned-step-20).
+
+### The state line's list — Built (step 59)
+
+The conversation rows scroll away and the panel is closed by default, so
+the count and the list are also one step from where the eye already is.
+
+- While any agent is running, the turn's state line reads `3 agents
+  working` (`1 agent working`) beside the running mark, in place of the
+  host's `Running tools…`. With no agent running and a background command
+  running, it reads `1 command running`.
+- While the thread has agents in its current turn, the state line is a
+  quiet control. It opens a floating list on the menu surface, with the
+  floating shadow: one row per agent of the turn, in the order they
+  started, drawn as above, nested ones indented. The list goes away again
+  and moves nothing.
+- Activating a row opens the panel's
+  [Agents tab](#the-agents-tab--built-step-60) on that agent.
+- When the end of the conversation is out of view, the header's `Working`
+  pill carries the same words and opens the same list.
+- When something is still running after its turn ended, the state line
+  stays under the turn's closing line with the same words and the same
+  list, until nothing is running.
+- Keyboard: the state line is in the Tab order while it is a control;
+  Return or Space opens the list, the arrows move in it, Escape closes it.
+
+### On the thread's card — Built (step 59)
+
+- **The count.** While a thread has running agents, its
+  [card](#thread-cards) says how many at the end of its first line: `3
+  agents` (`1 agent`), 11-point, hint tone. A background command is counted
+  only when no agent is running: `1 command`. A state word (`Approve`,
+  `Failed`, the queue's label) takes that place when the card has one. A
+  count of zero is not drawn. The card's own mark is unchanged.
+- **Opening it.** The count is a quiet control. Activating it, or pressing
+  Right Arrow on the focused card, lists the agents under the card's lines;
+  Left Arrow closes the list. It is closed by default, and whether it is
+  open is remembered per thread on the device.
+- **The lines.** One line per agent of the thread's latest turn, and per
+  agent still running from an earlier one, 11-point hint text, indented 15
+  under the title: the mark, the harness mark if
+  any, the name, and the task, truncated. The row’s state word, when present,
+  appears at the right. Activating a line opens the
+  thread and shows that agent.
+- **Calm.** Opening the list is the person's action, so the card may grow
+  then. While it is open:
+  - Lines are only added. An agent that ends keeps its line, with its ended
+    mark. The list is cleared when the thread's next turn starts or when
+    the person closes it.
+  - It is bounded: six lines, then `N more` in hint text. `N` includes
+    agents the host counted and could not record.
+  - A card that grows or clears above what the person is reading in the
+    sidebar keeps what they are reading where it is.
+  - It never opens or closes by itself. A thread that starts ten agents
+    while its card is closed shows only the count.
+- **Cost.** The thread list carries a count per thread and nothing else
+  about its agents. The desktop asks the host for a thread's agents only
+  while that thread's card is open.
+
+### The Agents tab — Built (step 60)
+
+The [panel](#panel--planned-step-15) gains an `Agents` tab after History,
+listed only while the thread has an agent. The tab is a name with no count:
+the state line counts.
+
+- **The list** is at the top: every agent of the thread, newest turn first,
+  drawn as above, nested ones indented. The selected row has the selection
+  fill and is the heading of what is under it. When the host counted agents it
+  could not record, the list ends with `N more` in hint text.
+- **Under it**, the selected agent: what it was asked, its latest steps as
+  work rows, and its result or the harness's words about how it ended. For
+  a command, only the command. While the selected agent runs, the one
+  running mark for agents is on a step that is itself running, or on the
+  agent's heading when none is known to be.
+- **Opening it.** Show Agents in the View menu and the palette opens the
+  panel on this tab; it is listed only while the open thread has an agent.
+  So does a row of the state line's list. A row in the
+  conversation still opens in place.
+- It holds no transcript and no output of a command; both are separate
+  questions ([More in the panel](#more-in-the-panel)).
+
+### Not covered
+
+- Plait starting, steering, or stopping an agent.
+- An agent's whole transcript.
+- The output of a background command. It must not become a terminal.
+- A harness's own CLI run as an ordinary command that the turn waits for:
+  the harness reports no task for it, so it stays a command row.
+- Codex, Pi, and ACP threads. The host's shape names no harness, so their
+  adapters can fill it later; only Claude Code threads report agents in
+  the first build.
+
 ## Other views — Built
 
 - Worktrees uses a branch graph with neutral lanes and nodes, state colours,
@@ -1374,6 +1559,11 @@ Each of these changes the protocol, stored state, permissions, or scope the
 [roadmap](docs/ROADMAP.md) has not agreed. None is built by the steps below.
 Agree it, then specify it here before building.
 
+[Checks after a run](#checks-after-a-run) and [Attempts](#attempts) are the
+base for Taste, guides, and Takes in
+[The craft lane and the chore lane](docs/CRAFT.md), which plans their host
+primitives.
+
 ### Thread summary additions
 
 The thread list the host sends has an identity, a checkout, a model, a
@@ -1400,14 +1590,6 @@ runtime stores when each run started and finished and does not send it. To
 agree: sending both on the record, so folded work can read `Worked for 2m
 28s · 9 steps` and the closing line can give a duration. Until then no
 duration is drawn anywhere.
-
-### Helper agents
-
-A harness can start agents of its own. Today the adapters drop them: only
-the parent's tool call reaches the desktop. To agree: a read-only report of
-the agents a thread's harness started (a name, the model, a state, what it
-is doing), shown as a `Runs` tab in the panel and as extra lines on the
-thread's card. Plait starts no agents itself and adds no orchestration.
 
 ### Limits
 
@@ -2949,3 +3131,112 @@ marking where one setting ends and the next begins.
     `Approvals`, and harnesses with their own modes contain `Permissions`.
     Pi's card keeps its desktop preference available while the host list is
     unavailable. Its status appears when the host supplies it.
+  - Project settings now uses the same grouped cards on the background fill,
+    with a 16-point project header naming the machine beside it and the
+    checkout folder below. Commands, New threads, Linear, and the open
+    Advanced section (Build output) each sit in a card with loading, error,
+    and retry states inside the card that owns them; the Pi agent card holds
+    `Your Pi setup` with `Refresh`, `Instructions`, and foldable rows for
+    `MCP servers` and `Skills and prompt templates` (plus `Problems` when
+    present).
+
+### 58. Pinned threads per project
+
+Agreed on 2026-12-05 after a review of the mockup.
+
+- **Project rows.** Pinned threads come first in the order they were pinned.
+  A 1-point rule in the border colour separates them from the other threads.
+  A small pin takes the place of the age. The accessible label says “pinned”.
+- **Folded projects.** Pins stay visible. The count covers hidden threads only.
+- **Actions.** The thread menu offers `Pin to <project name>` or `Unpin`.
+  Cmd-Shift-P toggles the open thread’s pin. Archiving clears it.
+- **Done when** every window connected to the host sees the same pins and
+  activity leaves them in place.
+
+**Built.** The host stores the pin and its time, and publishes changes to
+connected clients. The sidebar updates after the host confirms the change.
+
+### Steps 59 and 60: agents
+
+Agreed on 2026-12-05 after a review of mockups, for
+[#353](https://github.com/mostlyheath/plait/issues/353); the owner confirmed
+D19 to D25 below the same day. These two steps
+draw [Agents](#agents--built-steps-59-and-60). They follow
+[How the steps are worked](#how-the-steps-are-worked) and its done list,
+except its last line: the host contract changes, as the
+[roadmap](docs/ROADMAP.md#harnesses-and-tools) agrees. The runtime, the
+protocol types, and the client state come first, each in its own pull
+request, as the issue lists them; step 59 starts once the host sends the
+report.
+
+| # | Decision | Agreed |
+| --- | --- | --- |
+| D19 | Where agents are drawn | Agreed: at the call in the conversation, in a list the state line opens, and as a count on the thread's card that opens into a line per agent; then an `Agents` tab in the panel. No strip above the message box: it would move the box's top edge and count the agents in a second place |
+| D20 | The mark of a running agent | Agreed: a still blue dot, with the running mark on the one line that sums them. Changes the marks in every part of the section |
+| D21 | An agent started by another agent | Agreed: a row under the one that started it, in the conversation and in the lists. The other choice is to show nesting only in the panel |
+| D22 | The word | Agreed: `Agents`. `Runs` is taken by automations |
+| D23 | How much of an agent's work | Agreed: what it was asked, its latest steps, and its result. No transcript |
+| D24 | Kept, or live only | Agreed: the host keeps each agent with the thread's conversation, so a reopened thread still shows which ran and how each ended. An agent with no reported end is drawn without a state word |
+| D25 | Background commands | Agreed: in the first build, with a harness's mark when the command is that harness's own program. An agent of another harness that Claude Code starts reaches Plait only as a command, so a build without commands would not show it. This widens [#353](https://github.com/mostlyheath/plait/issues/353), which left commands out |
+
+### 59. Agents at the call, in the state line, and on the card
+
+Views: Conversation, the header's `Working` pill, the sidebar's thread
+cards.
+
+- Build [At the call](#at-the-call--built-step-59),
+  [The state line's list](#the-state-lines-list--built-step-59), and
+  [On the thread's card](#on-the-threads-card--built-step-59), with the marks and
+  words of [What an agent is drawn with](#what-an-agent-is-drawn-with).
+- State lives in `plait-client` with no GPUI: which row an agent takes,
+  what each line says, the counts, and the opened card's lines, with tests
+  for a report that arrives late, twice, or never, and for an agent whose
+  parent the client has not seen.
+- The opened state of a card is an optional device preference, read
+  leniently.
+- **Scenes:** one agent; several at once; a nested one; a failed one; one
+  with no reported end; a background command; another harness's agent with
+  its mark; the state line's list open; a card closed and opened, with more
+  than six agents; and a thread on a host that sends no report, which must
+  match today's scene.
+- **Measure:** the sidebar's rows with twenty threads that each have
+  running agents, and a conversation with thirty agent rows, against
+  `main`.
+- **Done when** an agent appears while its call is still running and
+  settles when it ends; an agent started by another is under it; several
+  running agents show one running mark for agents in the conversation and
+  one on the card, beside any a tool call has; a closed card never grows by itself; and a host without the report
+  draws nothing new.
+
+**Built.**
+
+- Each reported agent has a 26-point conversation row that opens to its
+  reported detail. Nested agents sit under their parent and running agents
+  stay visible through the earlier-steps fold.
+- The turn state and the header’s Working pill open the agent list. A
+  thread card’s count opens up to six lines and an overflow count. The
+  desktop remembers the open cards for each machine on this device.
+
+### 60. The Agents tab
+
+Views: Panel.
+
+- Build [The Agents tab](#the-agents-tab--built-step-60), and add Show Agents to
+  the View menu and the palette. Rows of the state line's list now open the
+  panel on their agent.
+- **Scenes:** a running agent selected; a failed one selected; a command
+  selected; a thread with no agents, where the tab is not listed.
+- **Done when** the tab is listed only for a thread with agents, selecting
+  an agent shows what it was asked, its latest steps and its result, and
+  the panel shows at most one running mark for agents.
+
+**Built.**
+
+- The Agents tab follows History when the thread has reported agents. It
+  lists agents from all turns, newest turn first, with children under their
+  parent. The selected row heads the reported prompt, steps, and result or
+  ending note. A command opens to its command line.
+- The selected running agent has one running mark on its newest running
+  step, or on its row when no step is known to be running. Show Agents in
+  View and the palette opens the tab. The turn’s floating list selects an
+  agent there, and conversation rows still open in place.

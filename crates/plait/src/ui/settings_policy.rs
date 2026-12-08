@@ -247,9 +247,10 @@ impl Plait {
             );
         }
         // The page's heading names the checkout this applies to.
-        settings::section("Commands")
+        let body = column()
+            .gap_2()
             .when(!self.project_policy().confirm, |el| {
-                el.child(settings::setting(
+                el.child(settings::card_setting(
                     "Commands in this project",
                     current.map_or(
                         "Command policy has not loaded from the host.",
@@ -266,12 +267,14 @@ impl Plait {
                 ))
             })
             .when_some(self.project_policy().note.clone(), |el, note| {
-                el.child(tag("policy-note", note, colors().amber))
+                el.child(tag("policy-note", note, colors().amber).line_height(px(18.)))
             })
             .when(current.is_none() && enabled, |el| {
                 el.child(
-                    button("retry-policy", "Retry")
-                        .on_activate(cx, |this, _, cx| this.request_project_policy(None, cx)),
+                    row().child(
+                        button("retry-policy", "Retry")
+                            .on_activate(cx, |this, _, cx| this.request_project_policy(None, cx)),
+                    ),
                 )
             })
             .when(self.project_policy().confirm, |el| {
@@ -328,6 +331,7 @@ impl Plait {
                                 ),
                         ),
                 )
-            })
+            });
+        settings::card_section("Commands").child(settings::card([body]))
     }
 }

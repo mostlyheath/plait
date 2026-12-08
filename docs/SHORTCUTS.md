@@ -43,6 +43,7 @@ This table matches `ACTIONS` in `crates/plait/src/ui/actions.rs` (checked by aut
 | Option-Down | Next Changed File | `git.next_file` |
 | Option-Up | Previous Changed File | `git.previous_file` |
 | Cmd-Option-R | Rename Thread… | `thread.rename` |
+| Cmd-Shift-P | Pin or Unpin Thread | `thread.pin` |
 | Cmd-Option-A | Archive or Unarchive Thread | `thread.archive` |
 | Cmd-Option-U | Undo Last Turn | `thread.undo_last_turn` |
 | Cmd-Option-period | Deny Once | `approval.deny_once` |
@@ -77,6 +78,7 @@ Notes on application shortcuts:
 - **Thread tabs.** All tab shortcuts, including **Show All Tabs…**, work with either **Hide** or **Show** in Settings → Appearance.
 - **Rebinding rules:** Text-editing keys and reserved macOS system shortcuts (such as `Cmd-Space`, `Cmd-Tab`, and `Cmd-Shift-3`–`5`) cannot be assigned. `Tab` and `Shift-Tab` always keep a binding. Each numbered jump set (`tab_jump.1`–`9` and `jump.1`–`9`) changes modifiers as one set.
 - **Approvals (`Cmd-Option-Y`, `Cmd-Option-period`) and Undo (`Cmd-Option-U`):** Act only in the visible conversation with no modal or palette open over it. An approval key works with focus in the draft after **Reply instead**. Holding the key answers at most one card.
+- **Show Agents** (`view.agents`) opens the Agents panel from View or the palette while the open thread has agents. It starts unbound.
 - **Unbound menu actions:** Actions without a default shortcut (such as **Worktrees**, **Linear Issues**, **Project Settings…**, **Show in Finder**, **Files**, **Rename Thread…**, **Archive or Unarchive Thread**, **Stage All Changes**, **Push**, **Pull**, **Fetch**, and **New Branch…**) can still be assigned a shortcut in **Settings → Keyboard**.
 
 ## Every thread
@@ -128,6 +130,9 @@ Control-local bindings defined in `crates/plait/src/ui/palette.rs`:
 
 | Key | Action |
 | --- | --- |
+| Right / Left | Open or close the agent list on a focused thread card |
+| Return / Space | Open the focused turn’s agent list |
+| Up / Down, Return, Escape | Move through the open agent list, show the selected agent, or dismiss the list |
 | Up / Down | Move focus between sidebar project labels, thread cards, and drafts, scrolling them into view |
 | Tab / Shift-Tab | Move through sidebar controls, including project and thread menus |
 | Enter / Space | Activate the focused project, thread, draft, or menu |

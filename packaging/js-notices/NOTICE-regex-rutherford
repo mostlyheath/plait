@@ -1,0 +1,5 @@
+John Rutherford, Stack Overflow, 5 September 2008.
+https://stackoverflow.com/revisions/46181/1
+https://creativecommons.org/licenses/by-sa/2.5/
+The Zod v4 RFC 5322 email pattern retains the two alternatives for the local
+part and the domain from this answer. Zod v3 retains variants in comments.

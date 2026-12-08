@@ -146,7 +146,6 @@ impl Plait {
         let project = (self.settings_page == SettingsPage::Project)
             .then_some(self.settings_project.as_ref())
             .flatten();
-        let title = project.map_or("Settings", |project| project.name.as_str());
         let body = match self.settings_page {
             SettingsPage::Application => self.settings(cx).into_any_element(),
             SettingsPage::Project => self.project_settings(cx).into_any_element(),
@@ -171,10 +170,7 @@ impl Plait {
             .shadow(floating_shadow())
             .border_1()
             .border_color(rgb(colors().edge))
-            .bg(rgb(match self.settings_page {
-                SettingsPage::Application => colors().bg,
-                SettingsPage::Project => colors().raised,
-            }))
+            .bg(rgb(colors().bg))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 // A row menu can hang past the modal's edge; a click on it is not outside.
                 if this.overlay.is_none()
@@ -186,29 +182,51 @@ impl Plait {
             }))
             .child(
                 row()
-                    // Project settings adds a second line, the checkout.
+                    // Project settings adds the machine chip and checkout below a 16 pt title.
                     .min_h(px(44.))
-                    .py(px(4.))
+                    .when(project.is_none(), |el| el.py(px(4.)))
+                    .when(project.is_some(), |el| el.pt(px(14.)).pb(px(6.)))
                     .flex_shrink_0()
                     .px(px(32.))
                     .gap_3()
-                    .child(
-                        column()
+                    .child(match project {
+                        Some(project) => column()
                             .flex_1()
                             .min_w_0()
-                            .child(super::settings::heading(title.to_owned()))
-                            .when_some(project, |el, project| {
-                                el.child(
-                                    tag(
-                                        "project-settings-checkout",
-                                        project.checkout_label(),
-                                        colors().subtle,
+                            .gap(px(2.))
+                            .child(
+                                row()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(16.))
+                                            .line_height(px(22.))
+                                            .text_color(rgb(colors().strong))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(a11y_text(
+                                                "project-settings-name",
+                                                project.name.clone(),
+                                            )),
                                     )
-                                    .text_size(px(11.))
-                                    .truncate(),
+                                    .child(self.project_machine_label()),
+                            )
+                            .child(
+                                tag(
+                                    "project-settings-checkout",
+                                    project.checkout_label(),
+                                    colors().subtle,
                                 )
-                            }),
-                    )
+                                .text_size(px(11.))
+                                .truncate(),
+                            ),
+                        None => column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(super::settings::heading("Settings")),
+                    })
                     .child(
                         toned_button("close-settings", "Done", Tone::Filled)
                             .tooltip(|_, cx| {

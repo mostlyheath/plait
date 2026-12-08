@@ -1,0 +1,4 @@
+Maximal sequence overlap, by trincot, Stack Overflow, February 2020.
+The diff package adapts the JavaScript overlapCount implementation for strings.
+https://stackoverflow.com/a/60422853
+https://creativecommons.org/licenses/by-sa/4.0/

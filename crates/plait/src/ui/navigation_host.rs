@@ -13,6 +13,7 @@ impl Plait {
         cx.observe_window_activation(window, |this, window, cx| {
             // Another app may have changed the open file.
             if window.is_window_active() {
+                super::actions::set_agents_menu(cx, this.has_agents_target());
                 this.check_file(cx);
             }
             if window.is_window_active()
@@ -117,18 +118,7 @@ impl Plait {
                     }
                     this.navigation.watch = Some(lease);
                     this.admission.queue = queue;
-                    this.navigation.loading = false;
-                    this.host.connection.set_threads(all);
-                    this.apply_thread_activity(true, window, cx);
-                    this.reconcile_checkout_waits(window, cx);
-                    this.rebuild_projects(cx);
-                    this.tabs.identity.catalog_ready = true;
-                    this.verify_tab_identity(window, cx);
-                    this.try_restore_tabs(window, cx);
-                    this.restore_thread_selection(window, cx);
-                    this.open_pending_automation_thread(window, cx);
-                    this.open_pending_machine_thread(window, cx);
-                    this.open_pending_machine_draft(window, cx);
+                    this.initial_thread_list(all, window, cx);
                     true
                 })
                 .unwrap_or(false);
@@ -182,10 +172,7 @@ impl Plait {
                                             .find(|old| old.id == new.id)
                                             .is_none_or(|old| old.status != new.status)
                                 });
-                                if let Err(error) = navigation::merge_threads(
-                                    this.host.connection.threads_mut(),
-                                    live,
-                                ) {
+                                if let Err(error) = this.host.connection.merge_threads(live) {
                                     this.thread_list_failed(
                                         generation,
                                         host::Error::Protocol(error),
@@ -200,6 +187,7 @@ impl Plait {
                                 if graph_changed {
                                     this.refresh_graph_after_summaries(cx);
                                 }
+                                this.sync_agent_cards(cx);
                                 this.apply_thread_activity(false, window, cx);
                                 this.reconcile_checkout_waits(window, cx);
                                 this.rebuild_projects(cx);
@@ -230,6 +218,28 @@ impl Plait {
                 .detach();
         })
         .detach();
+    }
+
+    pub(super) fn initial_thread_list(
+        &mut self,
+        all: Vec<ThreadSummary>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigation.loading = false;
+        self.host.connection.set_threads(all);
+        self.sync_agent_cards(cx);
+        self.apply_thread_activity(true, window, cx);
+        self.reconcile_checkout_waits(window, cx);
+        self.rebuild_projects(cx);
+        self.tabs.identity.catalog_ready = true;
+        self.verify_tab_identity(window, cx);
+        self.try_restore_tabs(window, cx);
+        self.restore_thread_selection(window, cx);
+        self.open_pending_automation_thread(window, cx);
+        self.open_pending_machine_thread(window, cx);
+        self.open_pending_machine_draft(window, cx);
+        cx.notify();
     }
 
     fn thread_list_failed(&mut self, generation: u64, error: host::Error, cx: &mut Context<Self>) {
@@ -387,10 +397,16 @@ impl Plait {
 
     pub(super) fn apply_managed_thread(
         &mut self,
-        summary: ThreadSummary,
+        mut summary: ThreadSummary,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        navigation::merge_threads(self.host.connection.threads_mut(), vec![summary])?;
+        // Queue position comes only from the list watch, never from a management snapshot.
+        if let Some(index) = self.thread_index(&summary.id) {
+            summary
+                .checkout_queue
+                .clone_from(&self.host.connection.threads()[index].checkout_queue);
+        }
+        self.host.connection.merge_threads(vec![summary])?;
         self.rebuild_projects(cx);
         self.capture_session(cx);
         cx.notify();

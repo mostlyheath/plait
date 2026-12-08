@@ -19,8 +19,9 @@ Press `Cmd-comma` (or **Plait → Settings…**) for application Settings, and o
   - The line naming the connected machine shows only when the host is not connected, with **Reconnect** and the recovery guide.
   - Whether the changed files show above the message box is **View → Toggle Changed Files**.
 - **Project settings:**
-  - **Commands** (Trusted vs Sandboxed), **MCP servers** and any problems with your Pi setup, **New threads** (busy-project behavior), and the **Linear** team link.
-  - **Advanced** starts closed every time the page opens; under it are **Build output** directories and the Pi agent's instructions, skills, and prompt templates (each row's **Open folder** shows when you point at it or tab to it).
+  - Below the title, the header names the project's machine and its checkout.
+  - Like Settings, the page groups its settings into cards: **Commands** (Trusted vs Sandboxed), **Pi agent** (instructions, **MCP servers**, and any problems with your Pi setup, plus folded lists for skills and prompt templates; each row's **Open folder** shows when you point at it or tab to it), **New threads** (busy-project behavior), and the **Linear** team link.
+  - **Advanced** starts closed every time the page opens; under it are **Build output** directories.
   - **Refresh agent setup** is in the command palette.
   - Worktrees are in **File → Worktrees** and the project's sidebar menu.
 

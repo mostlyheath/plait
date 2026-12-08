@@ -392,6 +392,7 @@ fn threads(checkout: &Path, current: ThreadStatus) -> Vec<ThreadSummary> {
     let site = checkout.with_file_name("field-notes");
     let now = now();
     let summary = |id: &str, checkout: &Path, title: &str, status, minutes: u64| ThreadSummary {
+        agents: None,
         checkout_queue: None,
         id: id.into(),
         checkout: checkout.to_owned(),
@@ -401,6 +402,8 @@ fn threads(checkout: &Path, current: ThreadStatus) -> Vec<ThreadSummary> {
         created_at: Some(now - 86_400_000),
         updated_at: Some(now - minutes * 60_000),
         archived: Some(false),
+        pinned: false,
+        pinned_at: None,
         pending_approval: Some(status == ThreadStatus::AwaitingApproval),
         harness: None,
     };

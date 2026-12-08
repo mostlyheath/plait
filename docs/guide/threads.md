@@ -14,6 +14,13 @@ Choose **New thread** to open a draft.
 - Expand a project to see its threads and their states, or fold it to see its count.
 - **Open project…** is below the list.
 
+Right-click a thread or open its **⋯** menu and choose **Pin to** followed by the project name.
+Pins stay at the top of that project in the order you pinned them, even when
+the project is folded. The count shows how many threads the fold hides.
+A pinned thread shows a small pin in place of its age.
+Choose **Unpin**, or press **Cmd-Shift-P** to toggle the open thread’s pin.
+Pins follow the host across windows and Macs. Archiving a thread clears its pin.
+
 **Every thread** shows the current machine’s unarchived threads by project, including threads in folded projects. Its bar counts threads that need a decision or recovery, threads that are working, and finished threads with unread activity.
 
 - Open it with **Needs you**, `Cmd-Shift-E`, or **Every Thread** in the command palette.
@@ -22,15 +29,15 @@ Choose **New thread** to open a draft.
 - Find and New thread are not repeated there: **Find anything** and **New thread** in the sidebar, or `Cmd-K` and `Cmd-N` and their menu items with the sidebar hidden, do the same.
 
 - Each thread card shows its title and a state mark.
-- Within a project, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update.
+- Among unpinned sidebar threads and in Every thread, approvals come first, then failures and interruptions, finished unread threads, working threads, and everything else. Each group is ordered by most recent update.
 - In the sidebar each thread is one line, with its state word at the right. Hover over it to see its model, harness, and age; **View → Show → Thread Models** puts the model line back under every thread.
 - Every thread's cards show the harness, model, and update age when available.
 - A branch appears when Plait knows the branch of that thread's own Plait-created worktree.
 
 - Use **Show or Hide Archived Threads** in the menu or palette.
-- Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving only hides a thread from the default list and never stops an active run.
+- Rename or archive threads from thread actions (the `⋯` button on a thread, or right-click it) or the **Thread** menu; archiving hides a thread from the default list, clears its pin, and keeps an active run going.
 - **Cmd-Option-R** renames the open thread and **Cmd-Option-A** archives or unarchives it.
-- The host streams live updates for the newest 200 threads; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state.
+- The host streams live updates for the 200 threads with the most recent activity or pin changes; use **Refresh Threads and Folders** in the **Thread** menu or the palette for older threads and folder state.
 - **Mute or Unmute Thread Alerts** and **Show Hidden Projects** are there too.
 
 Archiving the open thread with **Cmd-Option-A**, **Archive or Unarchive Thread** in the **Thread** menu, or the palette asks "Archive this thread?" first.
@@ -104,6 +111,49 @@ During a run:
 - When the host records a finished turn, its visible work folds under one step summary. Open it to read the work in order. Find opens it for the current match. Failed, stopped, and interrupted runs keep their work visible. Turn off **Settings → Appearance → Advanced → Fold finished work** to show the rows individually.
 - Earlier finished turns fold to their request line (with age) and closing line. Click a folded request or press `Enter` / `Space` to open it for the life of the tab; the latest turn, active or failed/stopped turns, and the current Find match stay open. Toggle this in **Settings → Appearance → Advanced → Fold earlier turns**.
 - Press `Cmd-K` for the command palette (threads, commands with shortcuts, and "New thread with" signed-in models).
+
+### Agents started by Claude Code
+
+Claude Code can start agents and leave commands running in the background.
+The agent views are read-only: Plait shows only what the harness reports, and
+does not start, steer, or stop an agent or a background command.
+
+- **At the call:** An agent’s row takes the place of the tool call that
+  started it. Select the row to read what the agent was asked, its latest
+  steps, and its result or the harness’s ending note. An agent started by
+  another agent appears under its parent. A finished turn folds these rows
+  with the rest of its work.
+- **The state line:** While agents run, the line reads `1 agent working` or
+  `N agents working`. With no agent running but background commands running,
+  it reads `1 command running` or `N commands running`. Select the line to
+  list the turn’s agents. Select an entry to open that agent in the `Agents`
+  tab. When the end of the conversation is out of view, the header’s
+  `Working` control gives the same words and list.
+- **The thread card:** While agents run, the card shows `1 agent` or
+  `N agents`. When it counts only background commands, it shows `1 command`
+  or `N commands`. A thread state word takes that place when there is one.
+  Select the count, or press Right Arrow on the focused card, to open up to
+  six agent lines, with `N more` when the host counted more. Left Arrow
+  closes the list. Plait remembers open cards for each machine on this
+  device.
+- **The `Agents` tab:** It follows History in the panel while the thread has
+  agents. It lists agents from all turns, newest turn first, with an agent
+  started by another under its parent. Select a row to read what it was
+  asked, its latest steps, and its result or ending note. A command shows
+  only its command line. **View → Show Agents** and the command palette open
+  the tab. It holds no transcript or command output.
+
+A still blue dot means starting or running, a coral dot means failed, and a
+hollow dot means paused or ended. `Failed`, `Stopped`, and `Paused` are the
+only state words. An agent whose end was not reported also has a hollow dot
+and no state word; its hover text says `No end was reported`. While an agent
+runs, its row can show its latest reported step. Once it has ended, the row
+can show the elapsed time the harness reported.
+
+An agent of another harness that Claude Code starts from a shell appears
+only as a command. When the command’s program is that harness’s own, the row
+shows that harness’s mark and name. Plait sees no steps, tokens, or model for
+it. A command wrapped in a script stays a command.
 
 ## Busy projects and the queue
 

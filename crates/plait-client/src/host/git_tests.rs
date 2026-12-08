@@ -144,9 +144,7 @@ fn an_older_host_is_named_and_pages_are_requested_through_the_client() {
             seen
         })
     };
-    let client = Client {
-        transport: super::super::Transport::Local(path),
-    };
+    let client = Client::at_socket(path);
     let old = read::<String>(&client, Path::new("/repo"), None, Read::Status).unwrap_err();
     assert!(matches!(&old, Error::Protocol(m) if m == OLDER_HOST));
     let remote = read::<String>(&client, Path::new("/repo"), None, Read::Branches).unwrap();
@@ -252,4 +250,129 @@ fn checkout_identity_reads_use_wire_paths_and_expected_identity() {
     let read: Remote<CheckoutIdentity> = decode(br#"{"ok":{"identity":{"dev":"7","ino":"9"},"result":{"root":"L3JlcG8=","identity":{"dev":"7","ino":"9"}}}}"#).unwrap();
     assert_eq!(read.result.root, PathBuf::from("/repo"));
     assert_eq!(read.result.identity.parse().unwrap(), read.identity);
+}
+
+#[cfg(feature = "test-host")]
+#[test]
+fn preview_51_accepts_staging_a_file() {
+    use serde_json::json;
+    let (seen, requests) = std::sync::mpsc::channel();
+    let client = Client::with_test_reads(move |request| {
+        seen.send(request.clone()).unwrap();
+        assert_eq!(request["op"], "git_write");
+        // Preview 51 validates the envelope before dispatching the write.
+        if request
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|key| !matches!(key.as_str(), "op" | "checkout" | "identity" | "write"))
+        {
+            return json!({"ok":false,"error":{"code":"invalid_request","message":"Unknown operation or field."}});
+        }
+        assert_eq!(request["identity"], json!({"dev":"1","ino":"2"}));
+        assert_eq!(request["write"], json!({"Stage":["YS5ycw=="]}));
+        let outcome = br#"{"ok":{"identity":{"dev":"1","ino":"2"},"result":{"summary":"Staged 1 file","commit":null,"backup":null}}}"#;
+        json!({"ok":true,"result":{"total":outcome.len(),"data":STANDARD.encode(outcome),"token":null}})
+    });
+    let result = write(
+        &client,
+        Path::new("/repo"),
+        DirIdentity { dev: 1, ino: 2 },
+        &WriteOp::Stage(vec!["a.rs".into()]),
+    )
+    .unwrap();
+    assert_eq!(result.summary, "Staged 1 file");
+    let mut requests = requests.try_iter();
+    let mut first = requests.next().unwrap();
+    assert!(
+        first
+            .as_object_mut()
+            .unwrap()
+            .remove("op_id")
+            .unwrap()
+            .is_string()
+    );
+    assert_eq!(requests.next(), Some(first));
+    assert_eq!(requests.next(), None);
+}
+
+#[cfg(feature = "test-host")]
+#[test]
+fn a_rejected_result_page_never_resends_the_git_write() {
+    use serde_json::json;
+    let (seen, requests) = std::sync::mpsc::channel();
+    let client = Client::with_test_reads(move |request| {
+        seen.send(request["op"].as_str().unwrap().to_owned())
+            .unwrap();
+        if request["op"] == "git_write" {
+            assert!(request["op_id"].is_string());
+            return json!({"ok":true,"result":{"total":2,"data":"YQ==","token":"next"}});
+        }
+        json!({"ok":false,"error":{"code":"invalid_request","message":"Unknown operation or field."}})
+    });
+    let error = write(
+        &client,
+        Path::new("/repo"),
+        DirIdentity { dev: 1, ino: 2 },
+        &WriteOp::StageAll,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Rejected(_)));
+    assert_eq!(
+        requests.try_iter().collect::<Vec<_>>(),
+        ["git_write", "git_read_page"]
+    );
+}
+
+#[cfg(feature = "test-host")]
+#[test]
+fn a_refused_caller_supplied_id_is_never_dropped() {
+    use serde_json::json;
+    for (reason, expected) in [
+        ("Unknown operation or field.", OLDER_HOST_WRITE),
+        (
+            "Invalid operation ID.",
+            "invalid_request: Invalid operation ID.",
+        ),
+    ] {
+        let client = Client::with_test_reads(move |request| {
+            assert_eq!(request["op_id"], "saved_id");
+            json!({"ok":false,"error":{"code":"invalid_request","message":reason}})
+        });
+        let error = write_with_op(
+            &client,
+            Path::new("/repo"),
+            DirIdentity { dev: 1, ino: 2 },
+            &WriteOp::StageAll,
+            Some("saved_id"),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
+fn ambiguous_or_unrelated_failures_never_downgrade_a_write() {
+    use crate::host::{HostError, with_fresh_operation_id};
+    let rejected = |message: &str, outcome: Option<&str>| {
+        Error::Rejected(HostError {
+            code: "invalid_request".into(),
+            message: message.into(),
+            outcome: outcome.map(str::to_owned),
+            retry_after_seconds: None,
+        })
+    };
+    for error in [
+        Error::Transport("Disconnected".into()),
+        Error::Protocol("Invalid reply".into()),
+        rejected("Invalid checkout identity.", None),
+        rejected("Unknown operation or field.", Some("unknown")),
+    ] {
+        let result = with_fresh_operation_id::<()>(|id| {
+            assert!(id.is_some(), "resent after {error}");
+            Err(error.clone())
+        })
+        .unwrap_err();
+        assert_eq!(result.to_string(), error.to_string());
+    }
 }

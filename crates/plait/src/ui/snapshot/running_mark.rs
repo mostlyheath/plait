@@ -202,6 +202,7 @@ fn plait_uses_animated_sprites_until_motion_is_reduced() {
         assert!(!plait.host.apply_snapshot(
             plait.host.connection.epoch,
             plait.host.thread.watch_epoch,
+            0,
             wrong_checkout,
         ));
         assert!(!plait.host.connection.connected);

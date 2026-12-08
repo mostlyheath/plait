@@ -300,6 +300,7 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_agent_reveal();
         self.connect_machine(id, false, window, cx);
     }
 

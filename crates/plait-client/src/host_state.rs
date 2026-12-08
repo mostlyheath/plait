@@ -6,12 +6,111 @@ use std::{
 };
 
 use crate::{
+    agents::AgentStore,
     checkout_state::CheckoutCreationState,
-    host::{ApprovalMode, ModelChoice, QueueMode, Request, Snapshot, Status, ThreadSummary},
+    host::{
+        ApprovalMode, ModelChoice, QueueMode, Request, Snapshot, Status, ThreadSummary,
+        agents::Agent,
+    },
     ownership::{CheckoutKey, HostKey, ReadStamp, ThreadKey},
     thread_view::SelectedThreadState,
 };
 use std::{path::PathBuf, sync::Arc};
+
+pub enum AgentPagePosition<'a> {
+    Newest,
+    Older { newer: Option<&'a str> },
+}
+
+pub struct AppliedAgentPage {
+    pub revision: u64,
+    pub first: Option<String>,
+    pub skipped: bool,
+}
+
+#[derive(Default)]
+struct ThreadAgentState {
+    store: AgentStore,
+    applied: u64,
+    // Last accepted observation of each ID, including identical watch rows.
+    observed: HashMap<String, AgentObservation>,
+    // An independent read supplied live fields. A watch opened earlier can
+    // still have frames buffered from before that read.
+    refresh_watch_after: u64,
+}
+
+#[derive(Default)]
+struct AgentObservation {
+    first: u64,
+    last: u64,
+    independent_read: u64,
+}
+
+#[derive(Clone, Copy)]
+enum AgentSource<'a> {
+    Panel { issued: u64, newer: Option<&'a str> },
+    Watch { issued: u64 },
+    History { issued: u64, older: bool },
+    Missing,
+}
+
+impl ThreadAgentState {
+    fn apply(&mut self, mut rows: Vec<Agent>, source: AgentSource<'_>) {
+        if rows.is_empty() {
+            // Even an empty truncated frame can reveal a gap during a newest read.
+            if matches!(source, AgentSource::Watch { .. }) && self.store.snapshot_truncated
+                || matches!(source, AgentSource::History { .. }) && self.store.history_truncated
+            {
+                self.applied += 1;
+            }
+            return;
+        }
+        self.applied += 1;
+        for row in &mut rows {
+            let old = self.store.get(&row.id);
+            let observation = self
+                .observed
+                .entry(row.id.clone())
+                .or_insert(AgentObservation {
+                    first: self.applied,
+                    ..Default::default()
+                });
+            let stale = match source {
+                AgentSource::History { issued, .. } | AgentSource::Panel { issued, .. } => {
+                    observation.last > issued
+                }
+                AgentSource::Watch { issued } => observation.independent_read > issued,
+                AgentSource::Missing => old.is_some(),
+            };
+            if let Some(old) = old
+                && (stale || old.state.is_ended() && old.state != row.state)
+                && (!row.state.has_reported_end() || old.state.has_reported_end())
+            {
+                // Keep the shared ID as an ordering anchor for older pages.
+                *row = old.clone();
+                continue;
+            }
+            observation.last = self.applied;
+            if !matches!(source, AgentSource::Watch { .. })
+                && old != Some(&*row)
+                && !row.state.is_ended()
+            {
+                observation.independent_read = self.applied;
+                self.refresh_watch_after = self.applied;
+            }
+        }
+        if let AgentSource::Panel { newer, .. } = source {
+            self.store.merge_list_page(rows, newer);
+        } else if matches!(source, AgentSource::History { older: true, .. }) {
+            self.store.prepend_page(rows);
+        } else {
+            self.store.merge(rows);
+        }
+        if !matches!(source, AgentSource::Panel { .. }) {
+            self.store.check_summary_counts();
+        }
+    }
+}
 
 /// Host connection, cross-checkout thread catalog, and default-model settings.
 #[derive(Default)]
@@ -20,6 +119,9 @@ pub struct HostConnection {
     pub connected: bool,
     pub has_checkout_identity: bool,
     pub has_build_cache: bool,
+    pub has_thread_pins: bool,
+    has_thread_agents: bool,
+    agent_stores: HashMap<String, ThreadAgentState>,
     pub connecting: bool,
     pub error: Option<String>,
     pub status: Option<Status>,
@@ -32,6 +134,7 @@ pub struct HostConnection {
     catalog_refresh: Option<u64>,
     threads: Vec<ThreadSummary>,
     threads_revision: u64,
+    threads_listed: bool,
     busy_checkouts: std::sync::OnceLock<HashSet<PathBuf>>,
     pub settings_model: Option<ModelChoice>,
     pub saving: bool,
@@ -84,8 +187,83 @@ impl HostConnection {
         &mut self.threads
     }
     pub fn set_threads(&mut self, threads: Vec<ThreadSummary>) {
+        self.threads_listed = true;
         *self.threads_mut() = threads;
+        self.update_agent_counts();
     }
+
+    pub fn merge_threads(&mut self, threads: Vec<ThreadSummary>) -> Result<(), String> {
+        crate::navigation::merge_threads(self.threads_mut(), threads)?;
+        self.update_agent_counts();
+        Ok(())
+    }
+
+    pub fn has_thread_agents(&self) -> bool {
+        self.has_thread_agents
+    }
+
+    pub fn set_thread_agents_capability(&mut self, enabled: bool) {
+        self.has_thread_agents = enabled;
+        if !enabled {
+            self.agent_stores.clear();
+            if self.threads.iter().any(|thread| thread.agents.is_some()) {
+                for thread in self.threads_mut() {
+                    thread.agents = None;
+                }
+            }
+        }
+    }
+
+    fn update_agent_counts(&mut self) {
+        for thread in &mut self.threads {
+            if !self.has_thread_agents {
+                thread.agents = None;
+                continue;
+            }
+            let previous = self
+                .agent_stores
+                .get(&thread.id)
+                .and_then(|s| s.store.summary);
+            thread.agents = crate::navigation::latest_agent_counts(previous, thread.agents);
+            if let Some(summary) = thread.agents {
+                let store = &mut self
+                    .agent_stores
+                    .entry(thread.id.clone())
+                    .or_default()
+                    .store;
+                if store.summary != Some(summary) {
+                    store.summary = Some(summary);
+                    store.check_summary_counts();
+                }
+            }
+        }
+    }
+
+    pub fn agents(&self, thread_id: &str) -> Option<&AgentStore> {
+        self.agent_stores.get(thread_id).map(|s| &s.store)
+    }
+
+    /// A reconnect retains the old thread catalog until the first full listing.
+    pub fn thread_known_without_agents(&self, id: &str) -> bool {
+        self.threads_listed
+            && self
+                .agents(id)
+                .is_none_or(|s| s.is_empty() && s.summary.is_none())
+    }
+
+    /// Capture before dispatching a history request or opening a watch socket.
+    pub fn agent_read_stamp(&self, thread: &str) -> u64 {
+        self.agent_stores.get(thread).map_or(0, |s| s.applied)
+    }
+
+    /// Reopen this stream after processing its frame so future progress on
+    /// independently read agents comes from a socket opened after those reads.
+    pub fn agent_watch_stale(&self, thread: &str, issued: u64) -> bool {
+        self.agent_stores
+            .get(thread)
+            .is_some_and(|s| s.refresh_watch_after > issued)
+    }
+
     pub fn threads_revision(&self) -> u64 {
         self.threads_revision
     }
@@ -262,6 +440,9 @@ impl HostState {
         self.connection.connected = false;
         self.connection.has_checkout_identity = false;
         self.connection.has_build_cache = false;
+        self.connection.has_thread_pins = false;
+        self.connection.set_thread_agents_capability(false);
+        self.connection.threads_listed = false;
         self.connection.connecting = true;
         self.connection.error = None;
         if self.connection.saving {
@@ -335,7 +516,14 @@ impl HostState {
             && self.thread.selected.as_deref() == Some(id)
     }
 
-    pub fn apply_snapshot(&mut self, epoch: u64, watch_epoch: u64, snapshot: Snapshot) -> bool {
+    /// `issued` is the agent read stamp from before the watch was opened.
+    pub fn apply_snapshot(
+        &mut self,
+        epoch: u64,
+        watch_epoch: u64,
+        issued: u64,
+        snapshot: Snapshot,
+    ) -> bool {
         if !self.accepts_watch(epoch, watch_epoch, &snapshot.id) {
             return false;
         }
@@ -359,18 +547,157 @@ impl HostState {
                 Some("Host changed this thread's identity. Reconnect to reload it.".into());
             return false;
         }
-        if let Some(thread) = self
-            .connection
-            .threads_mut()
-            .iter_mut()
-            .find(|thread| thread.id == snapshot.id)
-        {
+        // Progress-only frames leave the sidebar catalog and its caches current.
+        if let Some(index) = self.connection.threads.iter().position(|thread| {
+            thread.id == snapshot.id
+                && (thread.status != snapshot.status || thread.model != snapshot.model)
+        }) {
+            let thread = &mut self.connection.threads_mut()[index];
             thread.status = snapshot.status;
             thread.model = snapshot.model.clone();
+        }
+        if self.connection.has_thread_agents {
+            let state = self
+                .connection
+                .agent_stores
+                .entry(snapshot.id.clone())
+                .or_default();
+            state.store.snapshot_truncated = snapshot.agents_truncated;
+            state.store.missed_by_watch |= snapshot.agents_truncated;
+            state.apply(snapshot.agents.clone(), AgentSource::Watch { issued });
         }
         self.thread.live_preview_clipped = live_preview_clipped(&snapshot);
         self.thread.snapshot = Some(Arc::new(snapshot));
         true
+    }
+
+    /// A latest-list read fills holes in a truncated watch. A watch update that
+    /// arrived during the read owns the live fields of every row it supplied.
+    pub fn fill_missing_agents(
+        &mut self,
+        epoch: u64,
+        watch: u64,
+        thread: &str,
+        reply: crate::host::agents::ThreadAgentsReply,
+    ) -> bool {
+        if !self.connection.has_thread_agents || !self.accepts_watch(epoch, watch, thread) {
+            return false;
+        }
+        let Some(state) = self.connection.agent_stores.get_mut(thread) else {
+            return false;
+        };
+        let mut rows = reply.agents;
+        if state
+            .store
+            .summary
+            .is_some_and(|counts| counts.revision > reply.revision)
+        {
+            rows.retain(|row| row.state.has_reported_end());
+            if rows.is_empty() {
+                return false;
+            }
+        }
+        state.apply(rows, AgentSource::Missing);
+        true
+    }
+
+    /// Panel pages use the same observation order as conversation history.
+    pub fn apply_agent_list_page(
+        &mut self,
+        epoch: u64,
+        watch: u64,
+        thread: &str,
+        issued: u64,
+        position: AgentPagePosition<'_>,
+        mut page: crate::host::agents::ThreadAgentsReply,
+    ) -> Option<AppliedAgentPage> {
+        if !self.connection.has_thread_agents || !self.accepts_watch(epoch, watch, thread) {
+            return None;
+        }
+        let state = self
+            .connection
+            .agent_stores
+            .entry(thread.to_owned())
+            .or_default();
+        let stale = state
+            .store
+            .summary
+            .is_some_and(|s| s.revision > page.revision);
+        let count = page.agents.len();
+        if stale {
+            page.agents.retain_mut(|row| {
+                if let Some(held) = state.store.get(&row.id) {
+                    *row = held.clone();
+                    true
+                } else {
+                    row.state.is_ended()
+                }
+            });
+        }
+        let skipped = page.agents.len() != count;
+        if skipped || stale && matches!(position, AgentPagePosition::Newest) {
+            state.store.missed_by_watch = true;
+        } else if !stale && issued == state.applied && matches!(position, AgentPagePosition::Newest)
+        {
+            state.store.missed_by_watch = false;
+        }
+        let first = page.agents.first().map(|a| a.id.clone());
+        // A disjoint newest page belongs before watch rows added during its read.
+        let newer = match position {
+            AgentPagePosition::Newest
+                if !page.agents.iter().any(|a| state.store.get(&a.id).is_some()) =>
+            {
+                state
+                    .store
+                    .agents()
+                    .iter()
+                    .find(|a| state.observed[&a.id].first > issued)
+                    .map(|a| a.id.clone())
+            }
+            AgentPagePosition::Newest => None,
+            AgentPagePosition::Older { newer } => newer.map(str::to_owned),
+        };
+        state.apply(
+            page.agents,
+            AgentSource::Panel {
+                // Preserve the observation stamp of a stale anchor.
+                issued: if stale { 0 } else { issued },
+                newer: newer.as_deref(),
+            },
+        );
+        Some(AppliedAgentPage {
+            first,
+            skipped,
+            revision: page.revision,
+        })
+    }
+
+    /// A history page and a watch travel on different sockets. Take `issued`
+    /// before dispatching the page request, including for latest and restore.
+    pub fn apply_history_agents(
+        &mut self,
+        epoch: u64,
+        watch_epoch: u64,
+        thread_id: &str,
+        issued: u64,
+        page: crate::history::PageAgents,
+    ) {
+        if self.connection.has_thread_agents && self.accepts_watch(epoch, watch_epoch, thread_id) {
+            let state = self
+                .connection
+                .agent_stores
+                .entry(thread_id.to_owned())
+                .or_default();
+            state.store.history_truncated = page.truncated;
+            state.store.missed_by_watch |= page.truncated;
+            state.apply(
+                page.agents,
+                AgentSource::History {
+                    issued,
+                    older: page.older,
+                },
+            );
+        }
     }
 
     pub fn finish_save(&mut self, result: Result<ModelChoice, String>) {
@@ -794,6 +1121,471 @@ mod tests {
     }
 
     #[test]
+    fn stale_agent_pages_keep_anchors_and_ended_rows_for_the_selected_thread() {
+        use crate::{
+            agents::tests::agent,
+            history::{self, History},
+            host::{
+                HistoryPage,
+                agents::{AgentState, ThreadAgents},
+            },
+        };
+
+        let mut state = HostState::new("/repo".into());
+        state.connection.set_thread_agents_capability(true);
+        let epoch = state.select(Some("a".into()));
+        let mut live = snapshot("a");
+        let mut summary = ThreadSummary::from(&live);
+        let counts = ThreadAgents {
+            running: 2,
+            commands: 1,
+            revision: 7,
+        };
+        summary.agents = Some(counts);
+        state.connection.set_threads(vec![summary.clone()]);
+        assert_eq!(state.connection.agents("a").unwrap().summary, Some(counts));
+        summary.agents.as_mut().unwrap().revision = 8;
+        state
+            .connection
+            .merge_threads(vec![summary.clone()])
+            .unwrap();
+
+        live.agents = vec![agent("live", "run", AgentState::Completed)];
+        live.agents_truncated = true;
+        assert!(state.apply_snapshot(0, epoch, 0, live));
+        let page = || {
+            history::prepare_page(
+                HistoryPage {
+                    agents: vec![
+                        agent("older", "first", AgentState::Paused),
+                        agent("live", "run", AgentState::Running),
+                    ],
+                    agents_truncated: true,
+                    items: vec![],
+                    before: None,
+                },
+                Some("cursor".into()),
+                |_, _| unreachable!(),
+            )
+            .unwrap()
+        };
+        let batch = History::default().prepend(page());
+        state.apply_history_agents(0, epoch, "a", 0, batch.clone());
+        let store = state.connection.agents("a").unwrap();
+        assert_eq!(store.summary, summary.agents);
+        assert!(store.snapshot_truncated && store.history_truncated);
+        assert_eq!(
+            store
+                .agents()
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            ["older", "live"]
+        );
+        assert_eq!(store.get("live").unwrap().state, AgentState::Completed);
+
+        let list = |revision| crate::host::agents::ThreadAgentsReply {
+            schema: 1,
+            revision,
+            agents: vec![
+                agent("listed", "run", AgentState::Paused),
+                agent("live", "run", AgentState::Running),
+            ],
+            before: None,
+            dropped: 0,
+        };
+        let mut stale = list(7);
+        stale.agents.extend([
+            agent("older", "first", AgentState::Running),
+            agent("ended", "run", AgentState::Completed),
+        ]);
+        let applied = state
+            .apply_agent_list_page(0, epoch, "a", 0, AgentPagePosition::Newest, stale)
+            .unwrap();
+        assert!(applied.skipped);
+        assert_eq!(applied.revision, 7);
+        assert_eq!(applied.first.as_deref(), Some("live"));
+        let store = state.connection.agents("a").unwrap();
+        assert!(store.get("listed").is_none());
+        assert_eq!(store.get("older").unwrap().state, AgentState::Paused);
+        assert_eq!(store.get("live").unwrap().state, AgentState::Completed);
+        assert_eq!(store.get("ended").unwrap().state, AgentState::Completed);
+        assert!(!state.fill_missing_agents(0, epoch, "a", list(7)));
+        assert!(state.fill_missing_agents(0, epoch, "a", list(8)));
+        assert_eq!(
+            state
+                .connection
+                .agents("a")
+                .unwrap()
+                .get("live")
+                .unwrap()
+                .state,
+            AgentState::Completed
+        );
+        let new_epoch = state.select(Some("b".into()));
+        assert!(
+            state
+                .apply_agent_list_page(0, epoch, "a", 0, AgentPagePosition::Newest, list(9))
+                .is_none()
+        );
+        assert!(!state.fill_missing_agents(0, epoch, "a", list(9)));
+        state.apply_history_agents(0, epoch, "b", 0, batch);
+        assert!(!state.apply_snapshot(0, epoch, 0, snapshot("b")));
+        assert!(state.connection.agents("b").is_none());
+        assert!(state.apply_snapshot(0, new_epoch, 0, snapshot("b")));
+        assert_eq!(state.connection.agents("a").unwrap().len(), 4);
+        assert!(state.connection.agents("b").unwrap().is_empty());
+        state.reconnect();
+        assert!(state.connection.agents("a").is_none());
+        assert!(!state.connection.has_thread_agents);
+    }
+
+    #[test]
+    fn three_turn_pages_restore_host_order_across_a_newer_watch_revision() {
+        use crate::{
+            agents::tests::agent,
+            host::agents::{AgentState, ThreadAgentsReply},
+        };
+        let mut host = HostState::new("/repo".into());
+        host.connection.set_thread_agents_capability(true);
+        let watch = host.select(Some("a".into()));
+        let rows: Vec<_> = (0..201)
+            .map(|i| {
+                let run = if i < 50 {
+                    "one"
+                } else if i < 150 {
+                    "two"
+                } else {
+                    "three"
+                };
+                agent(
+                    &format!("a{i}"),
+                    run,
+                    if i == 0 {
+                        AgentState::Running
+                    } else {
+                        AgentState::Completed
+                    },
+                )
+            })
+            .collect();
+        let mut live = snapshot("a");
+        live.agents.push(rows[0].clone());
+        live.agents.extend_from_slice(&rows[150..]);
+        assert!(host.apply_snapshot(0, watch, 0, live.clone()));
+        let mut newer = None;
+        for range in [150..201, 50..150, 0..50] {
+            let issued = host.connection.agent_read_stamp("a");
+            let first = rows[range.start].id.as_str();
+            assert!(
+                host.apply_agent_list_page(
+                    0,
+                    watch,
+                    "a",
+                    issued,
+                    newer.map_or(AgentPagePosition::Newest, |id| AgentPagePosition::Older {
+                        newer: Some(id)
+                    }),
+                    ThreadAgentsReply {
+                        schema: 1,
+                        revision: 7,
+                        before: None,
+                        dropped: 0,
+                        agents: rows[range].to_vec(),
+                    }
+                )
+                .is_some()
+            );
+            if newer.is_some() {
+                assert_eq!(
+                    host.connection
+                        .agents("a")
+                        .unwrap()
+                        .get("a0")
+                        .unwrap()
+                        .state,
+                    AgentState::Paused
+                );
+            }
+            if first == "a0" {
+                assert_eq!(
+                    host.connection
+                        .agents("a")
+                        .unwrap()
+                        .get("a49")
+                        .unwrap()
+                        .task,
+                    "Renamed after paging began"
+                );
+            }
+            if newer.is_none() {
+                let mut renamed = rows[49].clone();
+                renamed.task = "Renamed after paging began".into();
+                live.agents.insert(1, renamed);
+            }
+            newer = Some(first);
+            host.connection.set_threads(vec![counted_summary(8)]);
+            live.agents[0].state = AgentState::Paused;
+            assert!(host.apply_snapshot(0, watch, issued, live.clone()));
+        }
+        let store = host.connection.agents("a").unwrap();
+        assert_eq!(store.get("a0").unwrap().state, AgentState::Paused);
+        let runs: Vec<_> = store
+            .runs_newest_first()
+            .map(|(run, agents)| {
+                (
+                    run,
+                    agents
+                        .into_iter()
+                        .map(|a| a.id.as_str())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let ids = |range: std::ops::Range<usize>| {
+            rows[range]
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            runs,
+            [
+                ("three", ids(150..201)),
+                ("two", ids(50..150)),
+                ("one", ids(0..50))
+            ]
+        );
+    }
+
+    #[test]
+    fn disjoint_pages_keep_a_new_watch_row_after_a_split_turn() {
+        use crate::{
+            agents::tests::agent,
+            host::agents::{AgentState, ThreadAgentsReply},
+        };
+        let mut host = HostState::new("/repo".into());
+        host.connection.set_thread_agents_capability(true);
+        let watch = host.select(Some("a".into()));
+        let make = |id, run| agent(id, run, AgentState::Running);
+        let mut live = snapshot("a");
+        live.agents = vec![make("early", "one")];
+        assert!(host.apply_snapshot(0, watch, 0, live.clone()));
+        let issued = host.connection.agent_read_stamp("a");
+        live.agents.push(make("new", "two"));
+        assert!(host.apply_snapshot(0, watch, issued, live));
+        for (newer, ids) in [
+            (None, vec!["second", "third"]),
+            (Some("second"), vec!["early", "first"]),
+        ] {
+            assert!(
+                host.apply_agent_list_page(
+                    0,
+                    watch,
+                    "a",
+                    issued,
+                    newer.map_or(AgentPagePosition::Newest, |id| AgentPagePosition::Older {
+                        newer: Some(id)
+                    }),
+                    ThreadAgentsReply {
+                        schema: 1,
+                        revision: 1,
+                        before: None,
+                        dropped: 0,
+                        agents: ids.into_iter().map(|id| make(id, "one")).collect()
+                    }
+                )
+                .is_some()
+            );
+        }
+        let store = host.connection.agents("a").unwrap();
+        assert_eq!(
+            store
+                .agents()
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            ["early", "first", "second", "third", "new"]
+        );
+    }
+
+    #[test]
+    fn independent_reads_cannot_rewind_live_fields_in_either_delivery_order() {
+        use crate::{
+            agents::tests::agent,
+            history::PageAgents,
+            host::agents::{AgentDoing, AgentState::*},
+        };
+        let mut state = HostState::new("/repo".into());
+        state.connection.set_thread_agents_capability(true);
+        let watch = state.select(Some("a".into()));
+        let issued = state.connection.agent_read_stamp("a");
+        let old = agent("shared", "run", Paused);
+        let mut new = old.clone();
+        new.state = Running;
+        new.doing = Some(AgentDoing {
+            name: "read".into(),
+            target: Some("file".into()),
+        });
+        new.task = "new task".into();
+        new.name = Some("new name".into());
+        new.steps = Some(10);
+        new.tokens = Some(200);
+        new.elapsed_ms = Some(30);
+        let live = |rows| {
+            let mut s = snapshot("a");
+            s.agents = rows;
+            s
+        };
+        let page = |rows| PageAgents {
+            agents: rows,
+            older: true,
+            truncated: false,
+        };
+        assert!(state.apply_snapshot(0, watch, issued, live(vec![new.clone()])));
+        let other = agent("other", "run", Running);
+        state.apply_history_agents(
+            0,
+            watch,
+            "a",
+            issued,
+            page(vec![old.clone(), other.clone()]),
+        );
+        let store = state.connection.agents("a").unwrap();
+        assert_eq!(store.get("shared"), Some(&new));
+        assert_eq!(store.get("other"), Some(&other));
+
+        // A fresh history request can update an existing row. The old watch
+        // may already have a conflicting snapshot buffered on its socket.
+        let next = state.connection.agent_read_stamp("a");
+        state.apply_history_agents(0, watch, "a", next, page(vec![old.clone()]));
+        assert!(state.connection.agent_watch_stale("a", issued));
+        let end = agent("other", "run", Completed);
+        assert!(state.apply_snapshot(
+            0,
+            watch,
+            issued,
+            live(vec![
+                new.clone(),
+                end.clone(),
+                agent("watch-only", "run", Running)
+            ])
+        ));
+        let store = state.connection.agents("a").unwrap();
+        assert_eq!(store.get("shared"), Some(&old));
+        assert_eq!(store.get("other"), Some(&end));
+        assert!(store.get("watch-only").is_some());
+        let renewed = state.connection.agent_read_stamp("a");
+        assert!(!state.connection.agent_watch_stale("a", renewed));
+        assert!(state.apply_snapshot(0, watch, renewed, live(vec![new.clone()])));
+        assert_eq!(
+            state.connection.agents("a").unwrap().get("shared"),
+            Some(&new)
+        );
+        let end = agent("shared", "run", Failed);
+        state.apply_history_agents(0, watch, "a", issued, page(vec![end.clone()]));
+        assert_eq!(
+            state.connection.agents("a").unwrap().get("shared"),
+            Some(&end)
+        );
+    }
+
+    #[test]
+    fn latest_history_reads_leave_the_active_agent_watch_current() {
+        use crate::{agents::tests::agent, history::PageAgents, host::agents::AgentState::*};
+        let mut state = HostState::new("/repo".into());
+        state.connection.set_thread_agents_capability(true);
+        let watch = state.select(Some("a".into()));
+        let issued = state.connection.agent_read_stamp("a");
+        let mut active = agent("active", "run", Running);
+        let mut frame = snapshot("a");
+        frame.status = crate::host::ThreadStatus::Running;
+        frame.agents = vec![active.clone()];
+        assert!(state.apply_snapshot(0, watch, issued, frame.clone()));
+        for step in 1..=4 {
+            let read = state.connection.agent_read_stamp("a");
+            state.apply_history_agents(
+                0,
+                watch,
+                "a",
+                read,
+                PageAgents {
+                    agents: vec![
+                        active.clone(),
+                        agent("ended", "run", Completed),
+                        agent("unknown", "run", Unknown),
+                    ],
+                    older: false,
+                    truncated: false,
+                },
+            );
+            assert!(!state.connection.agent_watch_stale("a", issued));
+            active.steps = Some(step);
+            frame.agents = vec![active.clone()];
+            assert!(state.apply_snapshot(0, watch, issued, frame.clone()));
+            assert_eq!(
+                state.connection.agents("a").unwrap().get("active"),
+                Some(&active)
+            );
+        }
+    }
+
+    fn counted_summary(revision: u64) -> ThreadSummary {
+        let mut summary = ThreadSummary::from(&snapshot("a"));
+        summary.agents = Some(crate::host::agents::ThreadAgents {
+            running: revision,
+            commands: 0,
+            revision,
+        });
+        summary
+    }
+
+    #[test]
+    fn reconnect_and_incapable_listings_discard_agent_counts() {
+        let mut state = HostState::new("/repo".into());
+        state.connection.set_thread_agents_capability(true);
+        state.connection.set_threads(vec![counted_summary(8)]);
+        let revision = state.connection.threads_revision();
+        state.reconnect();
+        assert!(state.connection.threads_revision() > revision);
+        assert!(state.connection.threads()[0].agents.is_none());
+        state
+            .connection
+            .merge_threads(vec![counted_summary(9)])
+            .unwrap();
+        assert!(state.connection.threads()[0].agents.is_none());
+        state.connection.set_threads(vec![counted_summary(10)]);
+        assert!(state.connection.threads()[0].agents.is_none());
+        assert!(state.connection.agents("a").is_none());
+        state.connection.set_thread_agents_capability(true);
+        let fresh = counted_summary(1);
+        state.connection.merge_threads(vec![fresh.clone()]).unwrap();
+        assert_eq!(state.connection.agents("a").unwrap().summary, fresh.agents);
+        state.connection.set_thread_agents_capability(false);
+        assert!(state.connection.threads()[0].agents.is_none());
+        assert!(state.connection.agents("a").is_none());
+    }
+
+    #[test]
+    fn full_listing_keeps_newer_counts_but_replaces_thread_membership() {
+        let mut conn = HostConnection::default();
+        conn.set_thread_agents_capability(true);
+        let newer = counted_summary(8);
+        conn.merge_threads(vec![
+            newer.clone(),
+            ThreadSummary::from(&snapshot("removed")),
+        ])
+        .unwrap();
+        conn.set_threads(vec![counted_summary(7)]);
+        assert_eq!(conn.threads(), std::slice::from_ref(&newer));
+        assert_eq!(conn.agents("a").unwrap().summary, newer.agents);
+        conn.set_threads(vec![ThreadSummary::from(&snapshot("a"))]);
+        assert_eq!(conn.threads()[0].agents, newer.agents);
+        conn.set_threads(vec![counted_summary(9)]);
+        assert_eq!(conn.agents("a").unwrap().summary, counted_summary(9).agents);
+    }
+
+    #[test]
     fn checkout_navigation_retires_reads_but_keeps_host_acknowledgements() {
         let mut state = HostState::new("/repo".into());
         let mut connected = status(None, vec![]);
@@ -821,7 +1613,7 @@ mod tests {
         state.change_checkout("/repo".into()).unwrap();
         state.select(Some("a".into()));
         assert!(!state.accepts_read(&read));
-        assert!(!state.apply_snapshot(read.connection, read.selection, snapshot("a")));
+        assert!(!state.apply_snapshot(read.connection, read.selection, 0, snapshot("a")));
         let key = CheckoutKey {
             host: None,
             root: "/repo".into(),
@@ -876,22 +1668,22 @@ mod tests {
     fn snapshots_replace_state_and_keep_exact_saved_model() {
         let mut state = HostState::new("/repo".into());
         let watch = state.select(Some("a".into()));
-        assert!(state.apply_snapshot(0, watch, snapshot("a")));
-        assert!(!state.apply_snapshot(0, watch, snapshot("b")));
+        assert!(state.apply_snapshot(0, watch, 0, snapshot("a")));
+        assert!(!state.apply_snapshot(0, watch, 0, snapshot("b")));
         assert_eq!(
             state.thread.snapshot.as_ref().unwrap().model.model_id,
             "saved"
         );
         let mut wrong_model = snapshot("a");
         wrong_model.model.model_id = "new-default".into();
-        assert!(!state.apply_snapshot(0, watch, wrong_model));
+        assert!(!state.apply_snapshot(0, watch, 0, wrong_model));
         assert_eq!(
             state.thread.snapshot.as_ref().unwrap().model.model_id,
             "saved"
         );
         let new_watch = state.select(Some("b".into()));
-        assert!(!state.apply_snapshot(0, watch, snapshot("a")));
-        assert!(state.apply_snapshot(0, new_watch, snapshot("b")));
+        assert!(!state.apply_snapshot(0, watch, 0, snapshot("a")));
+        assert!(state.apply_snapshot(0, new_watch, 0, snapshot("b")));
         assert_eq!(state.thread.snapshot.as_ref().unwrap().id, "b");
     }
 
@@ -1109,12 +1901,12 @@ mod tests {
         catalog.protocol_version = 3;
         state.apply_status(0, catalog);
         let epoch = state.select(Some("a".into()));
-        assert!(state.apply_snapshot(0, epoch, snapshot("a")));
+        assert!(state.apply_snapshot(0, epoch, 0, snapshot("a")));
         let mut changed = snapshot("a");
         changed.model.model_id = "other".into();
-        assert!(state.apply_snapshot(0, epoch, changed.clone()));
+        assert!(state.apply_snapshot(0, epoch, 0, changed.clone()));
         changed.checkout = "/different".into();
-        assert!(!state.apply_snapshot(0, epoch, changed));
+        assert!(!state.apply_snapshot(0, epoch, 0, changed));
     }
     #[test]
     fn pending_limit_is_bounded_and_cancelled_cache_is_forgotten() {

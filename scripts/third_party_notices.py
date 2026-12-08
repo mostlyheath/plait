@@ -136,20 +136,24 @@ def bundled_notices(package, manifest, referenced, checked):
         directories[:] = sorted(name for name in directories if name != "node_modules")
         for name in sorted(files):
             path = Path(parent) / name
-            if not is_javascript(path):
+            relative = path.relative_to(package).as_posix()
+            record = bundles.get(relative)
+            javascript = is_javascript(path)
+            # Some credited examples and themes ship as Markdown, CSS or SCSS.
+            if not javascript and record is None:
                 continue
             if not path.resolve().is_relative_to(package.resolve()):
-                raise ValueError(f"JavaScript outside package: {path}")
+                raise ValueError(f"Bundled file outside package: {path}")
             checked.add(path)
-            relative = path.relative_to(package).as_posix()
             data = path.read_bytes()
             checksum = hashlib.sha256(data).hexdigest()
-            record = bundles.get(relative)
             origin = f"{manifest['name']}/{relative}"
             components = bundle_components(record, checksum, data, origin)
             sources.append((relative, checksum, components))
             for component in components:
                 referenced.setdefault(component, set()).add(origin)
+            if not javascript:
+                continue
             for match in JS_NOTICE.finditer(data):
                 notice = match.group()
                 banner = BANNER_PACKAGE.match(notice)

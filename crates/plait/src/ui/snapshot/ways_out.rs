@@ -227,6 +227,7 @@ fn open_what_is_on_screen() {
 
 /// The Files header holds the name and Editor. The line count and size sit in
 /// the name's description, and every other action is on its key.
+#[cfg(debug_assertions)]
 #[core::prelude::v1::test]
 fn files_header_holds_the_name_and_editor() {
     if !isolated("ways_out::files_header_holds_the_name_and_editor") {

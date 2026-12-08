@@ -33,6 +33,21 @@ impl From<std::io::Error> for Error {
     }
 }
 
+fn unknown_operation_or_field(error: &Error) -> bool {
+    matches!(error, Error::Rejected(e) if e.code == "invalid_request"
+        && e.message == "Unknown operation or field."
+        && e.outcome.is_none() && e.retry_after_seconds.is_none())
+}
+
+/// Send only the initial write here. Preview 51 rejects its extra field before
+/// dispatch. A caller-supplied ID might already have a recorded outcome.
+fn with_fresh_operation_id<T>(send: impl Fn(Option<&str>) -> Result<T, Error>) -> Result<T, Error> {
+    match send(Some(&crate::host_state::request_id())) {
+        Err(e) if unknown_operation_or_field(&e) => send(None),
+        result => result,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope<T> {
@@ -75,6 +90,8 @@ fn validate_created_checkout(line: &[u8], expected: &std::path::Path) -> Result<
 #[derive(Clone)]
 pub struct Client {
     transport: Transport,
+    include_pins: bool,
+    include_agents: bool,
 }
 #[derive(Clone)]
 enum Transport {
@@ -95,6 +112,35 @@ enum Transport {
     Unavailable(String),
 }
 impl Client {
+    pub fn with_agent_fields(mut self, supported: bool) -> Self {
+        self.include_agents = supported;
+        self
+    }
+
+    pub fn thread_agents(
+        &self,
+        thread_id: String,
+        query: agents::AgentList,
+    ) -> Result<agents::ThreadAgentsReply, Error> {
+        self.request(&Request::ThreadAgents { thread_id, query })
+    }
+
+    pub fn thread_agent(
+        &self,
+        thread_id: String,
+        agent_id: String,
+    ) -> Result<agents::ThreadAgentReply, Error> {
+        self.request(&Request::ThreadAgent {
+            thread_id,
+            agent_id,
+        })
+    }
+
+    pub fn with_pin_fields(mut self, supported: bool) -> Self {
+        self.include_pins = supported;
+        self
+    }
+
     #[cfg(feature = "local-host")]
     pub fn from_environment() -> Result<Self, Error> {
         let path = if let Some(path) = std::env::var_os("PLAIT_HOST_STORE") {
@@ -111,6 +157,8 @@ impl Client {
             ));
         }
         Ok(Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path),
         })
     }
@@ -121,6 +169,8 @@ impl Client {
     #[cfg(feature = "local-host")]
     pub fn local_or_unavailable() -> Self {
         Self::from_environment().unwrap_or_else(|error| Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::Unavailable(error.to_string()),
         })
     }
@@ -129,6 +179,8 @@ impl Client {
     #[cfg(all(test, feature = "local-host"))]
     pub(crate) fn at_socket(path: PathBuf) -> Self {
         Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path),
         }
     }
@@ -139,6 +191,8 @@ impl Client {
         handler: impl Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
     ) -> Self {
         Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::TestReads(std::sync::Arc::new(handler)),
         }
     }
@@ -148,12 +202,16 @@ impl Client {
     #[cfg(feature = "test-host")]
     pub fn with_test_git_host(host: Option<PathBuf>, git: PathBuf) -> Self {
         Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::TestHost { host, git },
         }
     }
 
     pub fn over_link(link: std::sync::Arc<crate::remote::link::Link>) -> Self {
         Self {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::Link(link),
         }
     }
@@ -209,14 +267,30 @@ impl Client {
         }
     }
 
-    fn connect(&self, request: &Request) -> Result<Frames, Error> {
-        let bytes = serde_json::to_vec(request)
-            .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
+    fn encode_request(&self, request: &Request) -> Result<Vec<u8>, Error> {
+        if !self.include_agents
+            && matches!(
+                request,
+                Request::ThreadAgents { .. } | Request::ThreadAgent { .. }
+            )
+        {
+            return Err(Error::Protocol(
+                "The host does not advertise thread_agents_v1.".into(),
+            ));
+        }
+        let bytes =
+            serde_json::to_vec(&request.with_thread_fields(self.include_pins, self.include_agents))
+                .map_err(|_| Error::Protocol("Cannot encode host request.".into()))?;
         if bytes.len() + 1 > REQUEST_LIMIT {
             return Err(Error::Protocol(
                 "Message exceeds the host's 64 KiB request limit.".into(),
             ));
         }
+        Ok(bytes)
+    }
+
+    fn connect(&self, request: &Request) -> Result<Frames, Error> {
+        let bytes = self.encode_request(request)?;
         let mut socket = self.socket()?;
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         socket.write_all(&bytes)?;
@@ -252,6 +326,20 @@ impl Client {
     }
 
     fn exchange<T: DeserializeOwned>(&self, request: &Request) -> Result<T, Error> {
+        #[cfg(feature = "test-host")]
+        if let Transport::TestReads(handler) = &self.transport
+            && matches!(
+                request,
+                Request::ThreadAgents { .. }
+                    | Request::ThreadAgent { .. }
+                    | Request::History { .. }
+            )
+        {
+            let bytes = self.encode_request(request)?;
+            let request = serde_json::from_slice(&bytes)
+                .map_err(|_| Error::Protocol("Invalid test request.".into()))?;
+            return decode(handler(request).to_string().as_bytes());
+        }
         let mut frames = self.connect(request)?;
         let line = frames.next(Some(Instant::now() + Duration::from_secs(15)))?;
         if let Request::CreateThread { checkout, .. } = request {
@@ -528,6 +616,8 @@ mod tests {
             socket.write_all(b"{\"ok\":true,\"result\":{\"protocol_version\":1,\"default_model\":null,\"models\":[]}}\n").unwrap();
         });
         let client = Client {
+            include_pins: false,
+            include_agents: false,
             transport: Transport::Local(path.clone()),
         };
         let reply: Status = client
@@ -580,11 +670,52 @@ mod tests {
         });
         (
             Client {
+                include_pins: false,
+                include_agents: false,
                 transport: Transport::Local(path),
             },
             server,
             directory,
         )
+    }
+
+    #[test]
+    fn agent_operations_use_the_advertised_capability() {
+        let negotiated = |capability| {
+            let info: release::HostInfo = serde_json::from_value(serde_json::json!({
+                "schema":1, "release":null, "build_id":null, "protocol_min":1, "protocol_max":7,
+                "capabilities":[capability], "storage_schema":1
+            }))
+            .unwrap();
+            Client::at_socket(PathBuf::new()).with_agent_fields(info.thread_agents())
+        };
+        let older = negotiated("thread_pins_v1");
+        assert!(matches!(
+            older.thread_agents("t".into(), agents::AgentList::Latest),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            older.thread_agent("t".into(), "a".into()),
+            Err(Error::Protocol(_))
+        ));
+        let history = Request::history("t".into(), None, None);
+        assert_eq!(
+            older.encode_request(&history).unwrap(),
+            br#"{"op":"history","thread_id":"t","protocol_version":3}"#
+        );
+        let capable = negotiated("thread_agents_v1");
+        assert_eq!(
+            capable.encode_request(&history).unwrap(),
+            br#"{"op":"history","thread_id":"t","protocol_version":3,"include_agents":true}"#
+        );
+        let request = Request::ThreadAgents {
+            thread_id: "t".into(),
+            query: agents::AgentList::Latest,
+        };
+        assert_eq!(
+            capable.encode_request(&request).unwrap(),
+            br#"{"op":"thread_agents","thread_id":"t","run":"latest"}"#
+        );
     }
 
     #[test]

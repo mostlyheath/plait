@@ -51,6 +51,58 @@ fn rebuild_scene_projects(p: &mut Plait, cx: &mut Context<Plait>) {
     }
 }
 
+fn pins(h: &mut Harness, repository: &Path, suffix: &str) {
+    h.connect(repository, false);
+    h.update(|p, _, cx| {
+        reset(p);
+        p.host.connection.has_thread_pins = true;
+        let folded = repository.with_file_name("runtime");
+        let now = now();
+        let mut threads = Vec::new();
+        for (id, title, project, pin) in [
+            (THREAD, "Release checklist", repository, Some(10)),
+            ("parser", "Parser notes", repository, Some(20)),
+            ("review", "Review changes", repository, None),
+            ("queue", "Queue design", folded.as_path(), Some(30)),
+            ("logs", "Read host logs", folded.as_path(), None),
+        ] {
+            let status = if id == THREAD {
+                ThreadStatus::Running
+            } else {
+                ThreadStatus::Idle
+            };
+            let mut row = thread(id.into(), project.into(), title, status, now);
+            row.pinned = pin.is_some();
+            row.pinned_at = pin;
+            threads.push(row);
+        }
+        p.host.connection.set_threads(threads);
+        p.set_project_collapsed(folded.clone(), true);
+        p.navigation
+            .available
+            .extend([(repository.to_owned(), true), (folded, true)]);
+        rebuild_scene_projects(p, cx);
+    });
+    capture_both(h, &format!("pinned-threads-{suffix}"));
+    #[cfg(debug_assertions)]
+    {
+        let frame = h.draw_a11y();
+        for title in ["Release checklist", "Parser notes", "Queue design"] {
+            assert!(frame.has_node(Role::TreeItem, |n| {
+                n.label
+                    .as_ref()
+                    .is_some_and(|s| s.contains(title) && s.contains("pinned"))
+            }));
+        }
+        assert!(!frame.has_node(Role::TreeItem, |n| {
+            n.label
+                .as_ref()
+                .is_some_and(|s| s.contains("Read host logs"))
+        }));
+    }
+    h.update(|p, _, _| p.host.connection.has_thread_pins = false);
+}
+
 fn states(h: &mut Harness, repository: &Path) {
     h.connect(repository, false);
     h.update(|p, _, cx| {
@@ -178,7 +230,7 @@ fn hover(h: &mut Harness, position: Point<Pixels>) {
     }));
 }
 
-fn click(h: &mut Harness, position: Point<Pixels>, button: MouseButton) {
+pub(super) fn click(h: &mut Harness, position: Point<Pixels>, button: MouseButton) {
     h.pointer(PlatformInput::MouseDown(MouseDownEvent {
         button,
         position,
@@ -260,6 +312,7 @@ fn tab_out_then_escape(h: &mut Harness) {
 }
 
 pub(super) fn walk(h: &mut Harness, repository: &Path, suffix: &str) {
+    pins(h, repository, suffix);
     states(h, repository);
     capture_both(h, &format!("cards-states-{suffix}"));
     #[cfg(debug_assertions)]
@@ -746,6 +799,19 @@ fn project_menu_opens_issues_for_its_own_row() {
         let tab = p.tabs.model.get(p.tabs.model.active().unwrap()).unwrap();
         assert_eq!(tab.session().target().checkout().root, other);
     });
+}
+
+#[core::prelude::v1::test]
+fn pinned_threads_in_open_and_folded_projects() {
+    if !isolated("cards::pinned_threads_in_open_and_folded_projects") {
+        return;
+    }
+    let repository = fixture_repository(&std::env::temp_dir().join("pin-scene"));
+    let output = std::env::var_os("PLAIT_SNAPSHOT_DIR").map(PathBuf::from);
+    for (suffix, width, height) in [("wide", 1380., 860.), ("narrow", 900., 600.)] {
+        let mut h = Harness::with_host(&repository, output.as_deref(), width, height, None);
+        pins(&mut h, &repository, suffix);
+    }
 }
 
 #[core::prelude::v1::test]

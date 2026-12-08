@@ -30,6 +30,7 @@ pub(super) struct Navigation {
     pub archived: bool,
     pub rename: Option<(String, Entity<TextField>)>,
     pub menu: Option<String>,
+    pub(super) pinning_elsewhere: Option<(plait_client::machines::MachineId, u64)>,
     /// A row menu takes focus on its first item when it opens, so Escape
     /// reaches it before the message box's bindings. Escape gives focus back to
     /// `menu_return`. The handle is made on first use.
@@ -64,6 +65,7 @@ impl Navigation {
             archived: false,
             rename: None,
             menu: None,
+            pinning_elsewhere: None,
             menu_focus: None,
             menu_panel: None,
             popover_blur: None,
@@ -91,6 +93,7 @@ struct RowCache {
     projects: Option<HashMap<PathBuf, usize>>,
     rows: Rc<Vec<Row>>,
     filtered: Vec<usize>,
+    dividers: Rc<HashSet<usize>>,
     /// What the other saved machines add, and what it was built from.
     elsewhere: Rc<Elsewhere>,
     elsewhere_key: Option<ElsewhereKey>,
@@ -172,13 +175,80 @@ struct ThreadRowFlags {
 }
 struct ThreadCard {
     owner: WeakEntity<Plait>,
-    id: String,
+    id: SharedString,
     focus: FocusHandle,
+    title: Option<Entity<CardTitle>>,
+    counts: Option<(u64, u64)>,
+    label: Option<CountLabel>,
 }
+
+// Only the mark and text are cached. The tree item, count button and other
+// controls still contribute their focus targets and accessibility nodes on every frame.
+#[derive(PartialEq, Eq)]
+struct CardTitle {
+    interface_font: plait_client::preferences::InterfaceFont,
+    text: String,
+    state: nav::ThreadRowState,
+    connected: bool,
+    reduced_motion: bool,
+    mark_color: u32,
+    text_color: u32,
+}
+
+impl Render for CardTitle {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        row()
+            .w_full()
+            .h_full()
+            .gap(px(2.))
+            .child(
+                row()
+                    .w(px(13.))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(card_mark(
+                        self.state,
+                        self.mark_color,
+                        px(7.),
+                        self.connected,
+                    )),
+            )
+            .child(
+                title(self.text.clone())
+                    .text_size(px(12.))
+                    .text_color(rgb(self.text_color))
+                    .when(
+                        !matches!(
+                            self.state,
+                            nav::ThreadRowState::Queued(_) | nav::ThreadRowState::Other
+                        ),
+                        |el| el.font_weight(FontWeight::MEDIUM),
+                    ),
+            )
+    }
+}
+
+struct CountLabel {
+    text: SharedString,
+    show: SharedString,
+    hide: SharedString,
+}
+
+impl CountLabel {
+    fn new(text: String) -> Self {
+        Self {
+            show: format!("{text}, show agents").into(),
+            hide: format!("{text}, hide agents").into(),
+            text: text.into(),
+        }
+    }
+}
+
 impl Render for ThreadCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.owner
-            .update(cx, |p, cx| p.thread_card(&self.id, &self.focus, cx))
+            .clone()
+            .update(cx, |p, cx| p.thread_card(self, cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
@@ -428,39 +498,39 @@ impl Plait {
         let mut filtered = Vec::new();
         let drafted = key.draft.then(|| self.project_of(&key.checkout));
         let mut rows = Vec::new();
-        for (pi, project) in self.state.projects.iter().enumerate() {
-            let matching = grouped.get(project.checkout.as_path());
-            let draft = drafted == Some(project.checkout.as_path());
+        let mut dividers = HashSet::new();
+        for (index, project) in self.state.projects.iter().enumerate() {
             let open = !self.project_collapsed(&project.checkout);
-            let copies = elsewhere.shared.get(&project.checkout);
-            let there =
-                copies.map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
-            let own_count = matching.map_or(0, Vec::len);
+            let there = elsewhere
+                .shared
+                .get(&project.checkout)
+                .map_or_else(Vec::new, |copies| elsewhere.listed_threads(copies, listing));
+            let own = grouped
+                .remove(project.checkout.as_path())
+                .unwrap_or_default();
+            let cards = self.project_cards(&own, &there, &elsewhere);
+            filtered.extend(
+                cards
+                    .pins
+                    .iter()
+                    .chain(&cards.others)
+                    .filter_map(|row| match row {
+                        Row::Thread(index) => Some(*index),
+                        _ => None,
+                    }),
+            );
             rows.push(Row::Project {
-                index: pi,
+                index,
                 after: !rows.is_empty(),
-                folded: (!open)
-                    .then(|| own_count + there.len())
-                    .filter(|count| *count > 0),
+                folded: cards.folded_count(open),
             });
-            if draft {
-                rows.push(Row::Draft);
-            }
-            let own = match grouped.get_mut(project.checkout.as_path()) {
-                Some(indices) => {
-                    nav::sort_cards(
-                        indices,
-                        self.host.connection.threads(),
-                        &self.lists().unread,
-                    );
-                    filtered.extend_from_slice(indices);
-                    indices.as_slice()
-                }
-                None => &[],
-            };
-            if open {
-                self.push_cards(own, &there, &elsewhere, &mut rows);
-            }
+            Self::append_project_cards(
+                &mut rows,
+                &mut dividers,
+                cards,
+                open,
+                drafted == Some(project.checkout.as_path()),
+            );
         }
         for (index, project) in elsewhere.only.iter().enumerate() {
             if !elsewhere.lists_project(Some(&project.copies), false, listing) {
@@ -468,15 +538,15 @@ impl Plait {
             }
             let open = !self.navigation.elsewhere_collapsed.contains(&project.key);
             let there = elsewhere.listed_threads(&project.copies, listing);
+            let cards = self.project_cards(&[], &there, &elsewhere);
             rows.push(Row::ElsewhereProject {
                 index,
                 after: !rows.is_empty(),
-                folded: (!open && !there.is_empty()).then_some(there.len()),
+                folded: cards.folded_count(open),
             });
-            if open {
-                rows.extend(there.iter().copied().map(Row::Elsewhere));
-            }
+            Self::append_project_cards(&mut rows, &mut dividers, cards, open, false);
         }
+        cache.dividers = Rc::new(dividers);
         // Automations are the window's machine's own.
         if self.automations.section_visible() {
             let open = !self.automations.collapsed;
@@ -504,32 +574,44 @@ impl Plait {
         }
     }
 
-    /// One project's cards in the order cards take: the window's own
-    /// threads, and other machines' threads of the same project among them.
-    fn push_cards(
+    fn project_cards(
         &self,
         own: &[usize],
         there: &[usize],
         elsewhere: &Elsewhere,
-        rows: &mut Vec<Row>,
-    ) {
+    ) -> nav::ProjectCards<Row> {
         let threads = self.host.connection.threads();
-        let unread = &self.lists().unread;
-        let mut there = there.iter().copied().peekable();
-        for &index in own {
-            let (priority, updated, _) = nav::card_order(&threads[index], unread);
-            while let Some((thread, machine)) =
-                there.peek().and_then(|&other| elsewhere.thread(other))
-            {
-                let other = nav::card_order(&thread.summary, &machine.lists.unread);
-                if (other.0, other.1) >= (priority, updated) {
-                    break;
-                }
-                rows.extend(there.next().map(Row::Elsewhere));
-            }
-            rows.push(Row::Thread(index));
+        let here = own
+            .iter()
+            .map(|&i| (Row::Thread(i), &threads[i], &self.lists().unread, 0));
+        let remote = there.iter().filter_map(|&i| {
+            let (thread, machine) = elsewhere.thread(i)?;
+            Some((
+                Row::Elsewhere(i),
+                &thread.summary,
+                &machine.lists.unread,
+                thread.machine + 1,
+            ))
+        });
+        nav::project_cards(here.chain(remote))
+    }
+
+    fn append_project_cards(
+        rows: &mut Vec<Row>,
+        dividers: &mut HashSet<usize>,
+        cards: nav::ProjectCards<Row>,
+        open: bool,
+        draft: bool,
+    ) {
+        let (pins, others) = cards.visible(open);
+        rows.extend_from_slice(pins);
+        if !pins.is_empty() && (!others.is_empty() || (open && draft)) {
+            dividers.insert(rows.len() - 1);
         }
-        rows.extend(there.map(Row::Elsewhere));
+        if open && draft {
+            rows.push(Row::Draft);
+        }
+        rows.extend_from_slice(others);
     }
 
     /// What the other saved machines add to the list, as the rows last
@@ -603,7 +685,7 @@ impl Plait {
             .map(|names| format!("{} · Also on {names}", project.name));
         column()
             .w_full()
-            .when(after, |el| el.pt(px(12.)))
+            .when(after, |el| el.pt(px(14.)))
             .child(
                 row()
                     .group(group.clone())
@@ -616,7 +698,7 @@ impl Plait {
                             }
                         },
                     ))
-                    .h(px(26.))
+                    .h(px(32.))
                     .gap_0()
                     .child(
                         nav_row(
@@ -649,12 +731,17 @@ impl Plait {
                         .when_some(name_tip, |el, tip| {
                             el.tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.clone())).into())
                         })
-                        .child(icon(if expanded { "down" } else { "right" }).size(px(9.)))
+                        // The chevron stays quiet so the project's name leads the group.
+                        .child(
+                            icon(if expanded { "down" } else { "right" })
+                                .size(px(9.))
+                                .text_color(rgb(colors().faint)),
+                        )
                         .child(
                             title(project.name.clone())
-                                .text_size(px(11.))
-                                .text_color(rgb(colors().subtle))
-                                .font_weight(FontWeight::MEDIUM),
+                                .text_size(px(13.5))
+                                .text_color(rgb(colors().strong))
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .when(unavailable, |el| {
                             el.child(tag("project-missing", "Missing", colors().amber))
@@ -708,7 +795,7 @@ impl Plait {
                         row.child(
                             div()
                                 .absolute()
-                                .top(px(26.))
+                                .top(px(32.))
                                 .right_0()
                                 .child(self.project_menu(pi, also_on.as_deref(), cx)),
                         )
@@ -746,19 +833,50 @@ impl Plait {
             .or_insert_with(|| {
                 let owner = cx.weak_entity();
                 let focus = focus.clone();
-                let view = cx.new(|_| ThreadCard { owner, id, focus });
+                let view = cx.new(|_| ThreadCard {
+                    owner,
+                    id: id.into(),
+                    focus,
+                    title: None,
+                    counts: None,
+                    label: None,
+                });
                 (flags.clone(), view)
             });
         *old = flags;
-        if view.read(cx).focus != *focus {
-            view.update(cx, |card, _| card.focus = focus.clone());
+        let counts = thread.agents.map(|c| (c.running, c.commands));
+        if view.read(cx).focus != *focus || view.read(cx).counts != counts {
+            view.update(cx, |card, _| {
+                card.focus = focus.clone();
+                if card.counts != counts {
+                    card.counts = counts;
+                    card.label = thread
+                        .agents
+                        .as_ref()
+                        .and_then(plait_client::agents::card_count)
+                        .map(CountLabel::new);
+                }
+            });
         }
         // Keep the entity's accessibility IDs through reorder and scrolling.
         // The view itself must render every frame to contribute its nodes.
         view.clone().into_any_element()
     }
 
-    fn thread_card(&self, id: &str, focus: &FocusHandle, cx: &mut Context<Self>) -> AnyElement {
+    #[cfg(test)]
+    pub(super) fn cached_card_title(&self, thread: &str, cx: &App) -> EntityId {
+        self.navigation.cached_rows[thread]
+            .1
+            .read(cx)
+            .title
+            .as_ref()
+            .unwrap()
+            .entity_id()
+    }
+
+    fn thread_card(&self, view: &mut ThreadCard, cx: &mut Context<Self>) -> AnyElement {
+        let id = view.id.as_ref();
+        let focus = &view.focus;
         let Some(index) = self.thread_index(id) else {
             return div().into_any_element();
         };
@@ -811,12 +929,12 @@ impl Plait {
                 }))
                 .into_any_element();
         }
-        let menu_id = id.to_owned();
+        let menu_id = view.id.clone();
         let context_id = menu_id.clone();
         let id = menu_id.clone();
         let popover_id = menu_id.clone();
-        let menu_open = self.navigation.menu.as_deref() == Some(menu_id.as_str());
-        let confirming = self.navigation.confirm_archive.as_deref() == Some(menu_id.as_str());
+        let menu_open = self.navigation.menu.as_deref() == Some(menu_id.as_ref());
+        let confirming = self.navigation.confirm_archive.as_deref() == Some(menu_id.as_ref());
         let card = nav::Card::new(
             thread,
             self.lists(),
@@ -824,6 +942,9 @@ impl Plait {
             self.card_model_name(thread),
             now_ms(),
         );
+        let has_agents = thread.agents.is_some();
+        let open_agents = has_agents && self.card_is_open(&id);
+        let count = view.label.as_ref().filter(|_| card.word.is_none());
         let palette = colors();
         use nav::ThreadRowState::*;
         let state_color = thread_row_colors(card.state, selected).0;
@@ -853,9 +974,37 @@ impl Plait {
             },
             if card.unread { ". Unread activity" } else { "" },
         );
-        let name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
+        let name = if thread.pinned {
+            format!("{name}, pinned")
+        } else {
+            name
+        };
+        let mut name = match card.details.as_ref().and_then(|d| d.model.as_ref()) {
             Some(model) => format!("{name}. Model {model}"),
             None => name,
+        };
+        if let Some(count) = &view.label {
+            name.push_str(". ");
+            name.push_str(&count.text);
+        } else if has_agents {
+            name.push_str(". Agents");
+        }
+        let title_data = CardTitle {
+            interface_font: self.preferences.value.interface_font,
+            text: card.title,
+            state: card.state,
+            connected: self.host.connection.connected,
+            reduced_motion: cx.reduce_motion(),
+            mark_color: state_color,
+            text_color: if emphasis {
+                palette.strong
+            } else {
+                palette.muted
+            },
+        };
+        let title_view = match &view.title {
+            Some(title) if *title.read(cx) == title_data => title.clone(),
+            _ => view.title.insert(cx.new(|_| title_data)).clone(),
         };
         column()
             .w_full()
@@ -865,7 +1014,7 @@ impl Plait {
             .capture_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Right && this.host.protocol() >= 3 {
-                        this.open_row_menu(context_id.clone(), window, cx);
+                        this.open_row_menu(context_id.to_string(), window, cx);
                         window.prevent_default();
                     }
                 }),
@@ -875,6 +1024,7 @@ impl Plait {
                     .role(Role::TreeItem)
                     .aria_level(2)
                     .aria_selected(selected)
+                    .when(has_agents, |el| el.aria_expanded(open_agents))
                     .track_focus(focus)
                     .h_auto()
                     .flex_col()
@@ -896,27 +1046,48 @@ impl Plait {
                             .gap(px(2.))
                             .when(actions, |el| el.pr(px(19.)))
                             .children(self.thread_machine_glyph(&self.machines.active))
-                            .child(row().w(px(13.)).justify_center().flex_shrink_0().child(
-                                card_mark(
-                                    card.state,
-                                    state_color,
-                                    px(7.),
-                                    self.host.connection.connected,
-                                ),
-                            ))
                             .child(
-                                title(card.title)
-                                    .text_size(px(12.))
-                                    .when(emphasis, |el| {
-                                        el.text_color(rgb(palette.strong))
-                                            .font_weight(FontWeight::MEDIUM)
-                                    })
-                                    .when(!emphasis, |el| el.text_color(rgb(palette.muted))),
+                                title_view.cached(
+                                    StyleRefinement::default()
+                                        .flex_1()
+                                        .min_w(px(13.))
+                                        .h(px(16.)),
+                                ),
                             )
                             .when(card.archived, |el| {
                                 el.child(
                                     tag("thread-archived", "Archived", palette.subtle)
                                         .flex_shrink_0(),
+                                )
+                            })
+                            .when(
+                                thread.pinned && (!thread_models || card.details.is_none()),
+                                |el| el.child(pin_icon()),
+                            )
+                            .when_some(count, |el, count| {
+                                let count_id = id.clone();
+                                el.child(
+                                    button("agent-count", count.text.clone())
+                                        .font_features(tabular_nums())
+                                        .aria_label(if open_agents {
+                                            count.hide.clone()
+                                        } else {
+                                            count.show.clone()
+                                        })
+                                        .aria_expanded(open_agents)
+                                        .h(px(16.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .px_1()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(hint_on(if selected {
+                                            palette.selected
+                                        } else {
+                                            palette.rail
+                                        })))
+                                        .on_activate(cx, move |this, _, cx| {
+                                            cx.stop_propagation();
+                                            this.set_agent_card(&count_id, !open_agents, cx);
+                                        }),
                                 )
                             })
                             .when_some(card.word, |el, word| {
@@ -949,14 +1120,39 @@ impl Plait {
                                 .when_some(details.model, |el, model| {
                                     el.child(title(model.into_owned()))
                                 })
-                                .when_some(details.age, |el, age| {
+                                .when(thread.pinned, |el| el.child(pin_icon()))
+                                .when_some(details.age.filter(|_| !thread.pinned), |el, age| {
                                     el.child(div().flex_shrink_0().font_family(mono()).child(age))
                                 }),
                         )
                     })
+                    .when(open_agents, |el| {
+                        el.children(self.card_agent_lines(thread, cx))
+                    })
+                    .when(has_agents, |el| {
+                        let arrow_id = id.clone();
+                        let focus = focus.clone();
+                        el.on_key_down(cx.listener(
+                            move |this, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.modifiers != Modifiers::default() {
+                                    return;
+                                }
+                                let open = match event.keystroke.key.as_str() {
+                                    "right" => true,
+                                    "left" => false,
+                                    _ => return,
+                                };
+                                if !open {
+                                    window.focus(&focus, cx);
+                                }
+                                this.set_agent_card(&arrow_id, open, cx);
+                                cx.stop_propagation();
+                            },
+                        ))
+                    })
                     .on_activate(cx, move |this, window, cx| {
                         this.close_overview(window, cx);
-                        this.select_host_thread(id.clone(), window, cx)
+                        this.select_host_thread(id.to_string(), window, cx)
                     }),
             )
             .when(actions, |el| {
@@ -974,7 +1170,7 @@ impl Plait {
                     .group_hover("thread-card", |s| s.opacity(1.))
                     .focus_visible(|s| focused_control(s).opacity(1.))
                     .on_activate(cx, move |this, window, cx| {
-                        this.open_row_menu(menu_id.clone(), window, cx);
+                        this.open_row_menu(menu_id.to_string(), window, cx);
                         cx.stop_propagation();
                     }),
                 )
@@ -1105,6 +1301,19 @@ impl Plait {
         layout.items.clone()
     }
 
+    pub(super) fn remeasure_agent_card(&self, id: &str) {
+        if let Some(i) = self
+            .navigation
+            .layout
+            .borrow()
+            .items
+            .iter()
+            .position(|(item, _)| matches!(item,RowId::Thread(key) if key == id))
+        {
+            self.navigation.scroll.remeasure_items(i..i + 1);
+        }
+    }
+
     fn reveal_tree_item(&self, index: usize) {
         let scroll = &self.navigation.scroll;
         if scroll.bounds_for_item(index).is_some() {
@@ -1123,6 +1332,7 @@ impl Plait {
         let items = self.tree_items(&rows, cx);
         let empty = rows.is_empty();
         let keyboard = items.clone();
+        let dividers = self.navigation.row_cache.borrow().dividers.clone();
         column()
             .id("project-tree")
             .role(Role::Tree)
@@ -1164,7 +1374,7 @@ impl Plait {
                         self.navigation.scroll.clone(),
                         cx.processor(move |this, position, window, cx| {
                             let (_, focus) = &items[position];
-                            match rows[position] {
+                            let item = match rows[position] {
                                 Row::Project {
                                     index,
                                     after,
@@ -1196,6 +1406,15 @@ impl Plait {
                                 Row::AutomationsNew => this.automations_new_row(focus, cx),
                                 Row::Automation(index) => this.automation_card(index, focus, cx),
                                 Row::AutomationsEmpty => this.automations_empty_row(focus),
+                            };
+                            if dividers.contains(&position) {
+                                column()
+                                    .w_full()
+                                    .child(item)
+                                    .child(div().h(px(1.)).bg(rgb(colors().border)))
+                                    .into_any_element()
+                            } else {
+                                item
                             }
                         }),
                     )
@@ -1387,6 +1606,13 @@ impl Plait {
         let owner = id.to_owned();
         let rename = id.to_owned();
         let archive = id.to_owned();
+        let pin = id.to_owned();
+        let project = plait_client::state::project_name(self.project_of(&thread.checkout));
+        let pin_label = if thread.pinned {
+            "Unpin".to_owned()
+        } else {
+            format!("Pin to {project}")
+        };
         let make_automation = id.to_owned();
         let can_make_automation =
             self.automations.supported && self.automations.by_thread(id).is_none();
@@ -1431,6 +1657,24 @@ impl Plait {
                 "thread.rename",
                 "thread-rename-keys",
             ))
+            .when(!archived, |el| {
+                let supported = self.host.connection.has_thread_pins;
+                el.child(keyed(
+                    button("thread-pin", pin_label)
+                        .disabled(!supported)
+                        .when(!supported, |el| {
+                            el.tooltip(|_, cx| {
+                                cx.new(|_| TextTooltip("Update the host to pin threads.".into()))
+                                    .into()
+                            })
+                        })
+                        .on_activate(cx, move |this, window, cx| {
+                            this.toggle_thread_pin(&pin, window, cx)
+                        }),
+                    "thread.pin",
+                    "thread-pin-keys",
+                ))
+            })
             .child(keyed(
                 button(
                     "thread-archive",
@@ -1506,6 +1750,7 @@ impl Plait {
             })
             .when(!allow_thread_shortcuts, |el| {
                 el.on_action(|_: &super::RenameThread, _, cx| cx.stop_propagation())
+                    .on_action(|_: &super::PinThread, _, cx| cx.stop_propagation())
                     .on_action(|_: &super::ArchiveThread, _, cx| cx.stop_propagation())
             })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1765,6 +2010,33 @@ impl Plait {
         }
         let id = id.clone();
         self.manage_thread(id.clone(), Request::rename_thread(id, name), window, cx);
+    }
+
+    pub(super) fn toggle_thread_pin(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.host.connection.has_thread_pins {
+            return;
+        }
+        let Some(index) = self.thread_index(id) else {
+            return;
+        };
+        let thread = &self.host.connection.threads()[index];
+        if thread.archived == Some(true) {
+            return;
+        }
+        self.manage_thread(
+            id.to_owned(),
+            Request::PinThread {
+                thread_id: id.to_owned(),
+                pinned: !thread.pinned,
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn archive_thread(

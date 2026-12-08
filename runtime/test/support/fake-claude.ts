@@ -147,6 +147,15 @@ function serve() {
     stream({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify(tool.input) } });
     stream({ type: 'content_block_stop', index: 1 });
     assistant(message, { type: 'tool_use', id: toolId, name: tool.name, input: tool.input });
+    if (scenario === 'thread-agents') {
+      assistant(message, { type: 'tool_use', id: 'explore-call', name: 'Agent', input: { prompt: 'Inspect' } });
+      write({ ...base(), type: 'system', subtype: 'task_started', task_type: 'local_agent', task_id: 'explore',
+        tool_use_id: 'explore-call', description: 'Inspect', prompt: 'Inspect the parser' });
+      write({ ...base(), type: 'system', subtype: 'task_started', task_type: 'local_bash', task_id: 'shell',
+        tool_use_id: toolId, description: 'List files', is_backgrounded: true });
+      write({ ...base(), type: 'system', subtype: 'task_progress', task_id: 'explore', last_tool_name: 'Read',
+        description: 'Inspect', usage: { tool_uses: 1, total_tokens: 8, duration_ms: 23 } });
+    }
     if (scenario === 'exit-mid-turn') return exit(3);
     const asks = !(mode === 'auto' || mode === 'bypassPermissions' || (mode === 'acceptEdits' && tool.name === 'Edit'));
     const request = !asks ? Promise.resolve({ response: { subtype: 'success', response: { behavior: 'allow', updatedInput: tool.input } } }) : ask({
@@ -168,6 +177,12 @@ function serve() {
     const allowed = answer.response?.subtype === 'success' && decision.behavior === 'allow';
     const output = allowed ? (tool.name === 'Edit' ? `The file ${cwd}/a.txt has been updated.` : 'a.txt\nb.txt') : String(decision.message ?? 'Denied');
     write({ type: 'user', parent_tool_use_id: null, ...base(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: output, is_error: !allowed }] } });
+    if (scenario === 'thread-agents') {
+      write({ ...base(), type: 'user', parent_tool_use_id: null,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'explore-call', content: 'Found it' }] },
+        tool_use_result: { status: 'completed', content: [{ type: 'text', text: 'Found it' }] } });
+      write({ ...base(), type: 'system', subtype: 'task_notification', task_id: 'explore', status: 'completed', summary: 'Finished' });
+    }
     if (scenario === 'slow') await pause(turn, 5000);
     if (turn.interrupted) return;
     // Messages sent during the turn join it here, before the answer.

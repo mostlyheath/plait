@@ -187,6 +187,8 @@ pub(super) struct Overlay {
     pub files_pending: bool,
     /// The branch picker: its rows fill in when the branches arrive.
     pub branches: bool,
+    /// Present only for the command palette, which follows agent availability while open.
+    agents_target: Option<bool>,
     _events: Subscription,
 }
 
@@ -216,12 +218,30 @@ fn action_items(view: &Plait, window: &Window) -> Vec<Item> {
         .filter(|action| {
             action.place != Place::Hidden
                 && action.id != "palette.toggle"
+                && (action.id != "view.agents" || view.has_agents_target())
                 && (action.id != "view.graph" || view.graph_supported())
         })
         .map(|action| {
             let run = action.action();
             let hint = shortcut(run.as_ref(), window);
             let refusal = match action.id {
+                "thread.pin" if !view.host.connection.has_thread_pins => {
+                    Some("Update the host to pin threads.")
+                }
+                "thread.pin"
+                    if !view.host.connection.connected
+                        || view
+                            .host
+                            .thread
+                            .selected
+                            .as_deref()
+                            .and_then(|id| view.thread_index(id))
+                            .is_none_or(|index| {
+                                view.host.connection.threads()[index].archived == Some(true)
+                            }) =>
+                {
+                    Some("Open an unarchived thread first.")
+                }
                 "machine.reconnect" if !view.machine_offline() => Some("Available when offline."),
                 "file.check_links"
                     if !view.workspace.file_viewer.rendered()
@@ -542,6 +562,27 @@ impl Plait {
         };
         let palette = cx.new(|cx| Palette::new(options, items, window, cx));
         self.present(palette, None, window, cx);
+        let target = self.has_agents_target();
+        if let Some(overlay) = &mut self.overlay {
+            overlay.agents_target = Some(target);
+        }
+    }
+
+    pub(super) fn sync_agents_palette(
+        &mut self,
+        target: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(overlay) = &mut self.overlay
+            && let Some(previous) = &mut overlay.agents_target
+            && *previous != target
+        {
+            *previous = target;
+            let palette = overlay.palette.clone();
+            let items = self.command_items(window, cx);
+            palette.update(cx, |p, cx| p.set_items(items, cx));
+        }
     }
 
     /// Show `palette` above the workspace and give it the keyboard.
@@ -552,6 +593,9 @@ impl Plait {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.agents.menu.is_some() {
+            self.close_agent_menu(window, cx);
+        }
         self.close_overlay(true, window, cx);
         if let Some(anchor) = self.pending_anchor.take() {
             palette.update(cx, |palette, _| palette.anchor = Some(anchor));
@@ -569,6 +613,7 @@ impl Plait {
             stamp: purpose.map(|_| self.picker_stamp()),
             files_pending: false,
             branches: false,
+            agents_target: None,
             _events: events,
         });
         cx.notify();
@@ -586,7 +631,14 @@ impl Plait {
         };
         if restore {
             // Shortcuts need a focused element inside the root view.
-            window.focus(overlay.restore.as_ref().unwrap_or(&self.focus), cx);
+            window.focus(
+                overlay
+                    .restore
+                    .as_ref()
+                    .filter(|h| h.is_rendered(window))
+                    .unwrap_or(&self.focus),
+                cx,
+            );
         }
         cx.notify();
     }

@@ -416,6 +416,33 @@ characters; a title with no visible text is `invalid_request`. `"archived":false
 restores a thread. Archiving changes only listing: the thread, its history, and
 its files are kept, and it can still run.
 
+### Pinned threads
+
+A host advertising `thread_pins_v1` in `host_info.capabilities` accepts this
+additive, versionless operation. An older host returns `invalid_request`.
+
+```json
+{"op":"pin_thread","thread_id":"HOST_UUID","pinned":true}
+```
+
+The success frame is `{"ok":true,"result":{"thread":SNAPSHOT}}`. The snapshot
+uses the version 7 shape with pin fields. The operation requires both fields,
+refuses extra fields (including `protocol_version`), and works during a run.
+Pinning an archived thread returns `conflict`. Archiving clears its pin in
+the same write. Repeating a pin preserves the original timestamp.
+
+On this capability, version 3 and later `watch`, `list_threads`,
+`watch_threads`, `rename_thread`, and `archive_thread`, and the versionless
+`list_threads_queue` and `watch_threads_queue`, accept `"include_pins":true`.
+Opted-in summaries and snapshots carry `pinned` (boolean, default false)
+and, while pinned, `pinned_at` (Unix milliseconds). Requests without the
+opt-in retain their existing shapes. Pins live in the host store and publish
+to the thread and list watches. The opted-in list watch includes recent pin
+changes in its 200-thread window. Pinning and unpinning preserve `updated_at`
+and paged listings keep their activity order. With `include_pins` enabled,
+`list_threads` also accepts `"pinned_only":true` to page through older pins
+on another machine without fetching its entire catalog.
+
 ### Thread naming
 
 These separate operations leave all existing status and thread reply shapes
@@ -2169,6 +2196,13 @@ results and can be retried. Interrupted requests retain an uncertainty marker
 and return `undo_incomplete` instead of replaying possible effects. These
 markers and applied replies outlive the 30-day file-record retention.
 
+If the host cannot read or validate an Undo journal, it keeps the request ID
+reserved and reports `undo_incomplete` for an unresolved request. A later host
+restart can finish indexing the retained journal without restoring files again.
+The host commits both records, their changed paths, the target state, and the
+applied reply in one transaction. If the person has already redone a recovered
+Undo, finishing its journal preserves that Undo record’s `undone` state.
+
 Undo restores bytes, Git's executable bit, and symlink targets. It does not
 restore other permissions, extended attributes, hard-link relationships,
 empty-directory history, Git history, or effects outside the checkout. It is
@@ -2421,6 +2455,258 @@ raw bytes remain in the patch. Complete page validation and patch preparation
 run off the UI thread. These operations provide no staging,
 attribution proof, or reviewed baseline, and make no change to undo semantics.
 
+## Agents a thread starts
+
+Agreed on 2026-12-05 for
+[#353](https://github.com/mostlyheath/plait/issues/353); built for Claude
+Code threads. A harness can start agents of its own, and commands that keep running in the
+background. The host reports them so the desktop can show each one as it
+starts ([design](../DESIGN.md#agents--built-steps-59-and-60)).
+
+- **Read-only.** The host starts, steers, and stops none of them. No
+  operation here changes an agent.
+- **Only what the harness reported.** Every field but `id`, `kind`,
+  `state`, `task`, `run`, and `started_at` is null when the harness did not report
+  it. The host never fills one from another fact: it does not call an agent
+  completed because the call that started it returned.
+- **No harness names in the shape.** Each adapter translates what its
+  harness reports. The first build fills the report for Claude Code threads
+  only; other threads report no agents.
+
+A host advertising `thread_agents_v1` in `host_info.capabilities` accepts
+the additions below. They need no protocol version. A request without
+`"include_agents":true` keeps its reply shape exactly, and an older host
+refuses that field and the two new operations with `invalid_request`. The
+desktop sends them only to a host with the capability. The two new
+operations need no flag.
+
+**Compatibility.** Older clients refuse an unknown field on a summary, a
+snapshot, and a history page, a null one included, so nothing here may
+reach a reply to a request without the opt-in: not the initial or a later
+frame of a watch, and not a snapshot returned by a write. Tests compare
+each of those replies, for every versioned read and both queue variants,
+with and without the field. Storage is additive and separate from the
+conversation's own entries, which an older build writes; a thread saved
+before this reads as having no agents.
+
+### An agent
+
+```json
+{"id":"HOST_UUID","kind":"agent","state":"running","task":"Find where frames are dropped","run":"STABLE_ID","started_at":1764950000000,"ended_at":null,"call":"STABLE_ID","parent":null,"name":"Explore","doing":{"name":"read","target":"runtime/src/claude/transcript.ts"},"note":null,"model":null,"effort":null,"steps":8,"tokens":19600,"elapsed_ms":22000,"background":false,"harness":null}
+```
+
+All keys are always present. Nullable fields use JSON null.
+
+| Field | Meaning | Bound |
+|---|---|---|
+| `id` | The host's own ID, stable for the life of the thread. One ID is one run of one task: a task the harness resumes is a new agent. The harness's task ID never crosses the socket | — |
+| `kind` | `agent`, or `command` for a command the harness reports as running in the background. An ordinary command call is a tool, not an agent | — |
+| `state` | `starting`, `running`, `paused`, `completed`, `failed`, `stopped`, or `unknown`; see below | — |
+| `task` | One line: the harness's description of the work. For a command the harness ties to a call, the command that call ran. Whitespace runs collapse to one space and control characters are removed | 200 characters |
+| `run` | The snapshot and history ID of the message that started the run the agent belongs to | — |
+| `started_at` | When the host received the report that it started, in Unix milliseconds | — |
+| `ended_at` | Null, or when the host received the report that it ended. Null for `unknown` | — |
+| `call` | Null, or the snapshot and history ID of the tool call that started it. Null for an agent started inside another agent, whose call is not in the thread's conversation | — |
+| `parent` | Null, or the `id` of the agent that started it | — |
+| `name` | Null, or what the harness calls this kind of agent | 64 characters |
+| `doing` | Null, or its latest step as `{name,target}`: the tool's name and a one-line preview of its arguments, or a null `target` when the harness named only the tool. Live only: null once the agent ended, and never stored | `name` 64, `target` 200 |
+| `note` | Null, or the harness's closing words about the agent when it ended. It is the agent's own text, as a tool's output is | 512 characters, the last kept |
+| `model`, `effort` | Null, or the model and reasoning effort the harness says the agent uses, as the harness names them | 128 and 32 characters |
+| `steps`, `tokens`, `elapsed_ms` | Null, or the harness's own counts: tool calls made, total tokens, and running time. The host does not compute them | unsigned integers |
+| `background` | Null, or whether the harness says the agent runs without its parent waiting | — |
+| `harness` | Null, or `pi`, `codex`, or `claude`: set only for a `command` whose program is that harness's own; see below | — |
+
+Characters are Unicode scalar values, as for a thread's `title`.
+
+**States.** `starting`, `running`, `paused`, `completed`, `failed`, and
+`stopped` are the harness's report, translated. `unknown` is the host's
+own, and has one cause: whatever reported the agent is gone (its process
+ended because the run finished, was stopped, or failed, or the host
+restarted and the run did not survive) before it reported how the agent
+ended. The host never turns a missing report into one of the three ends.
+
+- An end is taken whenever it arrives and from whichever report carries
+  it. A harness's list of live tasks that no longer names an agent does not
+  end it: the end may be reported afterwards.
+- An agent that ended stays ended. Later progress for it is dropped.
+- A start that repeats changes nothing. Progress or an end for an agent the
+  host never saw start makes no agent: it has no start time and no kind.
+- A client treats a state it does not know as `unknown`.
+
+**Another harness's program.** `harness` is set only when all of these
+hold: the harness ties the command to a call; that call's command, before
+any clipping, is one simple command; and its program, without its folder,
+is exactly `pi`, `codex`, or `claude`. An environment assignment, a
+wrapper, a substitution, a pipeline, or a list such as `codex … && make`
+leaves `harness` null. A harness's description of a task is never matched.
+Nothing else is read from the command: not a model, not a prompt, not a
+state. A command with a `harness` counts in `running` below; any other
+command counts in `commands`.
+
+**Order.** The host numbers a thread's agents as it records them. That
+order, not the start time, is what "oldest first" and paging mean here.
+
+**Bounds.** The host keeps the detail of the first 64 agents of one run.
+Later ones are not recorded and appear in no list, but the host tracks
+each one's state, so the counts below stay right, and counts each once in
+`dropped`. Text bounds are in the table; they do not set the snapshot's
+`truncated`.
+
+### In the snapshot
+
+`watch` at version 3 or later accepts `"include_agents":true`. Each
+snapshot then has `"agents":[AGENT]` and `"agents_truncated":false`. The
+array holds, oldest first:
+
+- every agent that has not ended, of any run;
+- every agent of the thread's latest run;
+- every agent whose `call` is one of the snapshot's `tools`.
+
+It holds at most 64 agents and counts toward the snapshot's size limit,
+after the content the earlier versions bound. When there are more, or the
+snapshot would be too large, ended agents are left out first, oldest
+first, then the newest of the rest, and `agents_truncated` is true. A
+client never reads an agent's absence from a truncated array as its end;
+`thread_agents` has the rest.
+
+An agent's start, a change of its `state`, and its end reach watchers as a
+tool's changes do. Changes to `doing`, `steps`, `tokens`, and `elapsed_ms`
+are coalesced and reach watchers at most every 250 ms.
+
+### In the thread list
+
+`list_threads` and `watch_threads` at version 3 or later, and the
+versionless `list_threads_queue` and `watch_threads_queue`, accept
+`"include_agents":true`. Each summary then has `agents`:
+
+```json
+{"agents":{"running":2,"commands":1,"revision":7}}
+```
+
+- `agents` is null for a thread that has never reported one.
+- `running` counts agents in `starting` or `running`, recorded or not:
+  every `agent`, and every `command` with a `harness`. `commands` counts
+  the other commands in those states.
+- `revision` starts at 0, is stored, and advances whenever anything a list
+  of the thread's agents would show changes: one is added, or its `state`,
+  `task`, `name`, `parent`, or `harness` changes, or `dropped` grows, or a
+  new run becomes the thread's latest. It does not advance for `doing` or
+  the counts, and it advances when a restart turns agents `unknown`.
+- A change to any of the three changes the summary, as its other fields
+  do, and the list watch coalesces it as it does any change: it promises
+  the latest numbers, not a frame for each change. What an agent is doing
+  never changes a summary.
+
+### Listing a thread's agents
+
+```json
+{"op":"thread_agents","thread_id":"HOST_UUID","run":"latest"}
+{"op":"thread_agents","thread_id":"HOST_UUID","limit":50,"before":"CURSOR"}
+```
+
+The reply is
+`{"schema":1,"agents":[AGENT],"before":null,"revision":7,"dropped":0}`.
+
+- With `"run":"latest"`, in one reply and oldest first: the agents of the
+  thread's latest run, and every agent of an earlier run that has not
+  ended. The latest run is the one started most recently, by the rule that
+  says which input started a run
+  ([Protocol version 7](#protocol-version-7)), even when it has no agents.
+  `limit` and `before` are refused.
+- Without `run`, every agent of the thread in pages, newest page first and
+  oldest first within a page, as `history` pages. `limit` is 1 to 100,
+  default 50. Pass the reply's `before` for the next older page; null means
+  the page starts the list.
+- `revision` is the summary's. `dropped` is how many agents were counted
+  and not recorded: in the latest run with `"run":"latest"`, otherwise in
+  the whole thread, the same on every page.
+- The operation takes no `protocol_version` and refuses unknown fields. An
+  unknown thread returns `not_found`. Reading never starts or resumes work.
+
+### One agent's detail
+
+```json
+{"op":"thread_agent","thread_id":"HOST_UUID","agent_id":"HOST_UUID"}
+```
+
+The reply is
+`{"schema":1,"agent":AGENT,"prompt":"What it was asked","result":"What it answered","steps":[{"name":"read","target":"src/main.rs","status":"done"}],"steps_total":17}`.
+
+- `prompt` is what the harness reports the agent was asked, and `result`
+  is the agent's final report when the harness reports one for an agent
+  that completed. Either is null otherwise. A receipt saying that an agent
+  was launched is not a result, and a command has neither. They keep their
+  first and last 4096 UTF-16 code units respectively.
+- `steps` holds the latest 20 steps the harness reported for the agent,
+  oldest first, each `{name,target,status}`: a tool's name, a one-line
+  preview of its arguments (200 characters) or null, and a tool status.
+  `steps_total` is the agent's `steps`, which can be null and can exceed
+  the steps held. For a `command`, `steps` is empty: nothing inside it is
+  reported.
+- It is not a transcript, and it carries no output of a command. The call
+  that started an agent keeps its own record in `history`, unchanged.
+- An unknown thread or agent returns `not_found`.
+
+### In history
+
+`history` at version 3 or later accepts `"include_agents":true`. The page
+then has `"agents":[AGENT]` and `"agents_truncated":false`: the recorded
+agents whose `call` is a tool item of the page, and every recorded agent
+those started, each once, oldest first. Their `doing` is null unless they
+are still running. The agents count toward the page's frame budget when
+the page is chosen; if one entry's agents cannot fit, `agents_truncated`
+is true and `thread_agents` has the rest. An agent with no `call` and no
+recorded parent is on no page: the snapshot and `thread_agents` reach it.
+
+### What is kept
+
+The host stores an agent when it starts and when anything `revision`
+counts changes. It stores the agent's `prompt`, its `result`, and its
+latest 20 steps; the steps are written with each of those changes and at
+most once a second while the agent works, so after a crash they can trail
+what was shown. `doing` is not stored. Agents are kept as long as the
+conversation is. Archiving a thread keeps them.
+
+After a host restart, an agent with no stored end whose run did not
+survive the restart is `unknown`. No agent is resumed or run again, as no
+interrupted run is.
+
+### What Claude Code reports
+
+The Claude Code adapter fills the report from the task events of the
+pinned Agent SDK, 0.3.326, and from the frames of an agent's own tool
+calls, which carry the ID of the call that started the agent.
+
+| Field | From |
+|---|---|
+| The agent itself | One per `task_id` and `run_id`, or per `task_id` within one Claude Code process when the SDK sends no `run_id`. A frame that names an earlier run of a task than the one shown is late and is dropped |
+| `kind` | `task_started.task_type`: `local_agent` is an agent. A shell task is a `command` once the SDK says it is in the background, at its start or by a later `task_updated`. Monitors, other task types, and tasks marked `ambient` are not reported |
+| `task`, `name` | `description` and `subagent_type` of `task_started`; a later `task_updated` can change the description. For a command with a `tool_use_id`, `task` is that call's command |
+| `call`, `parent`, `background` | `tool_use_id`, `parent_task_id`, and `is_backgrounded` |
+| `state` | `task_started` gives `running`. `task_updated` gives `starting` for `pending`, `paused`, and the ends. `task_notification.status` gives `completed`, `failed`, or `stopped`; `killed` is `stopped`. `background_tasks_changed` ends nothing |
+| `doing` and the detail's `steps` | The agent's own tool calls and their results, which carry the ID of the call that started the agent. `task_progress.last_tool_name` alone gives a `doing` with a null `target` |
+| `steps`, `tokens`, `elapsed_ms` | `usage` on `task_progress` and, when present, on `task_notification`: `tool_uses`, `total_tokens`, `duration_ms` |
+| `note` | `summary` of `task_notification` |
+| `prompt`, `result` | `prompt` of `task_started`, and the starting call's result only when it is a completed agent's report, not a launch receipt |
+| `model`, `effort` | Never. The task events carry neither |
+
+These fields are in the SDK's type declarations at the pinned version; none
+was seen from a running Claude Code, and the declarations do not say which
+optional ones it sends in practice. The value of `task_type` for a shell is
+not in the declarations. The runtime step checks each before using it and
+leaves a field null when the SDK does not send it. Whether a background agent or command outlives the run that started
+it, given that each run starts its own Claude Code process, has not been
+checked; if it does not, it ends as `unknown` when that process ends.
+
+### Other harnesses
+
+Not agreed and not built. Codex's app-server reports the agents a thread
+starts, their state, and their model, and each is a thread of its own, so
+the Codex adapter could fill this shape; that was read from the types of
+Codex 0.171.0, and Plait pins 0.169.0, which needs the same reading. ACP
+version 1 has no notion of an agent started by an agent: it would reach
+Plait only as an ordinary tool call. Pi threads report none.
+
 ## Workspace
 
 The first step of [Host-first Plait](HOST-FIRST.md). These additive
@@ -2464,6 +2750,9 @@ another machine.
   subscriber that cannot keep up is disconnected and subscribes again for a
   fresh view.
 - Workspace writes accept an optional `op_id`: retries with the same ID and input return the first outcome for up to 24 hours.
+  For workspace and Git writes, the desktop tries the legacy envelope once
+  when the host rejects a fresh ID with its unknown-operation-or-field error.
+  Caller-supplied IDs stay on the request so retries keep their replay protection.
 - Writes, each committed with a new revision, then announced to subscribers:
   - `workspace_open_project {path}` accepts an accessible Git working tree
     or plain folder on this host, and returns its top folder. Opening a
@@ -3434,9 +3723,268 @@ and a partial frame has a 15-second deadline. SSH uses the bridge.
 
 These additive operations are versionless and do not change protocol versions 1–6. Requests accept only the `op` field; unknown fields return `invalid_request`.
 
-- `{"op":"host_info"}` returns `{"schema":1,"release":null,"build_id":null,"protocol_min":1,"protocol_max":7,"capabilities":["drain_v1","checkout_identity_v1","project_fingerprint_v1","guarded_discard_v1","build_cache_v1"],"storage_schema":1}`. Tagged host packages report the full release version, including the preview number. Untagged builds report a null release. Packaged hosts also report their build ID.
+- `{"op":"host_info"}` returns `{"schema":1,"release":null,"build_id":null,"protocol_min":1,"protocol_max":7,"capabilities":["drain_v1","checkout_identity_v1","project_fingerprint_v1","guarded_discard_v1","build_cache_v1","thread_pins_v1","thread_agents_v1"],"storage_schema":1}`. Tagged host packages report the full release version, including the preview number. Untagged builds report a null release. Packaged hosts also report their build ID.
 - `{"op":"build_cache_status"}` (advertised by `build_cache_v1`) returns stored totals `{"schema":1,"total_bytes":N,"idle_bytes":N,"thread_count":N,"active_count":N,"cap_bytes":N,"measuring":false}` without walking thread caches inside the request; background sizing skips symlinks inside thread caches and sets `"measuring":true` while sizing is in progress or any thread cache has not yet been measured.
 - `{"op":"clear_build_caches"}` (advertised by `build_cache_v1`) moves idle thread build caches aside synchronously for background deletion while skipping active threads, reports freed bytes from the stored sizes without walking caches inside the request, and returns `{"schema":1,"cleared_threads":N,"cleared_bytes":N,"skipped_active":N,"total_bytes":N,"idle_bytes":0,"thread_count":N,"active_count":N,"cap_bytes":N,"measuring":false}`.
 - `{"op":"drain_for_update"}` returns `{"draining":true,"active_runs":N}`. Running and approval-waiting threads count as active. New work returns `busy` while accepted work, Stop, approvals, reads and watches continue. Repeating the request is safe.
 - `{"op":"cancel_drain"}` returns `{"draining":false}` and wakes the checkout queue. Drain state is in memory and does not survive a host restart.
 - While draining, a retried request that would admit work also returns `busy`, even if an earlier attempt was already accepted; after the update the same request ID returns its saved result as usual, so a client retries after `busy` rather than treating it as a refusal of the original.
+
+## The plait command
+
+**Status: planned; needs agreement and independent review before code that
+depends on it merges.** Nothing in this section is built. It is the first of
+the host primitives in [The craft lane and the chore lane](CRAFT.md). A first
+independent review (GPT-6.2 Astra, high, via Codex) shaped this version.
+
+`plait` is a command-line client of the host socket. A person or a script uses
+it to do what the desktop does today, with the same operations, request IDs,
+and receipts. A run uses it to read. It adds no operation to the host and no
+authority beyond the socket's.
+
+### Packaging and finding the host
+
+- A new crate, `crates/plait-cli`, builds a binary from `plait-client` and
+  `plait-protocol`, with no GPUI dependency. The desktop crate's binary is
+  already named `plait`, so in the workspace the command's binary is
+  `plait-cli`; packages install it as `bin/plait`. *Needs agreement:* this,
+  or renaming the desktop's binary.
+- Every host package ships `bin/plait` beside `bin/plait-host`. On Linux, the
+  installer and the host's own update both link `~/.local/bin/plait` to the
+  same release as `~/.local/bin/plait-host`, and move both links together.
+  On the Mac, a palette command, **Install the plait command**, links it into
+  `~/.local/bin`; nothing is installed without that action (agreed
+  2026-12-06).
+- The socket is the first of: `--socket PATH`, `PLAIT_SOCKET`,
+  `$PLAIT_HOST_STORE/host.sock`, then the default store's `host.sock`. A path
+  from a flag or variable must be absolute. Every path gets the desktop's
+  ownership, mode, and peer-UID checks through one shared constructor in
+  `plait-client`.
+- It reaches only the host on its own machine. For another machine, run it
+  there, for example `ssh MACHINE plait threads`. There is no bridge mode.
+
+### Versions
+
+The command negotiates as the desktop does: it reads the host's protocol
+range from `host_info`. On a host without `host_info` it sends `status` with
+each protocol version it knows, highest first, and omits the version only on
+the last attempt, as the desktop does. Each command then has its own minimum:
+
+| Needs | Commands |
+| --- | --- |
+| Version 1 | `status`, `threads` for one checkout, `show`, `watch`, `send`, `stop`, `new` with a model |
+| Version 3 | `threads --all`, `send --queue`, `new --thinking` |
+| Version 4 | `new --harness`, `--mode` |
+| Probe | `automations` and `automation ...`: these operations take no protocol version; an `invalid_request` from `list_automations` means the host has none |
+
+A host below a command's minimum makes it exit with code 5, naming what is
+missing. At version 1, `submit` takes no approval field and the host uses
+`ask`.
+
+### Commands
+
+| Command | Host operations | Notes |
+| --- | --- | --- |
+| `plait status` | `host_info`, `status` | Release, protocol range, default model |
+| `plait threads [--checkout PATH] [--all]` | `list_threads` | Defaults to the checkout containing the working directory |
+| `plait show [THREAD]` | `watch` | Reads the first reply, then closes the connection |
+| `plait watch [THREAD]` | `watch` | Prints each snapshot until interrupted; `--json` only |
+| `plait new [--checkout PATH] [--harness ID] [--model PROVIDER/MODEL] [--mode ID] [--thinking LEVEL]` | `status`, `create_thread` | Never starts a run, as in the desktop |
+| `plait send THREAD [TEXT \| -] [--queue]` | `submit` | `-` reads the message from standard input |
+| `plait stop THREAD` | `stop` | |
+| `plait automations` | `list_automations` | |
+| `plait automation show ID` | `get_automation` | |
+| `plait automation run ID [--click-id ID]` | `run_automation_now` | |
+
+`new` resolves the default model before it sends, as the desktop does: from
+`status` for Pi; for Codex and Claude Code, the harness's first model in the
+`harnesses` catalog. The desktop's recent-model memory belongs to a device and
+is not used. It always sends the model it chose, so that a retry carries the same input even if the default changes
+in between.
+
+`send --queue` is the version 3 follow-up: it waits behind the run in that
+thread (see [Messages during a run](#messages-during-a-run)).
+
+Not in the first version, and each needs its own agreement before it is added:
+answering approvals, Git writes, provider keys and sign-in, command policy,
+Linear writes, creating or editing automations, and `send --wait`. Waiting for
+the result of one message needs the snapshot to name the request that started
+its turn, which it does not; without that, a wait could report a turn that
+another client started.
+
+### Approvals and modes
+
+A message from the command asks for `ask` approval, the same field the desktop
+sends. That field governs Pi's calls. Codex and Claude Code follow the
+thread's selected mode instead (see [Codex](#codex) and
+[Claude Code](#claude-code)), whatever the message asked for. In Codex
+`full_access` or Claude Code `bypass` the harness is asked not to prompt, but
+the harness decides: Plait shows any approval request it still sends. A receipt does not say which mode a run used, and a
+mode can change after a message is accepted, so the command does not claim one;
+`plait show` reports the thread's current mode.
+
+### Runs and the command
+
+Inside a run (when `PLAIT_RUN` is set), the first version of the command
+only reads: `status`, `threads`, `show`, `watch`, and `automations`. `new`,
+`send`, `stop`, and `automation run` exit with code 6 and say that a run cannot
+start or stop work yet.
+
+This is a rule of the command, not a security boundary. The host authenticates
+a user, not a program: any process running as the person, including a run, can
+connect to the socket and send what the desktop sends. So the host cannot say
+that a person, rather than a program, sent a message, and the run context
+never claims it. Letting runs start work in other threads, and labeling the
+work they start, is decided with [siblings](CRAFT.md#the-core) and the
+[thread graph](THREAD-GRAPH.md).
+
+### How a run knows it is in Plait
+
+Today every harness gets one block of text from the host at the start of a run,
+headed "Plait run context (host supplied)": the working directory, branch, base
+commit, the kind of checkout, and the rules for working in it. Claude Code gets
+it appended to its system prompt and `CLAUDE_AGENT_SDK_CLIENT_APP=plait` in
+its environment; Codex gets it as developer instructions and sees the client
+name `plait`; Pi gets it in its instructions. The block never says what Plait
+is or which thread the run is, and no variable reliably tells a script that it
+runs in Plait.
+
+Three additions, the same for every harness:
+
+**Words.** The block gains a short opening and a few facts:
+
+- One sentence on what Plait is: a host that runs agents for a person, who
+  reads the conversation in the Plait app, perhaps on another machine.
+- The thread ID, the machine's name, the harness, and the Plait release.
+- How calls are approved: for Pi, the run's approval, `ask` or `auto`; for
+  Codex and Claude Code, the thread's selected mode as the harness names it, with its
+  one-line description from the catalog. The block does not summarize what a
+  mode allows; each harness decides that.
+- For Pi, the command policy: `trusted` or `sandboxed`. Codex and Claude
+  Code commands follow their own modes, not this policy.
+- What started the run: `message` or `automation NAME`. This is which host
+  operation started it, not who is watching. For an automation, the block says
+  that no one may be watching, so finish without waiting on an answer and end
+  with a summary of what was done. Later starts, such as a chore run, are added
+  here.
+- How to ask the person: today, in the reply; once waits exist, with the
+  harness's own question tool.
+- When `plait` is on the run's `PATH`: one line saying so, and that
+  `plait --help` lists what it can do.
+
+The block stays under 2 KiB and states facts only. *Needs measurement:*
+whether facts that change from run to run, such as the base commit, should
+move out of the system prompt so a harness's prompt cache lasts the whole
+thread.
+
+**Environment.** These are set for each command a run executes, sandboxed or
+not:
+
+| Variable | Value |
+| --- | --- |
+| `PLAIT_RUN` | `1` |
+| `PLAIT_THREAD_ID` | The run's thread |
+| `PLAIT_SOCKET` | The host socket's path |
+| `PLAIT_STARTED_BY` | `message` or `automation` |
+| `PLAIT_RELEASE` | The host's release, or empty for an untagged build |
+
+They are a fixed list, added after every other source. Today only three host
+variables are removed from the login-shell environment a trusted command gets;
+the command's environment drops every `PLAIT_` variable from the login shell
+and from the host's own environment first, then adds these. The host's
+private variables, such as descriptor numbers, never reach a child.
+
+Per-thread values need a per-thread place to go. Pi's commands and Claude
+Code's processes are started per run, so the host sets them there. Codex may
+serve several threads from one app-server process, so its process environment
+cannot carry a thread ID. Agreed for the first version (2026-12-06): Codex commands get only the values every Codex thread shares:
+`PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears only
+in the words. A later version may find a per-thread route in Codex's
+thread parameters. Because every process the Codex app-server starts belongs to a
+run, `PLAIT_RUN` is still true for each of them.
+
+**The skill.** How to use the command is taught by a planned skill, not by
+the block. The block says only that the command exists.
+
+### Output
+
+By default the command prints short lines for a person. With `--json` it
+prints the host's reply line verbatim, `{"ok":true,"result":...}` or
+`{"ok":false,"error":...}`, one per line; `watch` prints the first reply and
+then each `{"event":"snapshot",...}` line as the host sends it.
+The exit code is the same either way. Messages for a person go to standard
+error.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | `internal` |
+| 2 | Usage error, `invalid_request`, or a message over the request limit |
+| 3 | `not_found` or `checkout_missing` |
+| 4 | `busy`, `conflict`, or `resource_exhausted` |
+| 5 | Host not reachable, not owned by this user, or older than the command needs |
+| 6 | `permission_denied`, or a command a run may not use |
+| 7 | Outcome unknown |
+| 8 | `model_unavailable` |
+
+### Unknown outcomes
+
+Once a request that changes something has been sent, any failure to read a
+whole, valid reply is code 7, never code 1. So are `internal` and any code the
+command does not know: the host can replace a reply that was too large with
+`internal` after the change was made. With code 7 the command prints
+what is needed to find out what happened:
+
+- `new` and `send`: the request ID and the exact command line to repeat it,
+  including the model `new` chose. Repeating it with `--request-id ID` returns
+  the original receipt. The command never retries with a fresh ID.
+- `automation run`: the click ID. Repeating with `--click-id ID` returns what
+  the host recorded for that click: its claim, `pending` while work is
+  outstanding, or its receipt. Whether the click joined a scheduled run is
+  known only from that reply.
+- A repeat cannot find the original when what it named is gone: a checkout
+  removed or replaced before a repeated `new`, or an automation deleted before
+  a repeated `automation run`. The host resolves those before it looks up the
+  request, so it returns an error, or for a replaced checkout possibly the
+  saved receipt. The command then says that the first attempt's outcome is
+  still unknown, keeps code 7, and does not guess from the thread list.
+- `stop`: the thread, and a suggestion to run `plait show THREAD`. Stop has no
+  request ID, and repeating it could stop a run that started after the first
+  Stop, so the command never repeats it.
+
+During a drain for an update, a repeated `new` or `send` returns `busy` (code
+4) even when the first attempt was accepted; repeat it after the update. A
+repeated `automation run` may return its saved receipt instead.
+
+The command checks a message's size before sending it, so a message too large
+for the 64 KiB request limit fails with code 2 and is never sent.
+
+### Authority
+
+The socket is owner-only and checks the peer's user ID. Any process running as
+the person can already connect to it, so this command gives an agent nothing
+it could not do with a few lines of code. Under the Trusted command policy an
+agent already acts with the person's authority. When a Pi command runs in the
+macOS sandbox, the sandbox denies the connection; the command exits with code
+5 and says that Plait cannot be reached from the sandbox. Codex's and Claude
+Code's own sandboxes are theirs, and the command makes no claim about them.
+
+### Speed
+
+On a running host with 100 threads, `plait status` and `plait threads` finish
+within 50 ms of starting, measured from process start to exit. The command
+does no work at startup beyond reading its arguments and environment.
+
+### Tests
+
+- Argument parsing, including `-` for standard input and the size check.
+- The mapping from each host error code to its exit code.
+- A reply lost or malformed after sending gives code 7 and the repeat line;
+  repeating returns the original receipt, against a test host.
+- Version negotiation: a host without `host_info`, a host below a command's
+  minimum, and a host without automations.
+- Inside a run of each harness, Codex included, `new`, `send`, `stop`, and
+  `automation run` exit with code 6.
+- For each harness, a command a run executes sees exactly the listed
+  `PLAIT_` variables, a login-shell `PLAIT_` value never reaches it, and the
+  run context block stays under 2 KiB.

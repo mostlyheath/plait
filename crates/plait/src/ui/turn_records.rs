@@ -231,7 +231,10 @@ impl Plait {
         for (index, row) in self.workspace.live_layout.rows.iter().enumerate() {
             let slot = match row {
                 plait_client::folding::DisplayRow::Slot(slot) => Some(*slot),
-                plait_client::folding::DisplayRow::FoldedTurn { closing_slot, .. } => *closing_slot,
+                plait_client::folding::DisplayRow::Agent { closing_slot, .. }
+                | plait_client::folding::DisplayRow::FoldedTurn { closing_slot, .. } => {
+                    *closing_slot
+                }
             };
             if let Some(key) = slot
                 .and_then(|slot| transcript::resolve(snapshot, slot))
@@ -251,7 +254,10 @@ impl Plait {
         for (index, row) in self.workspace.live_layout.rows.iter().enumerate() {
             let slot = match row {
                 plait_client::folding::DisplayRow::Slot(slot) => Some(*slot),
-                plait_client::folding::DisplayRow::FoldedTurn { closing_slot, .. } => *closing_slot,
+                plait_client::folding::DisplayRow::Agent { closing_slot, .. }
+                | plait_client::folding::DisplayRow::FoldedTurn { closing_slot, .. } => {
+                    *closing_slot
+                }
             };
             if let Some(key) = slot
                 .and_then(|slot| transcript::resolve(snapshot, slot))
@@ -514,6 +520,9 @@ impl Plait {
             .then(|| self.host.thread.snapshot.as_ref().map(|s| s.status))
             .flatten();
         let (glyph, word, tint) = closing_state(line, live);
+        let agents = self
+            .current_agent_run()
+            .filter(|run| latest && self.agent_words(run).is_none());
         let counts = self.preferences.value.shown().counts_and_hints;
         let steps = line
             .steps
@@ -564,16 +573,31 @@ impl Plait {
                     .gap(px(4.))
                     .flex_shrink_0()
                     .child(div().text_color(rgb(tint)).child(glyph))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if word == "Finished" {
+                    .when_some(agents, |el, run| {
+                        el.child(self.agent_list_control(
+                            "turn-agents",
+                            run,
+                            word,
+                            if word == "Finished" {
                                 colors().strong
                             } else {
                                 tint
-                            }))
-                            .child(word),
-                    ),
+                            },
+                            cx,
+                        ))
+                    })
+                    .when(agents.is_none(), |el| {
+                        el.child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(if word == "Finished" {
+                                    colors().strong
+                                } else {
+                                    tint
+                                }))
+                                .child(word),
+                        )
+                    }),
             )
             .when_some(ending, |el, note| {
                 el.child(

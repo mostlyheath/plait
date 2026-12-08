@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 pub mod agent;
+pub mod agents;
 pub mod automations;
 pub mod build_cache;
 pub mod checkout_queue;
@@ -138,6 +139,8 @@ impl ThreadStatus {
 #[serde(deny_unknown_fields)]
 pub struct ThreadSummary {
     #[serde(default)]
+    pub agents: Option<agents::ThreadAgents>,
+    #[serde(default)]
     pub checkout_queue: Option<checkout_queue::Summary>,
     pub id: String,
     pub checkout: PathBuf,
@@ -154,6 +157,10 @@ pub struct ThreadSummary {
     #[serde(default)]
     pub archived: Option<bool>,
     #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub pinned_at: Option<u64>,
+    #[serde(default)]
     pub pending_approval: Option<bool>,
     /// Version 4 only.
     #[serde(default)]
@@ -163,6 +170,7 @@ pub struct ThreadSummary {
 impl From<&Snapshot> for ThreadSummary {
     fn from(snapshot: &Snapshot) -> Self {
         Self {
+            agents: None,
             checkout_queue: None,
             id: snapshot.id.clone(),
             checkout: snapshot.checkout.clone(),
@@ -172,6 +180,8 @@ impl From<&Snapshot> for ThreadSummary {
             created_at: snapshot.created_at,
             updated_at: snapshot.updated_at,
             archived: snapshot.archived,
+            pinned: snapshot.pinned,
+            pinned_at: snapshot.pinned_at,
             // A version 1 or 2 snapshot says nothing about version 3 summaries.
             pending_approval: snapshot
                 .title
@@ -185,6 +195,10 @@ impl From<&Snapshot> for ThreadSummary {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub agents: Vec<agents::Agent>,
+    #[serde(default)]
+    pub agents_truncated: bool,
     pub id: String,
     pub checkout: PathBuf,
     pub model: ModelChoice,
@@ -208,6 +222,10 @@ pub struct Snapshot {
     pub updated_at: Option<u64>,
     #[serde(default)]
     pub archived: Option<bool>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub pinned_at: Option<u64>,
     #[serde(default)]
     pub thinking_level: Option<ThinkingLevel>,
     /// Inputs waiting behind the active run, oldest first.
@@ -409,6 +427,15 @@ pub struct HostError {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
+    ThreadAgents {
+        thread_id: String,
+        #[serde(flatten)]
+        query: agents::AgentList,
+    },
+    ThreadAgent {
+        thread_id: String,
+        agent_id: String,
+    },
     ImagePut {
         protocol_version: u32,
         thread_id: String,
@@ -517,6 +544,8 @@ pub enum Request {
     /// Threads across checkouts, most recently active first.
     #[serde(rename = "list_threads")]
     ListThreadsPage {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pinned_only: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         checkout: Option<PathBuf>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -551,6 +580,10 @@ pub enum Request {
         thread_id: String,
         title: String,
         protocol_version: u32,
+    },
+    PinThread {
+        thread_id: String,
+        pinned: bool,
     },
     ArchiveThread {
         thread_id: String,
@@ -598,6 +631,57 @@ pub enum Request {
 }
 
 impl Request {
+    /// Older clients parse strict replies. Ask for pin fields only on a capable host.
+    pub fn with_pin_fields(&self, supported: bool) -> impl Serialize + '_ {
+        self.with_thread_fields(supported, false)
+    }
+
+    pub fn with_thread_fields(&self, pins: bool, agents: bool) -> impl Serialize + '_ {
+        #[derive(Serialize)]
+        struct Fields<'a> {
+            #[serde(flatten)]
+            request: &'a Request,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            include_pins: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            include_agents: bool,
+        }
+        let accepts_pins = matches!(
+            self,
+            Self::Watch {
+                protocol_version: Some(3..),
+                ..
+            } | Self::WatchThreads { .. }
+                | Self::ListThreadsPage { .. }
+                | Self::ListThreadsQueue { .. }
+                | Self::WatchThreadsQueue { .. }
+                | Self::ArchiveThread { .. }
+                | Self::RenameThread { .. }
+        );
+        let accepts_agents = matches!(
+            self,
+            Self::Watch {
+                protocol_version: Some(3..),
+                ..
+            } | Self::WatchThreads {
+                protocol_version: 3..,
+                ..
+            } | Self::ListThreadsPage {
+                protocol_version: 3..,
+                ..
+            } | Self::History {
+                protocol_version: 3..,
+                ..
+            } | Self::ListThreadsQueue { .. }
+                | Self::WatchThreadsQueue { .. }
+        );
+        Fields {
+            request: self,
+            include_pins: pins && accepts_pins,
+            include_agents: agents && accepts_agents,
+        }
+    }
+
     pub fn turn_records(
         thread_id: String,
         before: Option<String>,
@@ -685,10 +769,22 @@ impl Request {
         archived: bool,
     ) -> Self {
         Self::ListThreadsPage {
+            pinned_only: false,
             checkout,
             limit,
             cursor,
             archived,
+            protocol_version: 3,
+        }
+    }
+
+    pub fn older_pins_page(limit: u32, cursor: String) -> Self {
+        Self::ListThreadsPage {
+            pinned_only: true,
+            checkout: None,
+            limit: Some(limit),
+            cursor: Some(cursor),
+            archived: false,
             protocol_version: 3,
         }
     }
@@ -953,6 +1049,133 @@ pub struct SubmitReply {
 mod wire_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn agent_opt_in_preserves_legacy_bytes_and_composes_with_pins() {
+        let thread_id = || "t".to_owned();
+        for (request, legacy, pins_allowed) in [
+            (
+                Request::Watch {
+                    thread_id: thread_id(),
+                    protocol_version: Some(3),
+                },
+                r#"{"op":"watch","thread_id":"t","protocol_version":3}"#,
+                true,
+            ),
+            (
+                Request::list_threads_page(None, None, None, false),
+                r#"{"op":"list_threads","protocol_version":3}"#,
+                true,
+            ),
+            (
+                Request::WatchThreads {
+                    archived: false,
+                    protocol_version: 3,
+                },
+                r#"{"op":"watch_threads","protocol_version":3}"#,
+                true,
+            ),
+            (
+                Request::ListThreadsQueue {
+                    archived: false,
+                    limit: 50,
+                    cursor: None,
+                },
+                r#"{"op":"list_threads_queue","archived":false,"limit":50}"#,
+                true,
+            ),
+            (
+                Request::WatchThreadsQueue { archived: false },
+                r#"{"op":"watch_threads_queue","archived":false}"#,
+                true,
+            ),
+            (
+                Request::history(thread_id(), None, None),
+                r#"{"op":"history","thread_id":"t","protocol_version":3}"#,
+                false,
+            ),
+        ] {
+            for pins in [false, true] {
+                let mut expected = legacy.strip_suffix('}').unwrap().to_owned();
+                if pins && pins_allowed {
+                    expected.push_str(r#","include_pins":true"#);
+                }
+                assert_eq!(
+                    serde_json::to_vec(&request.with_thread_fields(pins, false)).unwrap(),
+                    format!("{expected}}}").as_bytes()
+                );
+                assert_eq!(
+                    serde_json::to_vec(&request.with_thread_fields(pins, true)).unwrap(),
+                    format!(r#"{expected},"include_agents":true}}"#).as_bytes()
+                );
+            }
+        }
+        for request in [
+            Request::Watch {
+                thread_id: thread_id(),
+                protocol_version: None,
+            },
+            Request::Watch {
+                thread_id: thread_id(),
+                protocol_version: Some(2),
+            },
+            Request::ListThreads {
+                checkout: "/repo".into(),
+                identity: None,
+            },
+            Request::WatchThreads {
+                archived: false,
+                protocol_version: 2,
+            },
+            Request::History {
+                thread_id: thread_id(),
+                protocol_version: 2,
+                limit: None,
+                before: None,
+            },
+            Request::rename_thread(thread_id(), "title".into()),
+            Request::archive_thread(thread_id(), true),
+            Request::history_text(thread_id(), "ref".into(), 10),
+        ] {
+            assert_eq!(
+                serde_json::to_vec(&request.with_thread_fields(false, true)).unwrap(),
+                serde_json::to_vec(&request).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn pins_are_versionless_and_old_summaries_default_to_unpinned() {
+        let request = Request::PinThread {
+            thread_id: "t".into(),
+            pinned: true,
+        };
+        assert_eq!(
+            serde_json::to_value(request.with_pin_fields(true)).unwrap(),
+            json!({"op":"pin_thread","thread_id":"t","pinned":true})
+        );
+        let list = Request::list_threads_page(None, None, None, false);
+        assert_eq!(
+            serde_json::to_value(list.with_pin_fields(true)).unwrap(),
+            json!({"op":"list_threads","protocol_version":3,"include_pins":true})
+        );
+        assert_eq!(
+            serde_json::to_value(list.with_pin_fields(false)).unwrap(),
+            serde_json::to_value(&list).unwrap()
+        );
+        let mut wire = json!({"id":"t","checkout":"/repo","model":{"provider":"p","model_id":"m"},"status":"idle"});
+        let old: ThreadSummary = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!old.pinned && old.pinned_at.is_none());
+        wire["pinned"] = json!(true);
+        wire["pinned_at"] = json!(123);
+        let summary: ThreadSummary =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert!(summary.pinned);
+        assert_eq!(summary.pinned_at, Some(123));
+        wire.as_object_mut().unwrap().extend(json!({"messages":[],"tools":[],"live_text":"","pending_approval":null,"error":null,"truncated":false}).as_object().unwrap().clone());
+        let reply: ThreadReply = serde_json::from_value(json!({"thread":wire})).unwrap();
+        assert_eq!(ThreadSummary::from(&reply.thread), summary);
+    }
 
     #[test]
     fn existing_request_and_reply_fixtures_keep_their_wire_shape() {

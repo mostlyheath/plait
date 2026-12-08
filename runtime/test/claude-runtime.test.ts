@@ -10,6 +10,11 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxProvider } from '@earendil-works/pi-ai/providers/faux';
+import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { InteractiveApproval } from '../src/approval.ts';
+import { ExternalEntries } from '../src/external/entries.ts';
+import { ClaudeRun } from '../src/claude/run.ts';
+import type { QueryFunction } from '../src/claude/sdk.ts';
 import { ClaudeHarness } from '../src/claude/harness.ts';
 import { CodexHarness } from '../src/harness.ts';
 import type { ClaudeDependencies } from '../src/claude/harness.ts';
@@ -181,6 +186,39 @@ test('an Ask turn shows its approval, finishes, stores its transcript, and reads
   assert.deepEqual(reread.result.items, history.result.items);
   assert.equal(await again.starts(), started, 'reading history starts no Claude Code');
 });
+
+for (const outcome of ['completion', 'failure', 'abort'] as const) {
+  test(`ClaudeRun closes its live agents on ${outcome}`, async t => {
+    const entries = new ExternalEntries(':memory:');
+    t.after(() => entries.close());
+    const stop = new AbortController();
+    const snapshot: Snapshot = { id: 'thread', checkout: '/work', model: { provider: 'claude', model_id: 'default' },
+      status: 'running', messages: [], live_text: '', tools: [], pending_approval: null, error: null, truncated: false };
+    let liveState: string | undefined;
+    const query = (({ prompt }: Parameters<QueryFunction>[0]) => ({
+      initializationResult: async () => ({}), close() {}, interrupt: async () => ({}),
+      async *[Symbol.asyncIterator]() {
+        const sent = await (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next();
+        yield { type: 'system', subtype: 'task_started', task_id: 'child', task_type: 'local_agent', description: 'Inspect' };
+        liveState = run.agents?.list().agents[0]?.state;
+        if (outcome === 'abort') stop.abort();
+        yield { type: 'result', subtype: outcome === 'completion' ? 'success' : 'error_during_execution', user_message_uuid: sent.value.uuid };
+      },
+    })) as unknown as QueryFunction;
+    const run = new ClaudeRun({
+      snapshot, entries, approvals: new InteractiveApproval(snapshot, () => {}), signal: stop.signal, dirty: undefined,
+      launch: { sdk: { query }, env: {}, install: { state: 'ready', path: 'fake', version: '2.1.326', message: 'ready' } },
+      model: 'default', mode: 'ask', level: undefined, inputs: () => [],
+      place() {}, persist() {}, publish() {}, changed() {}, initialized() {}, opened() {},
+    });
+    const done = run.run('r1', 'Investigate');
+    if (outcome === 'failure') await assert.rejects(done, /Claude Code ended the turn with an error/);
+    else await done;
+    assert.equal(liveState, 'running');
+    const [child] = run.agents!.list().agents;
+    assert.deepEqual([child.run, child.state, child.ended_at], ['request-r1', 'unknown', null]);
+  });
+}
 
 test('Auto, the default, never asks; a second run resumes the same Claude session', async t => {
   const h = await host(t);

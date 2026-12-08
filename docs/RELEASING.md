@@ -14,7 +14,7 @@ the selected preview or final release. Nobody tags by hand.
    runtime half that run side by side) and the Linux check. For runtime or
    runtime-packaging changes, Linux also copies the runtime and dependencies
    into a temporary install layout. It runs the host read and restart tests
-   against that copy using the same fixture rewrite as the installer test.
+   and the thread agents tests against that copy using the same fixture rewrite as the installer test.
    A prose-only request skips the macOS check. The request can merge when both
    pass. It need not be up to date with `main`. A change that writes a
    person's files, or a file an older build reads, is also read by someone who
@@ -28,15 +28,16 @@ the selected preview or final release. Nobody tags by hand.
    A failure there is fixed with another pull request before the next
    release. Even a prose-only push can replace a pending code check, so it checks
    the combined tree. Nothing is built for release and nothing is published.
-4. **Collect the release notes.** A pull request with a change people will
-   notice adds a note to [`changes/`](../changes/README.md). Before a release,
-   open a release-prep pull request that finds the next tag with
-   `python3 scripts/release_plan.py main` and runs
-   `python3 scripts/changelog.py collect <tag>`. That moves the notes into a
-   new section of [CHANGELOG.md](../CHANGELOG.md). Read the section as a
-   person updating would, edit it if needed, and merge it. If more notes land
-   before dispatch, fold them into that section and remove the collected note
-   files in a follow-up pull request. Outstanding notes block publication.
+4. **Release notes.** A pull request with a change people will notice adds a
+   note to [`changes/`](../changes/README.md); the pull request's check
+   validates it. There is no release-prep step: a release publishes the notes
+   added since the previous release's tag, read from `main` as it stands. To
+   preview them, run
+   `python3 scripts/changelog.py notes <next tag> <previous tag>` with the tags
+   `python3 scripts/release_plan.py main` prints. To change a note before the
+   release, edit or delete it in a pull request. A preview with no new notes is
+   refused before anything is built. Releases up to v0.1.0-preview.92 kept
+   their notes in [CHANGELOG.md](../CHANGELOG.md), which is no longer updated.
 5. **Release, when ready.** Run the **macOS build** workflow on `main` with
    **Build main and publish the next preview** checked, or:
 
@@ -66,20 +67,21 @@ that never reach an installed app.
 
 ## Publishing v0.1.0
 
-In the release-prep pull request, run `python3 scripts/release_plan.py main --final`
-and `python3 scripts/changelog.py collect v0.1.0`. Review the collected section
-and merge it. Once the latest **macOS build** push check on that exact main
-commit succeeds, select **Build main and publish the final Cargo version** or run
+Check the notes with `python3 scripts/release_plan.py main --final` and
+`python3 scripts/changelog.py notes v0.1.0 <previous tag>`. Once the latest
+**macOS build** push check on that exact main commit succeeds, select **Build
+main and publish the final Cargo version** or run
 
 ```sh
 gh workflow run "macOS build" --ref main -f final=true
 ```
 
-The final can promote the last preview even when only release notes changed.
-Publication requires the matching changelog section, no outstanding notes,
-and an unused final tag. The Linux check runs only on pull requests, so it gated
-every change on that commit before it merged; the final needs no separate Linux gate. GitHub publishes a regular release with the same
-signed update manifests. Preview users are offered the final on their next
+The final can promote the last preview with no new code or notes; its notes
+then say it is that preview, as the release. Publication requires valid notes
+and an unused final tag. The Linux headless check gates pull requests and
+runs again on pushes to `main`. The final release workflow checks the macOS
+build result. GitHub publishes a regular release with the same signed update
+manifests. Preview users are offered the final on their next
 update check. Bump the Cargo version before planning another preview.
 
 ## Preview numbers

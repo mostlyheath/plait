@@ -105,15 +105,6 @@ fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Project settings keeps its ruled sections.
-pub(super) fn section(title: &'static str) -> Div {
-    card_section(title)
-        .gap_3()
-        .pt_4()
-        .border_t_1()
-        .border_color(rgb(colors().border))
-}
-
 /// A section heading and its optional note precede the cards.
 pub(super) fn card_section(title: &'static str) -> Div {
     column().flex_shrink_0().gap(px(6.)).child(
@@ -240,19 +231,7 @@ pub(super) fn settings_menu_open(open: Option<&str>) -> bool {
     open.is_some_and(|owner| owner.starts_with("settings:"))
 }
 
-/// A setting: what it is and what it means on the left, its control on the right.
-pub(super) fn setting(
-    label: &'static str,
-    detail: impl Into<SharedString>,
-    control: impl IntoElement,
-) -> Div {
-    let name = div()
-        .text_size(px(TYPE_CONTROL_SIZE))
-        .text_color(rgb(colors().muted))
-        .child(label);
-    setting_row(name, setting_help().child(detail.into()), control, 4.).items_start()
-}
-
+/// A setting inside a card: name and one-line help on the left, control on the right.
 pub(super) fn card_setting(
     label: &'static str,
     detail: impl Into<SharedString>,
@@ -264,17 +243,6 @@ pub(super) fn card_setting(
         .truncate()
         .child(a11y_text("help", detail.clone()))
         .tooltip(move |_, cx| cx.new(|_| TextTooltip(detail.to_string())).into());
-    setting_row(setting_name(label), help, control, 1.)
-}
-
-fn setting_help() -> Div {
-    div()
-        .text_size(px(TYPE_META_SIZE))
-        .line_height(px(TYPE_META_LINE))
-        .text_color(rgb(colors().subtle))
-}
-
-fn setting_row(name: Div, help: impl IntoElement, control: impl IntoElement, gap: f32) -> Div {
     row()
         .justify_between()
         .gap_4()
@@ -282,11 +250,18 @@ fn setting_row(name: Div, help: impl IntoElement, control: impl IntoElement, gap
             column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(gap))
-                .child(name)
+                .gap(px(1.))
+                .child(setting_name(label))
                 .child(help),
         )
         .child(control)
+}
+
+fn setting_help() -> Div {
+    div()
+        .text_size(px(TYPE_META_SIZE))
+        .line_height(px(TYPE_META_LINE))
+        .text_color(rgb(colors().subtle))
 }
 
 /// A state in words beside its dot, so the color is never the only signal.

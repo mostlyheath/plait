@@ -151,7 +151,8 @@ class Ships(unittest.TestCase):
             "scripts/test_release_plan.py", "scripts/release_plan.py", "scripts/check.sh",
             "scripts/release_reuse.py", "scripts/test_release_reuse.py",
             "scripts/check-installed-changes.sh", "scripts/installed-layout-check.mjs",
-            "scripts/installed-fixture.mjs",
+            "scripts/installed-fixture.mjs", "crates/plait-client/tests/preview_83.rs",
+            "tests/fixtures/preview-83/host.tar.gz",
         ]))
 
     def test_code_and_what_packaging_reads_do(self):

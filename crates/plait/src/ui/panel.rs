@@ -13,7 +13,7 @@ impl Plait {
             Some(PanelKind::Changes) => Workspace::Changes,
             Some(PanelKind::History) => Workspace::History,
             Some(PanelKind::Files) => Workspace::Files,
-            None => self.workspace.tab,
+            Some(PanelKind::Agents) | None => self.workspace.tab,
         }
     }
 
@@ -55,21 +55,20 @@ impl Plait {
             Some(PanelKind::Changes) => PaneKind::Changes,
             Some(PanelKind::Files) => PaneKind::Files,
             Some(PanelKind::History) => PaneKind::History,
+            Some(PanelKind::Agents) => PaneKind::Agents,
             None => PaneKind::Thread,
         }
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = match self.tabs.model.panel() {
-            Some(p) if !p.open => match p.kind {
-                PanelKind::Changes => Workspace::Changes,
-                PanelKind::Files => Workspace::Files,
-                PanelKind::History => Workspace::History,
-            },
-            None => Workspace::Changes,
-            _ => Workspace::Conversation,
+            Some(p) if !p.open && (p.kind != PanelKind::Agents || self.has_agents_target()) => {
+                Some(p.kind)
+            }
+            Some(p) if p.open => None,
+            _ => Some(PanelKind::Changes),
         };
-        self.show_tab(target, window, cx);
+        self.show_panel(target, window, cx);
     }
 
     pub(super) fn fill_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,7 +81,7 @@ impl Plait {
         }
         if self.panel_fills() {
             let kind = self.panel_focus_kind();
-            let focus = self.panel_focus[kind as usize].clone();
+            let focus = self.panel_entry_focus().clone();
             if !focus.contains_focused(window, cx) {
                 self.leave_conversation_focus(window, cx);
                 self.panels.focused = Some(kind);
@@ -108,26 +107,35 @@ impl Plait {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(colors().border));
-        for (id, title, view, k) in [
+        for (id, title, panel, k) in [
             (
                 "panel-changes",
                 n.map_or_else(|| "Changes".into(), |n| format!("Changes {n}")),
-                Workspace::Changes,
+                PanelKind::Changes,
                 PaneKind::Changes,
             ),
             (
                 "panel-files",
                 "Files".into(),
-                Workspace::Files,
+                PanelKind::Files,
                 PaneKind::Files,
             ),
             (
                 "panel-history",
                 "History".into(),
-                Workspace::History,
+                PanelKind::History,
                 PaneKind::History,
             ),
+            (
+                "panel-agents",
+                "Agents".into(),
+                PanelKind::Agents,
+                PaneKind::Agents,
+            ),
         ] {
+            if k == PaneKind::Agents && kind != k && !self.has_agents_target() {
+                continue;
+            }
             tabs = tabs.child(
                 toned_button(
                     id,
@@ -142,10 +150,11 @@ impl Plait {
                 .aria_selected(k == kind)
                 .rounded(px(6.))
                 .h(px(26.))
-                .on_activate(cx, move |this, w, cx| this.show_tab(view, w, cx)),
+                .on_activate(cx, move |this, w, cx| this.show_panel(Some(panel), w, cx)),
             );
         }
         let body = match kind {
+            PaneKind::Agents => self.agents_panel(cx),
             PaneKind::History if self.plain_folder_open() => {
                 empty("Not a Git repository", super::PLAIN_FOLDER).into_any_element()
             }
@@ -302,6 +311,7 @@ impl Plait {
             PaneKind::Changes,
             PaneKind::History,
             PaneKind::Files,
+            PaneKind::Agents,
         ]) {
             cx.on_focus_out(handle, window, move |this, _, _, cx| {
                 if this.panels.focused == Some(kind) {
@@ -419,7 +429,7 @@ impl Plait {
         if handle.contains_focused(window, cx) && !self.panel_fills() {
             window.focus(&self.focus, cx);
         } else {
-            window.focus(handle, cx);
+            window.focus(self.panel_entry_focus(), cx);
         }
         cx.notify();
     }

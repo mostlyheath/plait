@@ -9,6 +9,7 @@ import { appendFileSync, writeFileSync, readFileSync } from 'node:fs';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ToolState } from '../src/tools.ts';
 import { RunAuthorization } from '../src/authorization.ts';
 import { serve } from '../src/stdio.ts';
@@ -184,6 +185,18 @@ class FixtureRuntime extends Runtime {
   }
 }
 const runtime = new FixtureRuntime(process.argv[2], models, new Set(['faux']));
+if (mode === 'thread-agents') {
+  const { ClaudeHarness } = await import('../src/claude/harness.ts');
+  // The installed-layout check runs a copy of this file from outside runtime/test, so the
+  // support folder is the one the test host names, when it names one.
+  const support = process.env.PLAIT_RUNNER_TEST_SUPPORT;
+  const { DEV_SDK, FAKE_CLAUDE, fakeEnv }: typeof import('./support/fake-claude-env.ts') = await import(
+    support ? pathToFileURL(join(support, 'fake-claude-env.ts')).href : './support/fake-claude-env.ts');
+  runtime.claude = new ClaudeHarness(runtime.store, {
+    sdk: DEV_SDK, cwd: runtime.directory, environment: async () => fakeEnv({ FAKE_CLAUDE_SCENARIO: mode }),
+    find: async () => ({ state: 'ready', path: FAKE_CLAUDE, version: '2.1.326', message: 'ready' }),
+  });
+}
 // Short backoff and a small turn limit keep these scenarios fast; the policies are the production ones.
 if (mode?.startsWith('v3-retry')) runtime.retry = { enabled: true, maxRetries: 2, baseDelayMs: mode === 'v3-retry-slow' ? 20000 : 40 };
 if (mode === 'v3-turns') runtime.maxTurns = 2;

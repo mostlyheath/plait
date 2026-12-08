@@ -209,6 +209,16 @@ impl Preferences {
     }
 }
 
+pub(crate) fn latest_agent_counts(
+    previous: Option<crate::host::agents::ThreadAgents>,
+    incoming: Option<crate::host::agents::ThreadAgents>,
+) -> Option<crate::host::agents::ThreadAgents> {
+    [previous, incoming]
+        .into_iter()
+        .flatten()
+        .max_by_key(|a| a.revision)
+}
+
 /// Overlay a bounded live listing on older loaded history. The protocol has
 /// no delete operation, so leaving its newest-200 window is not deletion.
 /// Validate the whole frame before mutating and ignore older pagination races.
@@ -239,9 +249,14 @@ pub fn merge_threads(
             );
         }
     }
-    for next in incoming {
+    for mut next in incoming {
         if let Some(old) = threads.iter_mut().find(|old| old.id == next.id) {
+            // Agent revisions advance independently of thread activity. Write replies
+            // carry no counts, and a list watch can race an already loaded page.
+            let counts = latest_agent_counts(old.agents, next.agents);
+            old.agents = counts;
             if next.updated_at >= old.updated_at {
+                next.agents = counts;
                 *old = next;
             }
         } else {
@@ -555,6 +570,43 @@ pub fn card_order<'a>(
     (priority, Reverse(thread.updated_at), thread.id.as_str())
 }
 
+/// The two sections of a sidebar project, including its copies on other machines.
+pub struct ProjectCards<T> {
+    pub pins: Vec<T>,
+    pub others: Vec<T>,
+}
+
+impl<T> ProjectCards<T> {
+    pub fn visible(&self, open: bool) -> (&[T], &[T]) {
+        (&self.pins, if open { &self.others } else { &[] })
+    }
+
+    pub fn folded_count(&self, open: bool) -> Option<usize> {
+        (!open && !self.others.is_empty()).then_some(self.others.len())
+    }
+}
+
+pub fn project_cards<'a, T>(
+    rows: impl Iterator<Item = (T, &'a ThreadSummary, &'a BTreeSet<String>, usize)>,
+) -> ProjectCards<T> {
+    let mut pins = Vec::new();
+    let mut others = Vec::new();
+    for (row, thread, unread, machine) in rows {
+        if thread.pinned {
+            pins.push(((thread.pinned_at, machine, thread.id.as_str()), row));
+        } else {
+            let (priority, updated, id) = card_order(thread, unread);
+            others.push(((priority, updated, machine, id), row));
+        }
+    }
+    pins.sort_unstable_by_key(|(key, _)| *key);
+    others.sort_unstable_by_key(|(key, _)| *key);
+    ProjectCards {
+        pins: pins.into_iter().map(|(_, row)| row).collect(),
+        others: others.into_iter().map(|(_, row)| row).collect(),
+    }
+}
+
 /// Sort one project's cards, including the order used by sidebar shortcuts.
 pub fn sort_cards(indices: &mut [usize], threads: &[ThreadSummary], unread: &BTreeSet<String>) {
     indices.sort_unstable_by_key(|&index| card_order(&threads[index], unread));
@@ -785,6 +837,33 @@ mod tests {
             created_at: Some(1),
             updated_at: Some(updated),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pins_keep_their_order_across_activity_and_folds() {
+        use ThreadStatus::*;
+        let unread = BTreeSet::new();
+        let mut threads = [
+            thread("second", "/p", AwaitingApproval, 100),
+            thread("other", "/p", Idle, 90),
+            thread("first", "/p", Idle, 10),
+            thread("urgent", "/p", AwaitingApproval, 1),
+        ];
+        for (i, time) in [(0, 20), (2, 10)] {
+            threads[i].pinned = true;
+            threads[i].pinned_at = Some(time);
+        }
+        for updated in [100, 1] {
+            threads[0].updated_at = Some(updated);
+            let cards = project_cards(threads.iter().map(|t| (t.id.as_str(), t, &unread, 0)));
+            assert_eq!(
+                cards.visible(true),
+                (&["first", "second"][..], &["urgent", "other"][..])
+            );
+            assert_eq!(cards.visible(false), (&["first", "second"][..], &[][..]));
+            assert_eq!(cards.folded_count(false), Some(2));
+            assert_eq!(cards.folded_count(true), None);
         }
     }
 

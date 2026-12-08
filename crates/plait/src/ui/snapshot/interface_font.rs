@@ -221,6 +221,11 @@ fn interface_font_switches_and_loads_older_preferences_as_plex() {
             assert_eq!(plait.preferences.value.interface_font, InterfaceFont::Plex);
         });
 
+        harness.draw();
+        let title = harness
+            .window
+            .update(&mut harness.cx, |p, _, cx| p.cached_card_title(THREAD, cx))
+            .unwrap();
         assert_prose_controls_use(&mut harness, PLEX_UI_FONT);
         show_appearance(&mut harness);
         #[cfg(debug_assertions)]
@@ -253,6 +258,14 @@ fn interface_font_switches_and_loads_older_preferences_as_plex() {
             frame.assert_no_duplicates(&format!("interface-font-system-{suffix}"));
         }
         harness.draw();
+
+        harness.update(|p, _, cx| {
+            assert_ne!(
+                p.cached_card_title(THREAD, cx),
+                title,
+                "refresh the cached sidebar title"
+            );
+        });
 
         // Switch back to Plex Sans for the next window size.
         harness.update(|plait, _, cx| {

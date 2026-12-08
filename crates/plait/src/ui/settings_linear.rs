@@ -419,18 +419,18 @@ impl Plait {
 
     /// Project settings → Linear: which team's issues this project shows.
     pub(super) fn project_linear_settings(&self, cx: &mut Context<Self>) -> Div {
-        let section = settings::section("Linear");
+        let section = settings::card_section("Linear");
         let connected = self.host.connection.connected;
         match &self.linear.account.auth {
             Auth::OlderHost => {
-                return section.child(tag(
+                return section.child(settings::card([tag(
                     "project-linear-older-host",
                     "Linear needs a newer host.",
                     colors().muted,
-                ));
+                )]));
             }
             Auth::Loading => {
-                return section.child(tag(
+                return section.child(settings::card([tag(
                     "project-linear-loading",
                     if connected {
                         "Checking Linear sign-in…"
@@ -438,21 +438,15 @@ impl Plait {
                         "Connect to the host to link this project to Linear."
                     },
                     colors().muted,
-                ));
+                )]));
             }
             Auth::SignedOut | Auth::KeyRejected => {
-                return section
-                    .child(tag(
-                        "project-linear-signed-out",
-                        "Sign in to Linear to show a team's issues for this project.",
-                        colors().muted,
-                    ))
-                    .child(
-                        button("project-linear-open-account", "Linear settings…")
-                            .on_activate(cx, |this, window, cx| {
-                                this.open_linear_account(window, cx)
-                            }),
-                    );
+                return section.child(settings::card([settings::card_setting(
+                    "Linear team",
+                    "Sign in to Linear to show a team's issues for this project.",
+                    button("project-linear-open-account", "Linear settings…")
+                        .on_activate(cx, |this, window, cx| this.open_linear_account(window, cx)),
+                )]));
             }
             Auth::SignedIn { .. } => {}
         }
@@ -535,63 +529,78 @@ impl Plait {
             TeamPending::Refreshing => Some("Refreshing teams…"),
             TeamPending::None => None,
         };
-        section
-            .child(tag("project-linear-current", current, colors().text))
-            .when(
-                team.teams.as_ref().is_some_and(|t| t.teams.is_empty()),
-                |el| {
-                    el.child(tag(
-                        "project-linear-no-teams",
-                        "This workspace has no teams you can see.",
-                        colors().muted,
-                    ))
-                },
-            )
-            .child(rows)
-            .children(
-                notes
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                    .map(|(index, note)| {
-                        tag(("project-linear-team-note", index), note, colors().amber)
-                            .line_height(px(18.))
-                    }),
-            )
+        let actions = row()
+            .gap_2()
+            .flex_shrink_0()
+            .when(bound.is_some(), |el| {
+                el.child(
+                    button("project-linear-unlink", "Unlink")
+                        .disabled(!idle)
+                        .when(idle, |el| {
+                            el.on_activate(cx, |this, _, cx| this.bind_linear_team(None, cx))
+                        }),
+                )
+            })
             .child(
-                row()
-                    .gap_2()
-                    .flex_wrap()
-                    .when(bound.is_some(), |el| {
-                        el.child(
-                            button("project-linear-unlink", "Unlink")
-                                .disabled(!idle)
-                                .when(idle, |el| {
-                                    el.on_activate(cx, |this, _, cx| {
-                                        this.bind_linear_team(None, cx)
-                                    })
-                                }),
-                        )
-                    })
-                    .child(
-                        button("project-linear-refresh", "Refresh teams")
-                            .disabled(!idle)
-                            .when(idle, |el| {
-                                el.on_activate(cx, |this, _, cx| this.refresh_linear_teams(cx))
-                            }),
-                    ),
+                button("project-linear-refresh", "Refresh teams")
+                    .disabled(!idle)
+                    .when(idle, |el| {
+                        el.on_activate(cx, |this, _, cx| this.refresh_linear_teams(cx))
+                    }),
+            );
+        let header = row()
+            .justify_between()
+            .gap_4()
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(settings::setting_name("Linear team"))
+                    .child(tag("project-linear-current", current, colors().subtle)),
             )
-            .when_some(progress, |el, text| {
-                el.child(tag("project-linear-progress", text, colors().muted))
-            })
-            .when_some(team.note.clone(), |el, note| {
-                let color = if team.failed {
-                    colors().amber
-                } else {
-                    colors().mint
-                };
-                el.child(tag("project-linear-note", note, color).line_height(px(18.)))
-            })
+            .child(actions);
+        let mut card_rows = vec![header];
+        let has_teams = team.teams.is_some();
+        let has_notes = notes.as_ref().is_some_and(|n| !n.is_empty());
+        if has_teams || has_notes || progress.is_some() || team.note.is_some() {
+            let empty = team.teams.as_ref().is_some_and(|t| t.teams.is_empty());
+            let has_list = team.teams.as_ref().is_some_and(|t| !t.teams.is_empty());
+            card_rows.push(
+                column()
+                    .gap_2()
+                    .when(empty, |el| {
+                        el.child(tag(
+                            "project-linear-no-teams",
+                            "This workspace has no teams you can see.",
+                            colors().muted,
+                        ))
+                    })
+                    .when(has_list, |el| el.child(rows))
+                    .children(
+                        notes
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(index, note)| {
+                                tag(("project-linear-team-note", index), note, colors().amber)
+                                    .line_height(px(18.))
+                            }),
+                    )
+                    .when_some(progress, |el, text| {
+                        el.child(tag("project-linear-progress", text, colors().muted))
+                    })
+                    .when_some(team.note.clone(), |el, note| {
+                        let color = if team.failed {
+                            colors().amber
+                        } else {
+                            colors().mint
+                        };
+                        el.child(tag("project-linear-note", note, color).line_height(px(18.)))
+                    }),
+            );
+        }
+        section.child(settings::card(card_rows))
     }
 }
 

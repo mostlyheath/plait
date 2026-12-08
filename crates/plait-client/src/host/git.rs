@@ -308,15 +308,13 @@ pub fn write(
     expected: DirIdentity,
     op: &WriteOp,
 ) -> Result<WriteOutcome, Error> {
-    write_with_op(
-        client,
-        checkout,
-        expected,
-        op,
-        Some(&crate::host_state::request_id()),
-    )
+    let write = prepare_write(client, op)?;
+    let first =
+        super::with_fresh_operation_id(|id| start_write(client, checkout, expected, &write, id));
+    write_outcome(client, first)
 }
 
+/// A caller retrying a known ID needs the host to replay that exact intent.
 pub fn write_with_op(
     client: &Client,
     checkout: &Path,
@@ -324,6 +322,14 @@ pub fn write_with_op(
     op: &WriteOp,
     op_id: Option<&str>,
 ) -> Result<WriteOutcome, Error> {
+    let write = prepare_write(client, op)?;
+    write_outcome(
+        client,
+        start_write(client, checkout, expected, &write, op_id),
+    )
+}
+
+fn prepare_write(client: &Client, op: &WriteOp) -> Result<WriteOp, Error> {
     let mut write = op.clone();
     if let WriteOp::Discard { guard, .. } = &mut write
         && guard.is_some()
@@ -332,23 +338,35 @@ pub fn write_with_op(
     {
         *guard = None;
     }
-    let first: Page = client
-        .send_within(
-            &Request::GitWrite {
-                op_id: op_id.map(str::to_owned),
-                checkout: checkout.to_owned(),
-                identity: expected.into(),
-                write,
-            },
-            WRITE_WAIT,
-        )
-        .map_err(|e| {
-            if needs_host_update(&e) {
-                Error::Protocol(OLDER_HOST_WRITE.into())
-            } else {
-                e
-            }
-        })?;
+    Ok(write)
+}
+
+fn start_write(
+    client: &Client,
+    checkout: &Path,
+    expected: DirIdentity,
+    write: &WriteOp,
+    op_id: Option<&str>,
+) -> Result<Page, Error> {
+    client.send_within(
+        &Request::GitWrite {
+            op_id: op_id.map(str::to_owned),
+            checkout: checkout.to_owned(),
+            identity: expected.into(),
+            write: write.clone(),
+        },
+        WRITE_WAIT,
+    )
+}
+
+fn write_outcome(client: &Client, first: Result<Page, Error>) -> Result<WriteOutcome, Error> {
+    let first = first.map_err(|e| {
+        if super::unknown_operation_or_field(&e) {
+            Error::Protocol(OLDER_HOST_WRITE.into())
+        } else {
+            e
+        }
+    })?;
     let bytes = assemble(first, |token, offset| {
         client.send(&Request::GitReadPage {
             token: token.into(),

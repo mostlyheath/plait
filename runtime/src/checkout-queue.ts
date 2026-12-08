@@ -24,7 +24,7 @@ export function queueRequest(input: unknown): Record<string, any> {
   const fields: Record<string,string[]> = {
     checkout_queue_info: [], submit_checkout: ['thread_id','request_id','text','approval','images','identity'],
     checkout_queue: ['thread_id'], cancel_checkout_wait: ['thread_id','request_id'], resume_checkout_queue: ['thread_id'],
-    watch_threads_queue: ['archived'], list_threads_queue: ['archived','checkout','limit','cursor'],
+    watch_threads_queue: ['archived','include_pins','include_agents'], list_threads_queue: ['archived','checkout','limit','cursor','include_pins','include_agents'],
   };
   fields.submit_checkout.push('expect');
   if (Object.keys(value).some(key => key !== 'op' && !fields[value.op].includes(key))) fail('invalid_request', 'Unknown checkout queue field.');

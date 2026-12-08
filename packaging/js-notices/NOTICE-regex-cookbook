@@ -1,0 +1,8 @@
+Regular Expressions Cookbook, Jan Goyvaerts and Steven Levithan.
+Copyright 2009 Jan Goyvaerts and Steven Levithan, O’Reilly Media.
+ajv-formats adapts the IPv4 example in recipe 7.16. Zod adapts the international
+phone-number example in recipe 4.3, excluding spaces and an initial zero.
+The publisher permits use of examples in programs and documentation.
+https://www.oreilly.com/library/view/regular-expressions-cookbook/9780596802837/ch07s16.html
+https://blog.stevenlevithan.com/archives/validate-phone-number#r4-3
+https://www.oreilly.com/library/view/regular-expressions-cookbook/9780596802837/pr02s06.html

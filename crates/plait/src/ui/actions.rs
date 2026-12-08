@@ -150,6 +150,7 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("view.conversation", "Conversation", "View", Some("cmd-shift-1"), Item, || Box::new(Conversation)),
     entry("view.changes", "Changes", "View", Some("cmd-shift-2"), Item, || Box::new(Changes)),
     entry("view.history", "History", "View", Some("cmd-y"), Item, || Box::new(CommitHistory)),
+    entry("view.agents", "Show Agents", "View", None, Item, || Box::new(ShowAgents)),
     entry("view.files", "Files", "View", None, Item, || Box::new(ShowFiles)),
     entry("file.find", "Find", "View", Some("cmd-f"), Group, || Box::new(FindInFile)),
     entry("file.find_next", "Find Next", "View", Some("cmd-g"), Item, || Box::new(FindNext)),
@@ -161,6 +162,7 @@ pub(super) const ACTIONS: &[AppAction] = &[
     entry("git.next_file", "Next Changed File", "View", Some("alt-down"), Item, || Box::new(NextFile)),
     entry("git.previous_file", "Previous Changed File", "View", Some("alt-up"), Item, || Box::new(PreviousFile)),
     entry("thread.rename", "Rename Thread…", "Thread", Some("cmd-alt-r"), Item, || Box::new(RenameThread)),
+    entry("thread.pin", "Pin or Unpin Thread", "Thread", Some("cmd-shift-p"), Place::Palette, || Box::new(PinThread)),
     entry("thread.archive", "Archive or Unarchive Thread", "Thread", Some("cmd-alt-a"), Item, || Box::new(ArchiveThread)),
     entry("thread.show_archived", "Show or Hide Archived Threads", "Thread", None, Item, || Box::new(ToggleArchived)),
     entry("thread.filter", "Find a Thread", "Thread", None, Item, || Box::new(FilterThreads)),
@@ -307,6 +309,8 @@ fn winning_bindings(overrides: &KeyOverrides) -> Vec<bool> {
 
 /// Whether the connected host reported graph support and `View → Graph` should show.
 struct GraphMenuEnabled(bool);
+struct AgentsMenuEnabled(bool);
+impl Global for AgentsMenuEnabled {}
 
 impl Global for GraphMenuEnabled {}
 
@@ -334,15 +338,17 @@ pub(super) fn set_shown_menu(cx: &mut App, shown: Shown) {
 /// The menu bar: one menu per category, in table order.
 #[cfg(test)]
 fn menus() -> Vec<Menu> {
-    menus_with_graph(false, Shown::default())
+    view_menus(false, false, Shown::default())
 }
 
-fn menus_with_graph(include_graph: bool, shown: Shown) -> Vec<Menu> {
+fn view_menus(include_graph: bool, include_agents: bool, shown: Shown) -> Vec<Menu> {
     let mut menus: Vec<(&str, Vec<MenuItem>)> = Vec::new();
     // The Show switches sit together, in a group at the foot of View.
     let mut switches: Vec<MenuItem> = Vec::new();
     for action in ACTIONS.iter().filter(|action| {
-        matches!(action.place, Item | Group | Show) || (include_graph && action.id == "view.graph")
+        (matches!(action.place, Item | Group | Show)
+            && (action.id != "view.agents" || include_agents))
+            || (include_graph && action.id == "view.graph")
     }) {
         if menus
             .last()
@@ -387,7 +393,20 @@ fn menus_with_graph(include_graph: bool, shown: Shown) -> Vec<Menu> {
 /// Shows or hides `View → Graph` in the native menu bar based on host support.
 pub(super) fn set_graph_menu(cx: &mut App, enabled: bool) {
     cx.set_global(GraphMenuEnabled(enabled));
-    cx.set_menus(menus_with_graph(enabled, shown_menu(cx)));
+    refresh_view_menus(cx);
+}
+
+pub(super) fn set_agents_menu(cx: &mut App, enabled: bool) {
+    if cx.try_global::<AgentsMenuEnabled>().is_some_and(|g| g.0) != enabled {
+        cx.set_global(AgentsMenuEnabled(enabled));
+        refresh_view_menus(cx);
+    }
+}
+
+fn refresh_view_menus(cx: &mut App) {
+    let graph = cx.try_global::<GraphMenuEnabled>().is_some_and(|g| g.0);
+    let agents = cx.try_global::<AgentsMenuEnabled>().is_some_and(|g| g.0);
+    cx.set_menus(view_menus(graph, agents, shown_menu(cx)));
 }
 
 fn shown_menu(cx: &App) -> Shown {
@@ -416,8 +435,7 @@ pub(super) fn install(cx: &mut App, overrides: &KeyOverrides) {
     palette::bind_keys(cx);
     selection::bind_keys(cx);
     bind(cx, overrides);
-    let include_graph = cx.try_global::<GraphMenuEnabled>().is_some_and(|g| g.0);
-    cx.set_menus(menus_with_graph(include_graph, shown_menu(cx)));
+    refresh_view_menus(cx);
 }
 
 /// The keys the composer and text fields bind for themselves, read from their
@@ -1014,8 +1032,17 @@ mod tests {
     }
 
     #[test]
+    fn show_agents_is_listed_in_view_only_with_a_target() {
+        for available in [false, true] {
+            let menus = super::view_menus(false, available, Default::default());
+            let view = menus.iter().find(|menu| menu.name == "View").unwrap();
+            assert_eq!(view.items.iter().any(|item| matches!(item, super::MenuItem::Action { name, .. } if name == "Show Agents")), available);
+        }
+    }
+
+    #[test]
     fn show_switches_sit_in_a_checked_group_at_the_foot_of_view() {
-        use super::{MenuItem, Shown, is_shown, menus_with_graph};
+        use super::{MenuItem, Shown, is_shown, view_menus};
         let find = |id: &str| ACTIONS.iter().find(|a| a.id == id).unwrap();
         let models = find("view.toggle_thread_models");
         let diagnostics = find("view.toggle_diagnostics");
@@ -1054,7 +1081,7 @@ mod tests {
             assert_eq!(is_shown(diagnostics.id, shown), diagnostics_on);
             assert_eq!(is_shown(counts.id, shown), counts_on);
             assert_eq!(is_shown(chips.id, shown), chips_on);
-            let menus = menus_with_graph(false, shown);
+            let menus = view_menus(false, false, shown);
             let view = menus.iter().find(|m| m.name == "View").unwrap();
             let Some(MenuItem::Submenu(show)) = view.items.last() else {
                 panic!("Show is the last item of View");
@@ -1068,7 +1095,7 @@ mod tests {
             assert_eq!(show.items[3].is_checked(), counts_on);
         }
         // Nothing else in any menu is checked.
-        for menu in menus_with_graph(true, Shown::default()).iter() {
+        for menu in view_menus(true, false, Shown::default()).iter() {
             assert!(menu.items.iter().all(|item| !item.is_checked()));
         }
     }

@@ -33,8 +33,8 @@ created, and **Delete…**.
 An automation has:
 
 - **Instructions:** the message sent at each run.
-- **When:** once at a time, hourly, daily at a time, on weekdays at a time, or
-  weekly on chosen days. The time zone is shown and defaults to this Mac's.
+- **When:** once at a time, hourly at a chosen minute, daily at a time, on
+  weekdays at a time, or weekly on chosen days. The time zone is shown and defaults to this Mac's.
   Before you save, the form shows the schedule in words and its next three
   run times in that time zone, worked out by the host's rules, daylight
   saving included. A one-time schedule whose time has passed says it would
@@ -46,10 +46,11 @@ An automation has:
   and weekly schedules, and 12 hours for a one-time run. In the form it is
   under **Options**, as **If a run is missed**: start if under the default
   late, **Skip it**, or **Custom…** with a window such as `45m` or `2h`.
-  **Skip it** is a window of one minute: a run starts on time or is recorded
-  as missed. A window of `0` misses every scheduled run, because the host
-  starts a run only when it is no later than its window; the form warns
-  before saving one.
+  **Options** is closed at first and opens by itself when a saved choice is
+  not the default. **Skip it** is a window of one minute: a run starts on
+  time or is recorded as missed. A window of `0` misses every scheduled run,
+  because the host starts a run only when it is no later than its window; the
+  form warns and saves it as asked.
 - **A name.** The form suggests one from the first sentence of the
   instructions until you type your own.
 
@@ -57,10 +58,11 @@ The form asks for the instructions, when, where and the agent in that order.
 Its header names the machine the automation will live on, and under When it
 says the schedule in words with its time zone.
 
-The time, the date of a one-time run and the time zone are chosen from
-lists you can search: every half hour, the next 90 days, and this Mac's time
-zones. Each list also takes a typed value, such as `07:45`, `2027-03-01` or
-a zone's full name. Times are on a 24-hour clock. Starting an automation
+The time, the minute of an hourly run, the date of a one-time run and the
+time zone are chosen from lists you can search: every half hour, every five
+minutes, the next 90 days, and this Mac's time zones. Each list also takes a
+typed value, such as `07:45`, a minute from 0 to 59, `2027-03-01` or a zone's
+full name. Times are on a 24-hour clock. Starting an automation
 from a branch or worktree of the project is planned
 ([design](../../DESIGN.md#new-automation--partly-built-step-33)).
 
