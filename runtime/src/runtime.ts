@@ -403,7 +403,8 @@ export class Runtime {
     for (const row of this.store.db.prepare('SELECT id FROM threads WHERE checkout=?').all(root)) {
       const snapshot = this.store.get(String(row.id));
       if (snapshot.error?.code === 'cleanup_uncertain') {
-        snapshot.error = { code: 'cleanup_resolved', message: 'Cleanup confirmed. The interrupted run was not resumed.' };
+        const restart = snapshot.status === 'interrupted' ? 'The run stopped when the host restarted. ' : '';
+        snapshot.error = { code: 'cleanup_resolved', message: restart + 'Cleanup is finished. Send a message to continue.' };
         this.save(snapshot);
       }
     }

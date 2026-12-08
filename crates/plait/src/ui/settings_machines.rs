@@ -166,6 +166,57 @@ pub(super) fn field(
     input
 }
 
+/// Plain text between these URL runs keeps its original spacing and punctuation.
+fn machine_link_runs(note: &str) -> Vec<std::ops::Range<usize>> {
+    plait_client::markdown::Message::plain(note)
+        .blocks
+        .into_iter()
+        .flat_map(|block| block.spans)
+        .filter_map(|(range, style)| style.link.map(|_| range))
+        .collect()
+}
+
+fn machine_note(note: String, failed: bool, cx: &mut Context<Plait>) -> Div {
+    let ranges = machine_link_runs(&note);
+    let color = if failed {
+        colors().amber
+    } else {
+        colors().mint
+    };
+    let mut line = row().w_full().items_start().gap_2();
+    let label = div()
+        .flex_1()
+        .min_w_0()
+        .text_size(px(TYPE_META_SIZE))
+        .text_color(rgb(color))
+        .line_height(px(18.));
+    if ranges.is_empty() {
+        line = line.child(label.child(a11y_text("machines-note", note.clone())));
+    } else {
+        let style = super::markdown::highlight(&plait_client::markdown::Style {
+            link: Some(0),
+            ..Default::default()
+        });
+        let text = StyledText::new(note.clone())
+            .with_highlights(ranges.iter().cloned().map(|r| (r, style)));
+        let urls: Vec<_> = ranges.iter().map(|r| note[r.clone()].to_owned()).collect();
+        line = line.child(label.child(super::a11y::linked_text(
+            "machines-note",
+            text,
+            |element| element.on_click(ranges, move |index, _, cx| cx.open_url(&urls[index])),
+        )));
+    }
+    line.when(failed, |el| {
+        el.child(
+            button("copy-machine-message", "Copy")
+                .aria_label("Copy machine message")
+                .on_activate(cx, move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(note.clone()))
+                }),
+        )
+    })
+}
+
 impl Plait {
     pub(super) fn selected_machine(&self) -> MachineId {
         let selected = &self.preferences.value.selected_machine;
@@ -1102,10 +1153,7 @@ impl Plait {
                 el.child(tag("machines-connecting", format!("Connecting to {name}…"), colors().muted))
             })
             .when_some(self.machines.note.clone(), |el, (note, failed)| {
-                el.child(
-                    tag("machines-note", note, if failed { colors().amber } else { colors().mint })
-                        .line_height(px(18.)),
-                )
+                el.child(machine_note(note, failed, cx))
             })
             .children(self.install_panel(cx).map(|panel| settings::card([panel])))
             .children(self.update_panel(cx).map(|panel| settings::card([panel])))
@@ -1131,6 +1179,19 @@ impl Plait {
 #[cfg(test)]
 mod tests {
     use super::{MachineId, MachinesUi};
+
+    #[test]
+    fn machine_link_runs_exclude_sentence_punctuation() {
+        let text = "Échec: (https://login.example/a). Try http://docs.example/a_(b).";
+        let ranges = super::machine_link_runs(text);
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[..ranges[0].start], "Échec: (");
+        assert_eq!(&text[ranges[0].clone()], "https://login.example/a");
+        assert_eq!(&text[ranges[0].end..ranges[1].start], "). Try ");
+        assert_eq!(&text[ranges[1].clone()], "http://docs.example/a_(b)");
+        assert_eq!(&text[ranges[1].end..], ".");
+        assert!(super::machine_link_runs("Use ssh://example or file:///local.").is_empty());
+    }
 
     #[test]
     fn machine_picker_closed_window_drops_probe_in_background() {

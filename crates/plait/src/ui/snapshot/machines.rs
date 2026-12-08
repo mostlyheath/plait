@@ -102,6 +102,8 @@ fn connected(h: &mut Harness) {
 
 type Scene = (&'static str, fn(&mut Harness), &'static [&'static str]);
 
+const SSH_AUTH_NOTE: &str = "Could not reach workstation. SSH connection failed: To authenticate, visit:\nhttps://login.example.test/device.";
+
 fn scenes() -> [Scene; 21] {
     use plait_client::machine_add::Reached;
     [
@@ -259,14 +261,9 @@ fn scenes() -> [Scene; 21] {
             "machines-failed",
             |h| {
                 workstation(h);
-                h.update(|p, _, _| {
-                    p.machines.note = Some((
-                        "Could not reach workstation. SSH connection failed: Permission denied (publickey).".into(),
-                        true,
-                    ))
-                });
+                h.update(|p, _, _| p.machines.note = Some((SSH_AUTH_NOTE.into(), true)));
             },
-            &["Actions for workstation"],
+            &["Actions for workstation", "Copy machine message"],
         ),
         (
             "machines-install",
@@ -626,6 +623,33 @@ fn machines_snapshots() {
         h.capture(&format!("remote-switcher-{suffix}"));
     }
     std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[core::prelude::v1::test]
+fn copying_a_machine_error_keeps_the_whole_message() {
+    if !isolated("machines::copying_a_machine_error_keeps_the_whole_message") {
+        return;
+    }
+    let repo = std::env::temp_dir();
+    let mut h = Harness::with_host(&repo, None, 900., 600., None);
+    open(&mut h);
+    h.update(|p, _, _| p.machines.note = Some((SSH_AUTH_NOTE.into(), true)));
+    assert!(
+        h.draw_a11y()
+            .nodes
+            .iter()
+            .any(|n| n.value.as_deref() == Some(SSH_AUTH_NOTE))
+    );
+    super::settings_lists::click_label(&mut h, "Copy machine message");
+    h.update(|_, _, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(SSH_AUTH_NOTE)
+        )
+    });
 }
 
 #[cfg(debug_assertions)]

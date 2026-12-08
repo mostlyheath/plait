@@ -146,7 +146,24 @@ test('an unconfirmed cleanup holds the line instead of failing every waiter',asy
  assert.deepEqual(h.runtime.store.waiters.line(h.root).map(w=>[w.request_id,w.state]),[['first','held'],['second','held']]);
  assert.equal(h.runtime.snapshot(a).error?.code,'cleanup_uncertain');assert.match(h.runtime.snapshot(a).error!.message,/A process still owns this checkout/);
  assert.equal(h.runtime.store.inputs(a).length,0);assert.equal(h.runtime.active.size,0);
+ await h.runtime.handle({op:'resolve_checkout_cleanup',checkout:h.root,token:'held-cleanup',confirm_stopped:true});
+ assert.deepEqual(h.runtime.snapshot(a).error,{code:'cleanup_resolved',message:'Cleanup is finished. Send a message to continue.'});
  for(const [id,request] of [[a,'first'],[b,'second']])await h.runtime.handle({op:'cancel_checkout_wait',thread_id:id,request_id:request});
+});
+test('confirmed cleanup tells an interrupted thread how to continue', async t => {
+  const h = await fixture(t);
+  const id = await thread(h.runtime, h.root, 'interrupted');
+  const snapshot = h.runtime.store.get(id);
+  snapshot.status = 'interrupted';
+  snapshot.error = { code: 'cleanup_uncertain', message: 'Stop unconfirmed.' };
+  h.runtime.store.save(snapshot);
+  await h.runtime.handle({ op: 'checkout_cleanup', checkout: h.root });
+  const resolved = h.runtime.snapshot(id);
+  assert.equal(resolved.status, 'interrupted');
+  assert.deepEqual(resolved.error, {
+    code: 'cleanup_resolved',
+    message: 'The run stopped when the host restarted. Cleanup is finished. Send a message to continue.',
+  });
 });
 test('Resume releases checkout waiters, never another thread held follow-ups',async t=>{
  const h=await fixture(t),hold=barrier();let began=false;

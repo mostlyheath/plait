@@ -1,6 +1,10 @@
 use gpui::{prelude::*, *};
 use plait_client::host;
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::{LazyLock, OnceLock},
+};
 
 pub use super::a11y::{AuditA11y, Audited, text as a11y_text};
 pub use plait_client::theme::{Palette, mix};
@@ -895,23 +899,36 @@ impl AssetSource for Assets {
     }
 }
 
-/// `~/…` for a path under the home directory, so paths stay short. The home
-/// directory is read and resolved once; this runs during render.
-pub fn home_relative(path: &std::path::Path) -> String {
-    static HOME: std::sync::OnceLock<Vec<std::path::PathBuf>> = std::sync::OnceLock::new();
-    let homes = HOME.get_or_init(|| {
-        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
-            return Vec::new();
-        };
-        // Checkouts are canonical, and HOME may not be (`/tmp` is `/private/tmp`).
-        let resolved = home
-            .canonicalize()
-            .ok()
-            .filter(|resolved| *resolved != home);
-        std::iter::once(home).chain(resolved).collect()
-    });
-    homes
-        .iter()
+static HOME: LazyLock<Option<PathBuf>> =
+    LazyLock::new(|| std::env::var_os("HOME").map(PathBuf::from));
+static RESOLVED_HOME: OnceLock<PathBuf> = OnceLock::new();
+
+/// Checkouts use canonical paths, while HOME can name a symlink.
+pub fn resolve_home(cx: &mut App) {
+    let Some(home) = HOME.as_deref() else { return };
+    let task = cx.background_spawn(async move { home.canonicalize().ok() });
+    cx.spawn(async move |cx| {
+        if let Some(resolved) = task.await
+            && resolved != home
+        {
+            let _ = RESOLVED_HOME.set(resolved);
+            cx.refresh();
+        }
+    })
+    .detach();
+}
+
+pub fn home_relative(path: &Path) -> String {
+    relative_to_home(
+        path,
+        HOME.as_deref(),
+        RESOLVED_HOME.get().map(PathBuf::as_path),
+    )
+}
+
+fn relative_to_home(path: &Path, home: Option<&Path>, resolved: Option<&Path>) -> String {
+    home.into_iter()
+        .chain(resolved)
         .find_map(|home| path.strip_prefix(home).ok())
         .map(|rest| format!("~/{}", rest.display()))
         .unwrap_or_else(|| path.display().to_string())
@@ -922,6 +939,24 @@ mod tests {
     use super::*;
     use gpui::{AssetSource, SvgRenderer};
     use std::sync::Arc;
+
+    #[core::prelude::v1::test]
+    fn home_labels_use_the_environment_path_before_resolution() {
+        let home = Some(Path::new("/homes/me"));
+        let canonical = Path::new("/shared/me/project");
+        assert_eq!(
+            relative_to_home(Path::new("/homes/me/project"), home, None),
+            "~/project"
+        );
+        assert_eq!(
+            relative_to_home(canonical, home, None),
+            "/shared/me/project"
+        );
+        assert_eq!(
+            relative_to_home(canonical, home, Some(Path::new("/shared/me"))),
+            "~/project"
+        );
+    }
 
     #[core::prelude::v1::test]
     fn type_scale_constants_match_design() {

@@ -1964,6 +1964,9 @@ read with its own reason, never `cleanup_uncertain`, and holds nothing.
 A quarantined admission returns
 `cleanup_uncertain` with the specific reason; the desktop shows **Stop
 unconfirmed**, then **Confirm stopped** when the person chooses that control.
+Once cleanup is confirmed, the host replaces the affected thread's
+`cleanup_uncertain` error with a `cleanup_resolved` notice. The desktop shows
+that cleanup is finished and the person can send a message to continue.
 
 ## Checkout records
 
