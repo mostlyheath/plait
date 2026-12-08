@@ -105,13 +105,38 @@ migrate_legacy() {
 }
 
 install_app() {
-    local source=$1 next="$app.next" previous="$app.previous"
+    local source=$1 directory staging bundle old status=0
     /usr/bin/codesign --verify --deep --strict "$source" || fail "$source failed its signature check."
-    /bin/rm -rf "$next" "$previous"
-    /usr/bin/ditto "$source" "$next"
-    [[ -e $app ]] && /bin/mv "$app" "$previous"
-    /bin/mv "$next" "$app"
-    /bin/rm -rf "$previous"
+    directory=$(/usr/bin/dirname "$app") || return
+    # A unique sibling keeps every move on this volume. Plait.app.previous and
+    # Plait.app.next may be the person's own, so this never touches them.
+    staging=$(/usr/bin/mktemp -d "$directory/.plait-install.XXXXXXXX") || return
+    bundle="$staging/${app##*/}"
+    old="$staging/old"
+    /usr/bin/ditto "$source" "$bundle" || status=$?
+    if [[ $status != 0 ]]; then
+        /bin/rm -rf "$staging" || true
+        return "$status"
+    fi
+    if [[ -e $app || -L $app ]]; then
+        /bin/mv "$app" "$old" || status=$?
+        if [[ $status != 0 ]]; then
+            /bin/rm -rf "$staging" || true
+            return "$status"
+        fi
+    fi
+    /bin/mv "$bundle" "$app" || status=$?
+    if [[ $status != 0 ]]; then
+        # Put the old app back. If that fails too, keep staging: it holds it.
+        if [[ ! -e $old && ! -L $old ]] || /bin/mv "$old" "$app"; then
+            /bin/rm -rf "$staging" || true
+        else
+            printf 'Your previous Plait app is in %s\n' "$old" >&2
+        fi
+        return "$status"
+    fi
+    # The swap is committed; failing cleanup must not report the update as failed.
+    /bin/rm -rf "$staging" || true
 }
 
 # Releases are immutable and content-addressed: a running host keeps its files.
