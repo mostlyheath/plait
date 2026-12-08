@@ -3735,10 +3735,11 @@ These additive operations are versionless and do not change protocol versions 1â
 
 ## The plait command
 
-**Status: planned; needs agreement and independent review before code that
-depends on it merges.** Nothing in this section is built. It is the first of
-the host primitives in [The craft lane and the chore lane](CRAFT.md). A first
-independent review (GPT-6.2 Astra, high, via Codex) shaped this version.
+**Status: planned; agreed on 2026-12-08.** Nothing in this section is built.
+It is the first of the host primitives in
+[The craft lane and the chore lane](CRAFT.md). Four rounds of independent
+review (GPT-6.2 Astra, high, via Codex) shaped this version, and the project
+owner agreed to it, including the binary name below, on 2026-12-08.
 
 `plait` is a command-line client of the host socket. A person or a script uses
 it to do what the desktop does today, with the same operations, request IDs,
@@ -3750,8 +3751,8 @@ authority beyond the socket's.
 - A new crate, `crates/plait-cli`, builds a binary from `plait-client` and
   `plait-protocol`, with no GPUI dependency. The desktop crate's binary is
   already named `plait`, so in the workspace the command's binary is
-  `plait-cli`; packages install it as `bin/plait`. *Needs agreement:* this,
-  or renaming the desktop's binary.
+  `plait-cli`; packages install it as `bin/plait`. The desktop's binary keeps
+  its name (agreed 2026-12-08).
 - Every host package ships `bin/plait` beside `bin/plait-host`. On Linux, the
   installer and the host's own update both link `~/.local/bin/plait` to the
   same release as `~/.local/bin/plait-host`, and move both links together.
