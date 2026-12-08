@@ -25,6 +25,16 @@ pub const REQUEST_LIMIT: usize = 64 * 1024;
 /// thinking changes, queued inputs, usage, and reasoning. Version 4 adds agent harnesses.
 pub const PROTOCOL_VERSION: u32 = 7;
 
+/// Host identifier rule (`runtime/src/protocol.ts`): 1–128 ASCII letters,
+/// digits, hyphens, or underscores.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelChoice {
@@ -903,6 +913,22 @@ impl Request {
         }
     }
 
+    /// Stops a thread's run using the negotiated protocol version (omitted at version 1).
+    pub fn stop(thread_id: String, protocol: u32) -> impl Serialize {
+        #[derive(Serialize)]
+        struct VersionedStop {
+            op: &'static str,
+            thread_id: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            protocol_version: Option<u32>,
+        }
+        VersionedStop {
+            op: "stop",
+            thread_id,
+            protocol_version: (protocol > 1).then_some(protocol),
+        }
+    }
+
     /// Files the thread's tools wrote. Hosts from before this operation reject it.
     pub fn changed_files(thread_id: String) -> Self {
         Self::ChangedFiles {
@@ -1201,6 +1227,24 @@ mod wire_tests {
         let page: ThreadsPage = serde_json::from_value(json!({"threads":[{"id":"t","checkout":"/repo","model":{"provider":"p","model_id":"m"},"status":"awaiting_approval","title":"Fix it","created_at":5,"updated_at":9,"archived":false,"pending_approval":true}],"next_cursor":"9:1"})).unwrap();
         assert_eq!(page.threads[0].status, ThreadStatus::AwaitingApproval);
         assert_eq!(page.next_cursor.as_deref(), Some("9:1"));
+    }
+
+    #[test]
+    fn valid_id_matches_host_rule_and_stop_carries_negotiated_version() {
+        assert!(valid_id("a"));
+        assert!(valid_id("Thread_01-abcZ"));
+        assert!(valid_id(&"x".repeat(128)));
+        for invalid in ["", "bad id", "a/b", "a.b", "id!", "café", &"x".repeat(129)] {
+            assert!(!valid_id(invalid), "{invalid:?}");
+        }
+        assert_eq!(
+            serde_json::to_value(Request::stop("t1".into(), 1)).unwrap(),
+            json!({"op": "stop", "thread_id": "t1"})
+        );
+        assert_eq!(
+            serde_json::to_value(Request::stop("t1".into(), 7)).unwrap(),
+            json!({"op": "stop", "thread_id": "t1", "protocol_version": 7})
+        );
     }
 }
 

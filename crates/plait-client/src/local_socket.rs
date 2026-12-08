@@ -27,7 +27,7 @@ pub(crate) fn desktop_path(env: impl Fn(&str) -> Option<OsString>) -> Result<Pat
     Ok(path)
 }
 
-pub(crate) fn resolve(
+pub fn resolve(
     socket: Option<PathBuf>,
     env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<PathBuf, Error> {

@@ -1,10 +1,10 @@
 use std::io::{self, Write};
 
 use crate::wire::HostFrame;
-use plait_client::host::Error;
+use plait_client::{automations::outcome_label, host::Error};
 use plait_protocol::host::{
-    ApprovalMode, Snapshot, Status, ThreadSummary,
-    automations::{Automation, Summary},
+    ApprovalMode, Snapshot, Status, SubmitReply, ThreadSummary,
+    automations::{Automation, Occurrence, Summary},
     harness::HarnessId,
     release::HostInfo,
 };
@@ -83,11 +83,21 @@ impl<W: Write> Output<W> {
         human: impl FnOnce(&mut W, &T) -> io::Result<()>,
     ) -> Result<(), Failure> {
         let (value, line) = unpack(frame)?;
+        self.write_confirmed(&value, &line, human)?;
+        Ok(())
+    }
+
+    pub fn write_confirmed<T>(
+        &mut self,
+        value: &T,
+        line: &[u8],
+        human: impl FnOnce(&mut W, &T) -> io::Result<()>,
+    ) -> io::Result<()> {
         if self.json {
-            self.writer.write_all(&line)?;
+            self.writer.write_all(line)?;
             self.writer.flush()?;
         } else {
-            human(&mut self.writer, &value)?;
+            human(&mut self.writer, value)?;
         }
         Ok(())
     }
@@ -190,6 +200,73 @@ pub fn snapshot(out: &mut impl Write, thread: &Snapshot) -> io::Result<()> {
     Ok(())
 }
 
+pub fn created_thread(out: &mut impl Write, thread: &Snapshot) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}  {}  {}",
+        plain(&thread.id),
+        thread.status.label(),
+        plain(&thread.checkout.to_string_lossy())
+    )?;
+    writeln!(
+        out,
+        "Model {}/{}",
+        plain(&thread.model.provider),
+        plain(&thread.model.model_id)
+    )?;
+    if let Some(harness) = &thread.harness {
+        writeln!(out, "Harness {}", harness.id.label())?;
+        if let Some(mode) = &harness.mode {
+            writeln!(out, "Mode {}", plain(mode))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn stopped_thread(out: &mut impl Write, thread: &Snapshot) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}  {}  {}",
+        plain(&thread.id),
+        thread.status.label(),
+        plain(&thread.checkout.to_string_lossy())
+    )?;
+    if let Some(title) = &thread.title
+        && !title.is_empty()
+    {
+        writeln!(out, "{}", plain(title))?;
+    }
+    if let Some(harness) = &thread.harness {
+        writeln!(out, "Harness {}", harness.id.label())?;
+        if let Some(mode) = &harness.mode {
+            writeln!(out, "Mode {}", plain(mode))?;
+        }
+    }
+    // Print only what the reply included; protocol 1 omits both harness and approval.
+    if let Some(approval) = thread.approval_mode
+        && thread
+            .harness
+            .as_ref()
+            .is_none_or(|h| h.id == HarnessId::Pi)
+    {
+        let mode = match approval {
+            ApprovalMode::Auto => "auto",
+            ApprovalMode::Ask => "ask",
+        };
+        writeln!(out, "Approval {mode}")?;
+    }
+    Ok(())
+}
+
+pub fn submitted(out: &mut impl Write, reply: &SubmitReply) -> io::Result<()> {
+    writeln!(
+        out,
+        "Accepted {} ({})",
+        plain(&reply.thread_id),
+        plain(&reply.request_id)
+    )
+}
+
 pub fn automations(out: &mut impl Write, items: &[Summary]) -> io::Result<()> {
     if items.is_empty() {
         return writeln!(out, "No automations");
@@ -219,4 +296,22 @@ pub fn automation(out: &mut impl Write, item: &Automation) -> io::Result<()> {
         "Target {}",
         plain(&item.definition.target.path().to_string_lossy())
     )
+}
+
+pub fn occurrence(out: &mut impl Write, item: &Occurrence) -> io::Result<()> {
+    let outcome = outcome_label(item.outcome);
+    match item
+        .detail
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        Some(detail) => writeln!(
+            out,
+            "{}  {outcome}  {}",
+            plain(&item.request_id),
+            plain(detail)
+        ),
+        None => writeln!(out, "{}  {outcome}", plain(&item.request_id)),
+    }
 }
