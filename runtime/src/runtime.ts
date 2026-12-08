@@ -168,6 +168,7 @@ export class Runtime {
     this.naming = new ThreadNaming(this.store, {
       get models() { return runtime.models; },
       get authenticated() { return runtime.authenticated; },
+      get providers() { return runtime.providers; },
       snapshot: id => this.snapshot(id),
       save: snapshot => this.save(snapshot),
     });
@@ -1094,8 +1095,24 @@ export class Runtime {
       }
     }
   }
+  runUsesEndpoint(id: string): boolean {
+    for (const session of this.sessions.values()) if (session.executor && session.snapshot.model.provider === id) return true;
+    for (const { snapshot } of this.runnerSessions.values()) if (snapshot.model.provider === id) return true;
+    return false;
+  }
+
+  private start(snapshot: Snapshot, requestId: string, text: string, mode: ApprovalMode, accept: () => boolean) {
+    const admit = () => this.admitRun(snapshot, requestId, text, mode, accept);
+    if (!this.providers || this.external.resolveHarness(snapshot).kind !== 'pi') return admit();
+    // Cover admission until the session map takes over, including detached runner startup.
+    return this.providers.usingEndpoint(snapshot.model.provider, () => {
+      this.model(snapshot.model);
+      return admit();
+    });
+  }
+
   /** Admits one run: reserves the checkout, creates its own authorization, then commits acceptance. */
-  private async start(snapshot: Snapshot, requestId: string, text: string, mode: ApprovalMode, accept: () => boolean) {
+  private async admitRun(snapshot: Snapshot, requestId: string, text: string, mode: ApprovalMode, accept: () => boolean) {
     const selected = this.external.resolveHarness(snapshot);
     if (selected.kind === 'unknown') unsupportedHarness();
     const testPayload = this.detachedTestPayload(snapshot, text);
