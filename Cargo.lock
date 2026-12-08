@@ -3700,6 +3700,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "plait-cli"
+version = "0.1.0"
+dependencies = [
+ "plait-client",
+ "plait-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "plait-client"
 version = "0.1.0"
 dependencies = [

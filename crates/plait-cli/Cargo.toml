@@ -1,0 +1,16 @@
+[package]
+name = "plait-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+plait-client = { path = "../plait-client", default-features = false, features = ["local-host"] }
+plait-protocol = { path = "../plait-protocol" }
+serde = "=1.0.229"
+
+[dev-dependencies]
+serde_json = "=1.0.154"

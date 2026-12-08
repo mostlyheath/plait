@@ -5,7 +5,7 @@ pub use plait_protocol::host::release::{CancelReply, DrainReply, HostInfo, Reque
 fn invalid() -> Error {
     Error::Protocol("Invalid host release reply.".into())
 }
-fn verified_info(info: HostInfo) -> Result<HostInfo, Error> {
+pub fn verified_info(info: HostInfo) -> Result<HostInfo, Error> {
     let self_ = info;
     if self_.schema != 1
         || self_.protocol_min > self_.protocol_max

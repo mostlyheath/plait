@@ -619,7 +619,7 @@ mod tests {
             input: Secret::new(KEY.repeat(4096)),
         };
         let error = client.send::<_, ProviderReply>(&huge).unwrap_err();
-        assert!(matches!(&error, Error::Protocol(message) if message.contains("64 KiB")));
+        assert!(matches!(error, Error::RequestTooLarge));
         assert!(!error.to_string().contains(KEY));
         // A host's refusal names the field, never the value.
         let refused = rejected(
