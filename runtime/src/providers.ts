@@ -282,9 +282,13 @@ export class Providers {
    */
   async detachedRunProblem(providerId: string): Promise<string | undefined> {
     const models = this.registry.models;
-    let failed = false;
-    const values = await shellValuesUsed(() => models.getAuth(providerId, { signal: AbortSignal.timeout(PI_DEADLINE_MS) }).catch(() => { failed = true; }));
-    return failed || Object.keys(values).length > 0 ? DETACHED_SHELL_KEY : undefined;
+    try {
+      const values = await shellValuesUsed(() => models.getAuth(providerId, { signal: AbortSignal.timeout(PI_DEADLINE_MS) }));
+      return Object.keys(values).length > 0 ? DETACHED_SHELL_KEY : undefined;
+    } catch {
+      // A store that cannot be read is not a shell key; say what to check instead.
+      return 'The host could not read this provider’s credential. Check the provider in Settings and retry the detached run.';
+    }
   }
 
   /** The provider list, for `list_providers` and for any reply that later wants to include it. */

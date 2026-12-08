@@ -373,7 +373,7 @@ test('models.json key templates resolve from the login shell, and no child proce
   f.noSecrets();
 });
 
-test('a detached run is refused when the host\'s credential needs the login shell', async t => {
+test('a detached run distinguishes a shell credential from a failed credential lookup', async t => {
   const agent = await fixtureDirectory(join(sandbox, 'agent-'));
   await writeFile(join(agent, 'models.json'), JSON.stringify({ providers: {
     shell: { baseUrl: 'http://127.0.0.1:9/v1', api: 'openai-completions', apiKey: '$RUN_KEY', models: [{ id: 'a' }] },
@@ -391,9 +391,13 @@ test('a detached run is refused when the host\'s credential needs the login shel
   await providers.adoptEnvironment();
 
   const refusal = /comes from your shell; detached runs can't use it yet/;
-  for (const id of ['shell', 'header', 'anthropic', 'missing']) assert.match((await providers.detachedRunProblem(id)) ?? '', refusal, id);
+  for (const id of ['shell', 'header', 'anthropic']) assert.match((await providers.detachedRunProblem(id)) ?? '', refusal, id);
+  const lookupFailure = 'The host could not read this provider’s credential. Check the provider in Settings and retry the detached run.';
+  assert.equal(await providers.detachedRunProblem('missing'), lookupFailure);
   // One that needs nothing from the shell starts as before.
   assert.equal(await providers.detachedRunProblem('plain'), undefined);
+  await writeFile(join(agent, 'auth.json'), '{');
+  assert.equal(await providers.detachedRunProblem('plain'), lookupFailure);
 });
 
 test('built-in provider keys come from the login shell, and the host\'s own value wins', async t => {

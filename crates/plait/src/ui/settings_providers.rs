@@ -14,6 +14,8 @@ use std::time::Duration;
 pub(super) struct ProviderState {
     pub rows: Vec<Provider>,
     pub loaded: bool,
+    /// The workspace published providers after the last list request.
+    pub(super) rows_stale: bool,
     /// The last read of the list failed; Settings offers Reload beside it.
     pub load_failed: bool,
     pub busy: bool,
@@ -22,8 +24,31 @@ pub(super) struct ProviderState {
     pub(super) search: Option<Entity<TextField>>,
     all: bool,
     generation: u64,
+    list_request: u64,
     epoch: Option<u64>,
     pub form: Option<Form>,
+}
+
+impl ProviderState {
+    fn harness_flow(&self) -> Option<HarnessId> {
+        match &self.form {
+            Some(Form::Flow { state, .. }) => harness_of_provider(&state.provider),
+            _ => None,
+        }
+    }
+
+    fn needs_list(&self) -> bool {
+        !self.busy
+            && (self.form.is_none() || self.harness_flow().is_some())
+            && (self.rows_stale || (!self.loaded && !self.load_failed))
+    }
+
+    fn finish_list(&mut self, revision: u64, current: u64) -> bool {
+        self.busy = false;
+        // The workspace can publish again while the host is answering list_providers.
+        self.rows_stale = revision != current;
+        !self.rows_stale
+    }
 }
 
 pub(super) enum Form {
@@ -120,11 +145,7 @@ impl Plait {
                 ..Default::default()
             };
         }
-        if self.host.connection.connected
-            && !self.providers.loaded
-            && !self.providers.busy
-            && self.providers.note.is_none()
-        {
+        if self.host.connection.connected && self.providers.needs_list() {
             self.prepare_providers(cx);
         }
         if !self.settings_open && self.providers.form.is_some() {
@@ -142,7 +163,7 @@ impl Plait {
             cx.observe(&input, |_, _, cx| cx.notify()).detach();
             self.providers.search = Some(input);
         }
-        if !self.providers.loaded && !self.providers.busy {
+        if (self.providers.rows_stale || !self.providers.loaded) && !self.providers.busy {
             self.load_providers(false, cx);
         }
     }
@@ -173,6 +194,9 @@ impl Plait {
         }
         self.providers.busy = true;
         let generation = self.providers.generation;
+        self.providers.list_request += 1;
+        let list_request = self.providers.list_request;
+        let revision = self.host.connection.providers_revision;
         let request = if reload {
             Request::ReloadProviders
         } else {
@@ -182,10 +206,17 @@ impl Plait {
             request,
             cx,
             move |this, result, cx| {
-                if this.providers.generation != generation {
+                if this.providers.generation != generation
+                    || this.providers.list_request != list_request
+                {
                     return;
                 }
-                this.providers.busy = false;
+                let current = this
+                    .providers
+                    .finish_list(revision, this.host.connection.providers_revision);
+                if !current && !reload {
+                    return;
+                }
                 match result {
                     Ok(reply) => {
                         // A reload that kept an out-of-date login environment says so beside the list.
@@ -200,10 +231,12 @@ impl Plait {
                             }
                             None => {}
                         }
-                        this.providers.rows = reply.providers;
-                        this.providers.loaded = true;
-                        this.providers.load_failed = false;
-                        this.providers.unsupported = false;
+                        if current {
+                            this.providers.rows = reply.providers;
+                            this.providers.loaded = true;
+                            this.providers.load_failed = false;
+                            this.providers.unsupported = false;
+                        }
                     }
                     Err(error) => {
                         this.providers.load_failed = true;
@@ -308,10 +341,7 @@ impl Plait {
 
     /// The harness whose sign-in is open, if the open form is one.
     pub(super) fn harness_flow(&self) -> Option<HarnessId> {
-        match &self.providers.form {
-            Some(Form::Flow { state, .. }) => harness_of_provider(&state.provider),
-            _ => None,
-        }
+        self.providers.harness_flow()
     }
 
     pub(super) fn start_provider_sign_in(&mut self, provider: String, cx: &mut Context<Self>) {
@@ -326,6 +356,7 @@ impl Plait {
         };
         self.settings_request::<_, SignInReply>(request, cx, move |this, result, cx| {
             if this.providers.generation == generation {
+                this.providers.busy = false;
                 this.sign_in_reply(result, cx);
             } else if let Ok(reply) = result {
                 this.settings_request::<_, SignInReply>(
@@ -340,7 +371,8 @@ impl Plait {
     }
 
     fn sign_in_reply(&mut self, result: Result<SignInReply, host::Error>, cx: &mut Context<Self>) {
-        self.providers.busy = false;
+        // A status poll can arrive while the Providers tab is loading its list.
+        // Only the start and answer requests release the busy flag they set.
         let reply = match result {
             Ok(reply) => reply,
             Err(error) => {
@@ -409,6 +441,7 @@ impl Plait {
             cx,
             move |this, result, cx| {
                 if this.providers.generation == generation {
+                    this.providers.busy = false;
                     this.sign_in_reply(result, cx);
                 }
             },
@@ -991,8 +1024,49 @@ fn harness_of_provider(provider: &str) -> Option<HarnessId> {
 }
 
 #[cfg(test)]
-mod harness_sign_in_tests {
+mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn initial_provider_list_can_load_during_harness_sign_in() {
+        let mut cx = gpui::TestAppContext::single();
+        let field = cx.new(|cx| TextField::new("Sign-in answer", "", cx));
+        for harness in [HarnessId::Codex, HarnessId::Claude] {
+            let sign_in = serde_json::from_value(serde_json::json!({
+                "id": "login", "provider": harness_provider(harness), "state": "waiting"
+            }))
+            .unwrap();
+            let mut state = ProviderState {
+                form: Some(Form::Flow {
+                    state: sign_in,
+                    field: field.clone(),
+                }),
+                ..Default::default()
+            };
+            assert!(state.needs_list());
+            state.busy = true;
+            assert!(!state.needs_list());
+            assert!(state.finish_list(1, 1));
+            state.loaded = true;
+            assert!(!state.needs_list());
+            assert_eq!(state.harness_flow(), Some(harness));
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn provider_rows_refresh_after_a_revision_overtakes_the_list() {
+        let mut state = ProviderState {
+            loaded: true,
+            busy: true,
+            ..Default::default()
+        };
+        state.rows_stale = true;
+        assert!(!state.needs_list());
+        assert!(!state.finish_list(0, 1));
+        assert!(state.needs_list());
+        assert!(state.finish_list(1, 1));
+        assert!(!state.needs_list());
+    }
 
     #[core::prelude::v1::test]
     fn harness_sign_ins_are_named_apart_from_providers() {

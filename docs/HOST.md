@@ -971,11 +971,13 @@ login shell, read the same way as a trusted command's environment (see
 - **Detached runs.** Detached Pi runners (opt-in, off by default) resolve
   credentials from the host environment only, without the login shell. Before
   accepting a detached run, the host resolves the run's provider with its own
-  registry. If that credential uses a login-shell value, or the lookup fails,
-  the host refuses the run before accepting it with `model_unavailable`: "This
-  provider's key comes from your shell; detached runs can't use it yet. Turn
-  off detached runs or set the key on the host." A detached run never uses a
-  different credential from the host's.
+  registry. If that credential uses a login-shell value, the host refuses the
+  run before accepting it with `model_unavailable`: "This provider's key comes
+  from your shell; detached runs can't use it yet. Turn off detached runs or
+  set the key on the host." If the lookup fails, the refusal is "The host could
+  not read this provider’s credential. Check the provider in Settings and retry
+  the detached run." A detached run never uses a different credential from the
+  host's.
 - **Precedence.** A variable the host process has wins over the shell's, even
   when it is set to an empty or blank value, which Pi treats as unset.
   `PLAIT_`-prefixed names are never answered from the shell. Neither are the
