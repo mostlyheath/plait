@@ -2344,8 +2344,9 @@ fn keys_drive_the_palette_and_picker() {
             + 5
             + 1
             + 1
+            + 1
             + 1,
-        "threads, commands, projects, models, the saved local machine, Reload providers, and Refresh agent setup"
+        "threads, commands, projects, models, the saved local machine, Reload providers, Refresh agent setup, and Install the plait command"
     );
     assert!(shown(&mut harness).contains(&"Switch to This Mac".to_owned()));
     press(&mut harness, "escape");

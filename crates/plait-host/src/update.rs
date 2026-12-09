@@ -33,6 +33,22 @@ fn other_update(check_only: bool) -> io::Result<()> {
             format!("Plait {version}")
         });
     let Some(offer) = plait_release::check(current.as_ref()).map_err(io::Error::other)? else {
+        // Follow an existing managed CLI link on Mac without creating a new one.
+        if !check_only
+            && let Ok(home) = crate::service::user_home()
+            && let Ok(executable) = std::env::current_exe()
+        {
+            let layout = install::Layout::for_user(&home);
+            let releases = layout.releases_dir();
+            if let Some(release) = install::release_for_executable(&releases, &executable) {
+                install::ensure_cli_link(
+                    &layout.cli_link,
+                    &releases,
+                    &release,
+                    install::CliLinkPolicy::FollowOnly,
+                );
+            }
+        }
         println!("No newer signed release is published; this host runs {running}.");
         return Ok(());
     };
@@ -62,7 +78,12 @@ fn linux_update(check_only: bool) -> io::Result<()> {
     )
     .map_err(io::Error::other)?
     {
-        Decision::Current => println!("Host {build} is current."),
+        Decision::Current => {
+            if !check_only {
+                linux::ensure_cli_link(&home, &build);
+            }
+            println!("Host {build} is current.");
+        }
         Decision::Offer(version) => {
             println!("Host {version} is available (running {build}).");
             if !check_only {

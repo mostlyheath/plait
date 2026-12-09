@@ -40,7 +40,7 @@ def verify_bundle(bundle):
     assert info["CFBundleIconFile"] == "Plait.icns"
     assert (bundle / "Contents/Resources/Plait.icns").read_bytes()[:4] == b"icns"
     notices = (bundle / "Contents/Resources/THIRD_PARTY_NOTICES.txt").read_text()
-    for credit in ("gpui", "Apache License", "Node.js " + host["node_version"],
+    for credit in ("gpui", "Rust packages in plait-cli", "Apache License", "Node.js " + host["node_version"],
                    "@earendil-works/pi-coding-agent " + host["runtime_sdk_version"],
                    "IBM Plex Sans", "tinted-theming/schemes", "Stillwater", "Lobe Icons"):
         assert credit in notices, f"Missing bundled notice: {credit}"

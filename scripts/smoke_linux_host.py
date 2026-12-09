@@ -45,6 +45,8 @@ def main(archive):
         notices = (host / "THIRD_PARTY_NOTICES.txt").read_text()
         if "Rust packages in plait-host\n" not in notices:
             raise ValueError("Archive is missing the host Rust inventory")
+        if "Rust packages in plait-cli\n" not in notices:
+            raise ValueError("Archive is missing the plait command Rust inventory")
         if "curve25519-dalek 4.1.3\n" in notices and not all(credit in notices for credit in (
                 "2016-2021 isis agora lovecruft", "2016-2021 Henry de Valence", "2012 The Go Authors")):
             raise ValueError("Archive is missing the curve25519-dalek license text")
@@ -71,6 +73,12 @@ def main(archive):
             info = request(store, "host_info")
             if info["release"] != version["release"] or info["build_id"] != build_id:
                 raise ValueError("Running host identity does not match the archive")
+            cli = host / "bin/plait"
+            cli_status = json.loads(subprocess.check_output(
+                [str(cli), "--socket", str(store / "host.sock"), "status", "--json"],
+                env=env, text=True))
+            if not cli_status.get("ok") or cli_status["result"]["release"] != info["release"]:
+                raise ValueError("Packaged plait command reported an unexpected status")
         finally:
             process.terminate()
             try:

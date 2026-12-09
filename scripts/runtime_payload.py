@@ -161,7 +161,8 @@ def binary_inventory(runtime):
 def check_host_binaries(host):
     """npm_notices checks runtime. Check everything alongside it before archiving."""
     licenses = {"bin/node": ("NODE_LICENSE.txt",),
-                "bin/plait-host": ("LICENSE", "THIRD_PARTY_NOTICES.txt")}
+                "bin/plait-host": ("LICENSE", "THIRD_PARTY_NOTICES.txt"),
+                "bin/plait": ("LICENSE", "THIRD_PARTY_NOTICES.txt")}
     for parent, dirs, files in os.walk(host):
         parent = Path(parent)
         for name in [*dirs, *files]:

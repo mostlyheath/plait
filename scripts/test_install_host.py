@@ -49,26 +49,35 @@ class HostInstallTests(unittest.TestCase):
                         '  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"\n'
                         '  mkdir -p "$units"\n'
                         '  echo "[Service]" > "$units/plait-host.service"\n'
-                        '  echo "ExecStart=\\"$0\\" run-user" >> "$units/plait-host.service"\nfi\n'
+                        '  echo "ExecStart=\\"$0\\" run-user" >> "$units/plait-host.service"\n'
+                        '  if [ -n "${TEST_READONLY_BIN:-}" ]; then chmod 555 "$HOME/.local/bin"; fi\n'
+                        'fi\n'
                         '[ "$1" = active-runs ] && echo "${TEST_ACTIVE_RUNS:-0}"\nexit 0\n')
         host.chmod(0o755)
+        cli = source / 'bin/plait'
+        cli.write_text('#!/bin/sh\necho plait\n')
+        cli.chmod(0o755)
         (source / 'bin/node').write_text('node')
         (source / 'runtime').mkdir()
         (source / 'component.json').write_text('{}')
+        self.source = source
         self.name = f'Plait-Host-1.2.3-{REVISION[:12]}-linux-x86_64.tar.gz'
         self.release = self.assets / 'download' / TAG
         self.release.mkdir(parents=True)
-        with tarfile.open(self.release / self.name, 'w:gz') as archive:
-            archive.add(source, arcname=BUILD)
-        self.digest = hashlib.sha256((self.release / self.name).read_bytes()).hexdigest()
-        self.manifest = {'schema_version': 2, 'component': 'host', 'tag': TAG, 'build_id': BUILD,
-                         'artifacts': {'linux-x86_64': {'name': self.name, 'sha256': self.digest}}}
-        self.write_manifest()
+        self.pack_release()
         (self.assets / 'releases?per_page=1').write_text(json.dumps([{'tag_name': TAG}]))
         self.script = ROOT / "scripts/install.sh"
         self.env = {**os.environ, 'HOME': str(self.home), 'USER': 'test',
                     'PATH': str(self.bin) + ':/usr/bin:/bin', 'TEST_ASSETS': str(self.assets)}
         self.env.pop('XDG_CONFIG_HOME', None)
+
+    def pack_release(self):
+        with tarfile.open(self.release / self.name, 'w:gz') as archive:
+            archive.add(self.source, arcname=BUILD)
+        self.digest = hashlib.sha256((self.release / self.name).read_bytes()).hexdigest()
+        self.manifest = {'schema_version': 2, 'component': 'host', 'tag': TAG, 'build_id': BUILD,
+                         'artifacts': {'linux-x86_64': {'name': self.name, 'sha256': self.digest}}}
+        self.write_manifest()
 
     def write_manifest(self):
         (self.release / 'update-host-linux-x86_64.json').write_text(json.dumps(self.manifest))
@@ -82,6 +91,7 @@ class HostInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = self.home / '.local/share/plait-host/releases' / BUILD
         self.assertEqual((self.home / '.local/bin/plait-host').resolve(), installed / 'bin/plait-host')
+        self.assertEqual((self.home / '.local/bin/plait').resolve(), installed / 'bin/plait')
         self.assertIn('publisher signature', result.stdout)
         self.assertIn('enable-linger', result.stdout)
         self.assertIn('not on PATH', result.stdout)
@@ -132,6 +142,10 @@ class HostInstallTests(unittest.TestCase):
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(link.resolve(), self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait-host')
+        self.assertEqual(
+            (self.home / '.local/bin/plait').resolve(),
+            self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait',
+        )
         calls = (self.home / 'systemctl-calls').read_text()
         self.assertIn('--user restart plait-host.service', calls)
         self.assertIn('--user try-restart plait-host-tailnet.service', calls)
@@ -219,6 +233,94 @@ class HostInstallTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('x86_64 and arm64', result.stderr)
         self.assertFalse((self.home / '.local').exists())
+
+    def test_older_package_without_plait_handles_existing_links(self):
+        (self.source / 'bin/plait').unlink()
+        self.pack_release()
+        bin_dir = self.home / '.local/bin'
+        bin_dir.mkdir(parents=True)
+        # A symlink pointing into our releases dir is removed so it never dangles.
+        stale = self.home / '.local/share/plait-host/releases' / ('1.2.2-' + 'c' * 20) / 'bin/plait'
+        (bin_dir / 'plait').symlink_to(stale)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (bin_dir / 'plait-host').resolve(),
+            self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait-host',
+        )
+        self.assertFalse((bin_dir / 'plait').exists() or (bin_dir / 'plait').is_symlink())
+
+        # A symlink pointing outside our releases dir is left untouched.
+        foreign = self.root / 'other/plait'
+        (bin_dir / 'plait').symlink_to(foreign)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((bin_dir / 'plait').readlink(), foreign)
+
+        # A regular file at ~/.local/bin/plait is left untouched.
+        (bin_dir / 'plait').unlink()
+        (bin_dir / 'plait').write_text('custom binary')
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((bin_dir / 'plait').read_text(), 'custom binary')
+
+    def test_foreign_plait_is_left_untouched_with_warning(self):
+        bin_dir = self.home / '.local/bin'
+        bin_dir.mkdir(parents=True)
+        expected_host = self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait-host'
+
+        # Regular file is left untouched and prints a warning without failing install.
+        (bin_dir / 'plait').write_text('custom binary')
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((bin_dir / 'plait-host').resolve(), expected_host)
+        self.assertEqual((bin_dir / 'plait').read_text(), 'custom binary')
+        self.assertIn('Warning:', result.stderr)
+
+        # Foreign symlink is left untouched and prints a warning.
+        (bin_dir / 'plait').unlink()
+        foreign = self.root / 'other/plait'
+        (bin_dir / 'plait').symlink_to(foreign)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((bin_dir / 'plait').readlink(), foreign)
+        self.assertIn('Warning:', result.stderr)
+
+        # Directory at ~/.local/bin/plait is left untouched and prints a warning.
+        (bin_dir / 'plait').unlink()
+        (bin_dir / 'plait').mkdir()
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((bin_dir / 'plait').is_dir())
+        self.assertIn('Warning:', result.stderr)
+
+    def test_relative_plait_link_into_releases_is_replaced(self):
+        bin_dir = self.home / '.local/bin'
+        bin_dir.mkdir(parents=True)
+        (bin_dir / 'plait').symlink_to('../share/plait-host/releases/1.2.2-' + 'c' * 20 + '/bin/plait')
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (bin_dir / 'plait').resolve(),
+            self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait',
+        )
+        self.assertNotIn('Warning:', result.stderr)
+
+    def test_plait_link_failure_warns_without_failing_install(self):
+        if os.geteuid() == 0:
+            self.skipTest('root ignores directory write bits')
+        bin_dir = self.home / '.local/bin'
+        self.addCleanup(lambda: bin_dir.chmod(0o755) if bin_dir.exists() else None)
+        self.env['TEST_READONLY_BIN'] = '1'
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (bin_dir / 'plait-host').resolve(),
+            self.home / '.local/share/plait-host/releases' / BUILD / 'bin/plait-host',
+        )
+        self.assertFalse((bin_dir / 'plait').exists() or (bin_dir / 'plait').is_symlink())
+        self.assertIn('Warning:', result.stderr)
+        self.assertEqual((self.home / 'calls').read_text().splitlines(), ['install-service'])
 
 
 if __name__ == '__main__':

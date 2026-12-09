@@ -99,6 +99,54 @@ test_successful_copy_replaces_app_and_backup() {
     pass 'a successful copy installs the new app and keeps backups the person made'
 }
 
+test_refresh_cli_link_follows_only_managed_symlinks() {
+    local home="$work/cli-home"
+    local host_base="$home/Library/Application Support/Plait/Host"
+    local old_id='0.1.0-0000000000000000000a'
+    local new_id='0.1.0-0000000000000000000b'
+    local no_cli_id='0.1.0-0000000000000000000c'
+    /bin/mkdir -p \
+        "$host_base/releases/$old_id/bin" \
+        "$host_base/releases/$new_id/bin" \
+        "$host_base/releases/$no_cli_id/bin" \
+        "$home/.local/bin"
+    printf '#!/bin/sh\n' > "$host_base/releases/$old_id/bin/plait"
+    printf '#!/bin/sh\n' > "$host_base/releases/$new_id/bin/plait"
+    /bin/chmod 0755 "$host_base/releases/$old_id/bin/plait" "$host_base/releases/$new_id/bin/plait"
+
+    HOME="$home" HOST_BASE="$host_base" SCRIPT="$script" OLD_ID="$old_id" NEW_ID="$new_id" NO_CLI_ID="$no_cli_id" \
+        /bin/bash --noprofile --norc <<'CHILD'
+set -euo pipefail
+source "$SCRIPT"
+host_base=$HOST_BASE
+
+# Absent link is never created.
+refresh_cli_link "$NEW_ID"
+[[ ! -e "$HOME/.local/bin/plait" && ! -L "$HOME/.local/bin/plait" ]]
+
+# Managed symlink follows the newly activated release.
+/bin/ln -s "$host_base/releases/$OLD_ID/bin/plait" "$HOME/.local/bin/plait"
+refresh_cli_link "$NEW_ID"
+[[ $(/usr/bin/readlink "$HOME/.local/bin/plait") == "$host_base/releases/$NEW_ID/bin/plait" ]]
+
+# Release without bin/plait removes a managed symlink.
+refresh_cli_link "$NO_CLI_ID"
+[[ ! -e "$HOME/.local/bin/plait" && ! -L "$HOME/.local/bin/plait" ]]
+
+# Foreign symlink and regular file are untouched.
+/bin/ln -s /usr/local/bin/custom-plait "$HOME/.local/bin/plait"
+refresh_cli_link "$NEW_ID"
+[[ $(/usr/bin/readlink "$HOME/.local/bin/plait") == /usr/local/bin/custom-plait ]]
+
+/bin/rm -f "$HOME/.local/bin/plait"
+printf 'custom\n' > "$HOME/.local/bin/plait"
+refresh_cli_link "$NEW_ID"
+[[ ! -L "$HOME/.local/bin/plait" && $(<"$HOME/.local/bin/plait") == custom ]]
+CHILD
+    pass 'macOS host activation updates ~/.local/bin/plait only when it already links into Plait releases'
+}
+
 test_failed_copy_preserves_existing_bundles
 test_failed_swap_restores_existing_bundles
 test_successful_copy_replaces_app_and_backup
+test_refresh_cli_link_follows_only_managed_symlinks

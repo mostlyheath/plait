@@ -27,6 +27,10 @@ Use `--version <tag>` to pin a release or `--download <dir>` to verify and save 
 
 On a headless Mac host, run `plait-host update --check` and `plait-host update`. For Linux hosts, see [Remote hosts](../REMOTE.md#set-up-a-linux-host).
 
+## Command-line client
+
+Every host package includes the `plait` command (`plait --help`). On Mac, open the command palette (`Cmd-K`) and run **Install the plait command** to link `~/.local/bin/plait` to the installed host release; later host updates keep that link pointed at the active release. On Linux, the host installer and `plait-host update` link both `~/.local/bin/plait-host` and `~/.local/bin/plait` together.
+
 ## From a source checkout
 
 Contributors can install a working tree as this Mac's per-user app and host:

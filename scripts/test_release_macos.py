@@ -20,6 +20,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(directory)
             (root / "target/release").mkdir(parents=True)
             (root / "target/release/plait-host").touch()
+            (root / "target/release/plait-cli").touch()
             (root / "target/HOST_THIRD_PARTY_NOTICES.txt").touch()
             for name in ("runtime", "LICENSE", "Cargo.lock"):
                 (root / name).symlink_to(ROOT / name)
@@ -37,11 +38,17 @@ class ReleaseTests(unittest.TestCase):
                         text=True)
                     build_env = {"PLAIT_RELEASE_VERSION": output.strip()} if output else {}
                     with patch.dict(os.environ, build_env, clear=True), patch("release_macos.ROOT", root), \
-                            patch("release_macos.run"), patch("release_macos.verify_macho"), \
+                            patch("release_macos.run"), patch("release_macos.verify_macho") as verify_mock, \
                             patch("release_macos.host_notices", return_value="notices"), \
                             patch("release_macos.stage_node", return_value="22"):
                         payload, _, _ = stage_host(root / (tag or "untagged"), "0.1.0", "a" * 12)
                     component, = component_manifests(payload)
+                    self.assertTrue((component.parent / "bin/plait-host").is_file())
+                    self.assertTrue((component.parent / "bin/plait").is_file())
+                    self.assertEqual(
+                        [call.args[0].name for call in verify_mock.call_args_list],
+                        ["plait-host", "plait"],
+                    )
                     self.assertEqual(json.loads(component.read_text())["release"], expected)
 
     def test_host_notices_are_read_before_the_runtime_is_signed(self):
@@ -50,19 +57,28 @@ class ReleaseTests(unittest.TestCase):
             root = Path(directory)
             (root / "target/release").mkdir(parents=True)
             (root / "target/release/plait-host").touch()
+            (root / "target/release/plait-cli").touch()
             for name in ("runtime", "LICENSE", "Cargo.lock"):
                 (root / name).symlink_to(ROOT / name)
             order = []
             with patch.dict(os.environ, {}, clear=True), patch("release_macos.ROOT", root), \
-                    patch("release_macos.run"), patch("release_macos.verify_macho"), \
+                    patch("release_macos.run"), patch("release_macos.verify_macho") as verify_mock, \
                     patch("release_macos.stage_node", return_value="22"), \
                     patch("release_macos.signing.enabled", return_value=True), \
-                    patch("release_macos.signing.sign_code"), \
+                    patch("release_macos.signing.sign_code") as sign_mock, \
                     patch("release_macos.signing.sign_tree", side_effect=lambda *_: order.append("sign")), \
                     patch("release_macos.host_notices",
                           side_effect=lambda *_: order.append("notices") or "notices"):
                 stage_host(root / "signed", "0.1.0", "a" * 12)
             self.assertEqual(order, ["notices", "sign"])
+            self.assertEqual(
+                [call.args[0].name for call in sign_mock.call_args_list],
+                ["plait-host", "plait", "node"],
+            )
+            self.assertEqual(
+                [call.args[0].name for call in verify_mock.call_args_list],
+                ["plait-host", "plait", "node"],
+            )
 
     def test_client_stages_complete_bundled_font_notices(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -137,6 +153,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("launchctl print", script)
         self.assertIn("launchctl bootstrap", script)
         self.assertNotIn("launchctl", client_preinstall())
+
+    def test_client_preinstall_ignores_cli_and_blocks_app_bundle(self):
+        base = (
+            client_preinstall()
+            .replace("/usr/bin/sw_vers -productVersion", "printf 15.0")
+            .replace("/usr/bin/uname -m", "printf arm64")
+            .replace("/usr/bin/awk", "awk")
+        )
+        for processes, expected in [
+            (["/Users/me/Library/Application Support/Plait/Host/releases/0.1.0-aaa/bin/plait", "/Users/me/.local/bin/plait"], 0),
+            (["/Users/me/code/plait/target/debug/plait"], 1),
+            (["/Applications/Plait.app/Contents/MacOS/plait"], 1),
+            (["/Users/me/Applications/Plait.app/Contents/MacOS/Plait"], 1),
+        ]:
+            fake_ps = "printf '%s\\n' " + " ".join(f"'{line}'" for line in processes)
+            script = base.replace("/bin/ps -axww -o comm=", fake_ps)
+            result = subprocess.run(["bash", "-s", "--", "package", "/", "/"], input=script, text=True, capture_output=True)
+            self.assertEqual(result.returncode, expected, processes)
+            if expected == 1:
+                self.assertIn("Quit the Plait client", result.stderr)
 
     def test_combined_installer_contains_independently_selectable_components(self):
         host_id = host_package_id({"build_id": "0.1.0-" + "a" * 20})
