@@ -8,7 +8,6 @@ import type { Conversation, ConversationRetryPolicy, ConversationWatch, Harness,
 import type { Models } from '@earendil-works/pi-ai';
 import { RunAuthorization } from '../authorization.ts';
 import { NEVER } from '../cleanup.ts';
-import { hostAccount, loginEnvironment } from '../command/login-environment.ts';
 import { sandboxRunPath } from '../command/macos.ts';
 import type { CommandPolicy } from '../command/policy.ts';
 import type { ImageData, ImageRef } from '../images.ts';
@@ -431,14 +430,12 @@ export function createPiTurn(): RunnerTurn {
         const release = payload.release ?? hostRelease();
         const socket = payload.socket ?? hostSocket(store);
         const commandPolicy = payload.command_policy ?? 'sandboxed';
-        let runPath: string | undefined;
-        let login: ReturnType<typeof loginEnvironment> | undefined;
-        if (commandPolicy === 'trusted') {
-          login = loginEnvironment(hostAccount(), authorization.signal);
-          runPath = (await login.catch(() => undefined))?.env.PATH;
-        } else {
-          runPath = await sandboxRunPath(payload.checkout).catch(() => undefined);
-        }
+        // Starting a trusted run's login shell is running a command, which
+        // waits for the run's first approved one, so its PATH is unknown here
+        // and the block leaves out the plait line.
+        const runPath = commandPolicy === 'trusted'
+          ? undefined
+          : await sandboxRunPath(payload.checkout).catch(() => undefined);
         const facts: RunContextFacts = {
           threadId,
           machine: payload.machine ?? hostname(),
@@ -476,7 +473,6 @@ export function createPiTurn(): RunnerTurn {
           lease,
           buildCache: { store, thread: threadId },
           outputs,
-          loginEnvironment: login,
         }, {
           sink,
           approval: executor,
