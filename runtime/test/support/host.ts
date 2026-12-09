@@ -34,13 +34,19 @@ type Reply = { ok: boolean; result: { thread: Snapshot; threads: Snapshot[]; def
 export function request(store: string, value: unknown): Promise<Reply> {
   return raw(store, JSON.stringify(value) + '\n');
 }
+function operation(input: string): string {
+  try { return String((JSON.parse(input.split('\n')[0]) as { op?: unknown }).op ?? 'unknown'); } catch { return 'raw input'; }
+}
 export function raw(store: string, input: string): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const socket = connect(join(store, 'host.sock'));
     let output = '';
     // Decode across chunk boundaries: a large reply can split a multi-byte character.
     socket.setEncoding('utf8');
-    socket.setTimeout(5000, () => socket.destroy(new Error('Socket timeout')));
+    // A host that has just restarted can take several seconds to answer while it
+    // recovers runs, more on a loaded macOS runner (#336). Name the request, so a
+    // timeout says which operation was slow.
+    socket.setTimeout(20000, () => socket.destroy(new Error(`Socket timeout after 20 s: ${operation(input)}`)));
     socket.once('connect', () => socket.write(input));
     socket.on('data', chunk => {
       output += chunk.toString();
