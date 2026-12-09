@@ -281,6 +281,8 @@ pub struct Plait {
     saved_work: saved_work::SavedWork,
     folder_prompt: Option<std::rc::Rc<plait_client::machines::MachineId>>,
     notice: Option<String>,
+    /// Outcome of "Install the plait command": message and whether it is an error.
+    cli_notice: Option<(String, bool)>,
     machine_restore_notice: Option<String>,
     last_render_us: u128,
     max_render_us: u128,
@@ -513,6 +515,7 @@ impl Plait {
             saved_work: Default::default(),
             folder_prompt: None,
             notice: None,
+            cli_notice: None,
             machine_restore_notice: None,
             last_render_us: 0,
             max_render_us: 0,
@@ -1989,6 +1992,39 @@ impl Render for Plait {
                                     )
                                 },
                             )
+                            .when_some(self.cli_notice.clone(), |el, (message, error)| {
+                                let tint = if error { colors().red } else { colors().text };
+                                el.child(
+                                    row()
+                                        .id("cli-install-notice")
+                                        .role(Role::Status)
+                                        .aria_label(message.clone())
+                                        .audited()
+                                        .px_4()
+                                        .py_2()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(12.))
+                                                .text_color(rgb(tint))
+                                                .child(message),
+                                        )
+                                        .child(
+                                            icon_button(
+                                                "cli-install-notice-dismiss",
+                                                "close",
+                                                "Dismiss notice",
+                                            )
+                                            .on_activate(cx, |this, _, cx| {
+                                                this.cli_notice = None;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                            })
                             .when_some(
                                 (!show_overview)
                                     .then(|| self.build_progress_bar(cx))

@@ -94,6 +94,39 @@ fi
 ln -sfn "$base/$build/bin/plait-host" "$HOME/.local/bin/plait-host"
 step start
 "$base/$build/bin/plait-host" install-service || fail "The host service did not start."
+cli_link="$HOME/.local/bin/plait"
+cli_target="$base/$build/bin/plait"
+real_path() {{ readlink -m -- "$1" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null || true; }}
+ours=no
+if [ -L "$cli_link" ]; then
+  real_base=$(real_path "$base")
+  real_cli=$(real_path "$cli_link")
+  if [ -n "$real_base" ]; then
+    case "$real_cli" in "$real_base"/*) ours=yes ;; esac
+  fi
+fi
+if [ ! -L "$cli_target" ] && [ -f "$cli_target" ] && [ -x "$cli_target" ]; then
+  if [ "$ours" != yes ] && [ ! -e "$cli_link" ] && [ ! -L "$cli_link" ]; then
+    # Create in place: ln fails rather than overwrite a file that appeared since.
+    # Plain -s, since the script's tests also run under BSD ln.
+    ln -s -- "$cli_target" "$cli_link" 2>/dev/null || echo "Warning: could not link $cli_link." >&2
+  elif [ "$ours" = yes ]; then
+    if cli_stage=$(mktemp -d "$HOME/.local/bin/.plait-link.XXXXXX" 2>/dev/null); then
+      if ln -s -- "$cli_target" "$cli_stage/plait" 2>/dev/null && (mv -T -- "$cli_stage/plait" "$cli_link" 2>/dev/null || mv -f -- "$cli_stage/plait" "$cli_link" 2>/dev/null); then
+        rm -rf -- "$cli_stage" 2>/dev/null || true
+      else
+        rm -rf -- "$cli_stage" 2>/dev/null || true
+        echo "Warning: could not link $cli_link." >&2
+      fi
+    else
+      echo "Warning: could not link $cli_link." >&2
+    fi
+  else
+    echo "Warning: left existing $cli_link untouched; it is not managed by Plait." >&2
+  fi
+elif [ "$ours" = yes ]; then
+  rm -f -- "$cli_link" 2>/dev/null || echo "Warning: could not remove stale $cli_link link." >&2
+fi
 if loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q '=yes'; then echo linger=yes; else echo linger=no; fi
 step done
 "#,
@@ -399,6 +432,9 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = stage.join(&build).join("bin/plait");
+        std::fs::write(&cli, "#!/bin/sh\necho plait\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         let archive = home.join("host.tar.gz");
         assert!(
             Command::new("tar")
@@ -445,13 +481,26 @@ mod tests {
                 .join(&build)
                 .join("bin/plait-host")
         );
+        let cli_link = std::fs::read_link(home.join(".local/bin/plait")).unwrap();
+        assert_eq!(
+            cli_link,
+            home.join(".local/share/plait-host/releases")
+                .join(&build)
+                .join("bin/plait")
+        );
         assert_eq!(
             std::fs::read_to_string(home.join("called")).unwrap(),
             "install-service\n"
         );
         assert!(probe(&destination, &options).unwrap().installed);
-        // Installing the same build again keeps it and starts it again.
+        // Installing the same build again keeps it, starts it again, and leaves a foreign plait untouched.
+        std::fs::remove_file(home.join(".local/bin/plait")).unwrap();
+        std::fs::write(home.join(".local/bin/plait"), "user tool").unwrap();
         install(&destination, &options, &release).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.join(".local/bin/plait")).unwrap(),
+            "user tool"
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 

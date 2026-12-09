@@ -6,13 +6,16 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn unique() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!(
-        "{}-{}",
+        "{}-{}-{seq}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -176,6 +179,14 @@ fn stage(home: &Path, release: &HostRelease, archive: &Path) -> Result<PathBuf, 
         let metadata = fs::symlink_metadata(&executable)?;
         if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
             return Err(invalid("host executable is missing or not executable"));
+        }
+        // Older host packages do not ship bin/plait; accept its absence, reject a corrupt entry.
+        let cli = unpacked.join("bin/plait");
+        match fs::symlink_metadata(&cli) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(metadata) if metadata.is_file() && metadata.permissions().mode() & 0o111 != 0 => {}
+            Ok(_) => return Err(invalid("plait command is not a regular executable file")),
         }
         match fs::rename(&unpacked, &destination) {
             Ok(()) => (),
@@ -431,8 +442,42 @@ fn host_build(socket: &Path) -> Option<String> {
     reply["result"]["build_id"].as_str().map(str::to_owned)
 }
 
-fn prune_selected(name: &str, keep: &str) -> bool {
-    name != keep && valid_build_id(name)
+fn prune_selected(name: &str, keep: &str, cli_keep: Option<&str>) -> bool {
+    name != keep && cli_keep != Some(name) && valid_build_id(name)
+}
+
+fn prune_releases(releases: &Path, keep: &str, cli_link: &Path) -> Result<(), Error> {
+    let cli_release = match super::install::cli_linked_release(cli_link, releases) {
+        super::install::CliKeep::Nothing => None,
+        super::install::CliKeep::Release(release) => Some(release),
+        super::install::CliKeep::Unknown => return Ok(()),
+    };
+    let cli_keep = cli_release
+        .as_deref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str());
+    for entry in fs::read_dir(releases)?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) && prune_selected(&name, keep, cli_keep) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Ensures `~/.local/bin/plait` points to `build_id`'s `bin/plait` when present,
+/// leaving unrelated files or symlinks untouched with a warning.
+pub fn ensure_cli_link(home: &Path, build_id: &str) {
+    let link = home.join(".local/bin/plait");
+    let releases = home.join(".local/share/plait-host/releases");
+    let release = releases.join(build_id);
+    super::install::ensure_cli_link(
+        &link,
+        &releases,
+        &release,
+        super::install::CliLinkPolicy::CreateOrFollow,
+    );
 }
 
 pub fn apply(home: &Path, old: &Path, release: &HostRelease) -> Result<PathBuf, Error> {
@@ -459,13 +504,9 @@ pub fn apply(home: &Path, old: &Path, release: &HostRelease) -> Result<PathBuf, 
             let _ = fs::remove_file(link);
             return Err(error.into());
         }
-        for entry in fs::read_dir(base.join("releases"))?.flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir())
-                && prune_selected(&entry.file_name().to_string_lossy(), &release.build_id)
-            {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
+        ensure_cli_link(home, &release.build_id);
+        let releases = base.join("releases");
+        prune_releases(&releases, &release.build_id, &bin.join("plait"))?;
         Ok(new)
     })();
     let _ = fs::remove_dir_all(temp);
@@ -561,10 +602,11 @@ mod tests {
         );
         offer.tag = "v0.0.1".into();
         assert!(decide(&offer, OLD, Some(&Version::parse("0.1.0").unwrap())).is_err());
-        assert!(prune_selected(OLD, NEW));
-        assert!(!prune_selected(NEW, NEW));
-        assert!(!prune_selected(".stage.123", NEW));
-        assert!(!prune_selected("other", NEW));
+        assert!(prune_selected(OLD, NEW, None));
+        assert!(!prune_selected(OLD, NEW, Some(OLD)));
+        assert!(!prune_selected(NEW, NEW, None));
+        assert!(!prune_selected(".stage.123", NEW, None));
+        assert!(!prune_selected("other", NEW, None));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -801,6 +843,135 @@ mod tests {
         // The first answer is the old build, still running; the second is the new one.
         assert!(answers_as(&socket, NEW, Duration::from_secs(5)));
         server.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_release_bins(releases: &Path, build: &str, with_cli: bool) -> PathBuf {
+        let dir = releases.join(build).join("bin");
+        fs::create_dir_all(&dir).unwrap();
+        let host = dir.join("plait-host");
+        fs::write(&host, "host").unwrap();
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+        if with_cli {
+            let cli = dir.join("plait");
+            fs::write(&cli, "cli").unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        host
+    }
+
+    #[test]
+    fn ensure_cli_link_links_updates_and_leaves_foreign_entries_untouched() {
+        let root = scratch();
+        let bin = root.join(".local/bin");
+        let releases = root.join(".local/share/plait-host/releases");
+        let old_host = write_release_bins(&releases, OLD, true);
+        let new_host = write_release_bins(&releases, NEW, true);
+        let without_cli = "0.2.1-00000000000000000003";
+        write_release_bins(&releases, without_cli, false);
+
+        ensure_cli_link(&root, OLD);
+        assert_eq!(
+            fs::read_link(bin.join("plait")).unwrap(),
+            old_host.with_file_name("plait")
+        );
+
+        ensure_cli_link(&root, NEW);
+        assert_eq!(
+            fs::read_link(bin.join("plait")).unwrap(),
+            new_host.with_file_name("plait")
+        );
+
+        // Older release without bin/plait removes our managed link.
+        ensure_cli_link(&root, without_cli);
+        assert!(fs::symlink_metadata(bin.join("plait")).is_err());
+
+        // Foreign regular file is left untouched.
+        fs::write(bin.join("plait"), "user binary").unwrap();
+        ensure_cli_link(&root, NEW);
+        assert_eq!(
+            fs::read_to_string(bin.join("plait")).unwrap(),
+            "user binary"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prune_releases_keeps_release_targeted_by_cli_link() {
+        let root = scratch();
+        let bin = root.join(".local/bin");
+        let releases = root.join(".local/share/plait-host/releases");
+        let older = "0.0.9-00000000000000000000";
+        write_release_bins(&releases, older, true);
+        write_release_bins(&releases, OLD, true);
+        write_release_bins(&releases, NEW, true);
+        fs::create_dir_all(&bin).unwrap();
+        // Relative symlink into OLD must protect OLD from pruning.
+        symlink(
+            format!("../share/plait-host/releases/{OLD}/bin/plait"),
+            bin.join("plait"),
+        )
+        .unwrap();
+
+        // A relative link could pass through any release: prune nothing.
+        prune_releases(&releases, NEW, &bin.join("plait")).unwrap();
+        assert!(releases.join(older).exists());
+
+        // A direct link keeps only its own release.
+        fs::remove_file(bin.join("plait")).unwrap();
+        symlink(releases.join(OLD).join("bin/plait"), bin.join("plait")).unwrap();
+        prune_releases(&releases, NEW, &bin.join("plait")).unwrap();
+        assert!(releases.join(OLD).exists());
+        assert!(releases.join(NEW).exists());
+        assert!(!releases.join(older).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stage_rejects_non_executable_plait_and_accepts_executable_plait() {
+        let root = scratch();
+        let source = root.join("source");
+        fs::create_dir_all(source.join(NEW).join("bin")).unwrap();
+        fs::write(
+            source.join(NEW).join("component.json"),
+            format!(r#"{{"component":"host","build_id":"{NEW}"}}"#),
+        )
+        .unwrap();
+        let host = source.join(NEW).join("bin/plait-host");
+        fs::write(&host, "host").unwrap();
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = source.join(NEW).join("bin/plait");
+        fs::write(&cli, "cli").unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o644)).unwrap();
+        let bad = root.join("bad.tar.gz");
+        assert!(
+            Command::new("tar")
+                .arg("-czf")
+                .arg(&bad)
+                .arg("-C")
+                .arg(&source)
+                .arg(NEW)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(stage(&root, &release(&bad), &bad).is_err());
+
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        let good = root.join("good.tar.gz");
+        assert!(
+            Command::new("tar")
+                .arg("-czf")
+                .arg(&good)
+                .arg("-C")
+                .arg(&source)
+                .arg(NEW)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let staged = stage(&root, &release(&good), &good).unwrap();
+        assert!(staged.with_file_name("plait").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 }

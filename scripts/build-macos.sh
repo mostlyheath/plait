@@ -19,9 +19,9 @@ if [[ -n ${PLAIT_RELEASE_TAG:-} ]]; then
     }
     export PLAIT_RELEASE_VERSION=${BASH_REMATCH[1]}
 fi
-for component in plait plait-host; do
+for component in plait plait-host plait-cli; do
     cargo build --locked --release -p "$component" --bin "$component" --target-dir "$root/target"
 done
 cargo metadata --locked --filter-platform aarch64-apple-darwin --format-version 1 > target/macos-package-metadata.json
-python3 scripts/rust_license_report.py aarch64-apple-darwin plait plait-host
+python3 scripts/rust_license_report.py aarch64-apple-darwin plait plait-host plait-cli
 python3 scripts/package-macos.py

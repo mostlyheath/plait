@@ -191,6 +191,12 @@ pub fn install(tailnet: bool) -> io::Result<()> {
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--now", unit])?;
     println!("Enabled and started {unit}");
+    // Packaged releases keep ~/.local/bin/plait current; source builds leave it alone.
+    if let Ok(home) = crate::service::user_home()
+        && let Ok(build) = plait_release::linux::running_build(&home, &executable)
+    {
+        plait_release::linux::ensure_cli_link(&home, &build);
+    }
     if let Some(user) = env::var_os("USER")
         && let Ok(output) = Command::new("loginctl")
             .arg("show-user")

@@ -85,6 +85,7 @@ user_host="$HOME/Library/Application Support/Plait/Host"
 installed_id=$(/usr/bin/plutil -extract build_id raw -o - "$user_host/installed.json")
 [[ $installed_id == "$build_id" ]]
 "$user_host/releases/$installed_id/bin/plait-host" status
+"$user_host/releases/$installed_id/bin/plait" status
 [[ $(/usr/bin/sqlite3 "$HOME/.local/share/plait/host.sqlite" 'SELECT count(*) FROM threads') == "$before_threads" ]]
 [[ $(shasum -a 256 "$fixture/desktop/desktop.json") == "$before_draft" ]]
 printf 'Prebuilt per-user install preserved threads and drafts; in-app update ownership requirements passed.\n'

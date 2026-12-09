@@ -48,6 +48,8 @@ pub(super) enum Command {
     RefreshAgentSetup,
     /// Read the open project's Linear link and issues again.
     RefreshIssues,
+    /// Link ~/.local/bin/plait to the installed Mac host release's bin/plait.
+    InstallPlaitCli,
     /// Open Settings → New threads and set up a harness there, where its progress
     /// and any failure are shown.
     SetUpHarness(HarnessId),
@@ -133,6 +135,7 @@ impl Clone for Command {
             Self::ReloadProviders => Self::ReloadProviders,
             Self::RefreshAgentSetup => Self::RefreshAgentSetup,
             Self::RefreshIssues => Self::RefreshIssues,
+            Self::InstallPlaitCli => Self::InstallPlaitCli,
             Self::SetUpHarness(id) => Self::SetUpHarness(*id),
             Self::Thinking {
                 thread_id,
@@ -412,6 +415,15 @@ impl Plait {
             );
         }
         items.extend(action_items(self, window));
+        items.push(
+            Item::new(
+                "cli:install",
+                "Install the plait command",
+                Command::InstallPlaitCli,
+            )
+            .detail("Link ~/.local/bin/plait to the installed host release")
+            .section("Commands"),
+        );
         if self.automations.supported {
             items.push(
                 Item::new("automation:new", "New automation…", Command::NewAutomation)
@@ -788,6 +800,7 @@ impl Plait {
                     self.refresh_issues(cx);
                 }
             }
+            Command::InstallPlaitCli => self.install_plait_command(cx),
             Command::SetUpHarness(id) => {
                 // Set up first: opening Settings checks the list, and one
                 // request runs at a time.

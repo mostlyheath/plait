@@ -133,6 +133,61 @@ PYTHON
     systemctl --user daemon-reload && systemctl --user try-restart plait-host-tailnet.service
 }
 
+# Maintain ~/.local/bin/plait for the installed release without ever failing the install.
+ensure_cli_link() {
+    local releases_dir=$1 build_id=$2 bin_dir="$HOME/.local/bin"
+    local cli_link="$bin_dir/plait" cli_target="$releases_dir/$build_id/bin/plait"
+    local has_cli=false ours=false real_releases='' real_cli='' real_target='' staged=''
+
+    if [[ ! -L "$cli_target" && -f "$cli_target" && -x "$cli_target" ]]; then
+        has_cli=true
+    fi
+    if [[ -L "$cli_link" ]]; then
+        real_releases=$(readlink -m -- "$releases_dir" 2>/dev/null || true)
+        real_cli=$(readlink -m -- "$cli_link" 2>/dev/null || true)
+        if [[ -n "$real_releases" ]]; then
+            case "$real_cli" in
+                "$real_releases"/*) ours=true ;;
+            esac
+        fi
+    fi
+    if "$has_cli"; then
+        if "$ours"; then
+            # Only the direct path counts as current; an indirect one is rewritten.
+            if [[ $(readlink -- "$cli_link" 2>/dev/null) == "$cli_target" ]]; then
+                return 0
+            fi
+        elif [[ -e "$cli_link" || -L "$cli_link" ]]; then
+            printf 'Warning: left existing %s untouched; it is not managed by Plait.\n' "$cli_link" >&2
+            return 0
+        fi
+        if ! mkdir -p -- "$bin_dir" 2>/dev/null; then
+            printf 'Warning: could not link %s.\n' "$cli_link" >&2
+            return 0
+        fi
+        if ! "$ours"; then
+            # Create in place: ln fails rather than overwrite anything that appeared since.
+            ln -sT -- "$cli_target" "$cli_link" 2>/dev/null || printf 'Warning: could not link %s.\n' "$cli_link" >&2
+            return 0
+        fi
+        if ! staged=$(mktemp -d "$bin_dir/.plait-link.XXXXXXXX" 2>/dev/null); then
+            printf 'Warning: could not link %s.\n' "$cli_link" >&2
+            return 0
+        fi
+        if ln -s -- "$cli_target" "$staged/plait" 2>/dev/null && mv -T -- "$staged/plait" "$cli_link" 2>/dev/null; then
+            rm -rf -- "$staged" 2>/dev/null || true
+        else
+            rm -rf -- "$staged" 2>/dev/null || true
+            printf 'Warning: could not link %s.\n' "$cli_link" >&2
+        fi
+    elif "$ours"; then
+        if ! rm -f -- "$cli_link" 2>/dev/null; then
+            printf 'Warning: could not remove stale %s link.\n' "$cli_link" >&2
+        fi
+    fi
+    return 0
+}
+
 install_linux_host() {
     local version=$1 arch build_id base name expected actual archive releases_dir current running status migration=false count
     [[ $(uname -s) == Linux ]] || fail 'The host installer requires Linux.'
@@ -210,7 +265,10 @@ print(m.group(1))') || fail 'Could not inspect the running host service.'
     trap 'rm -rf -- "$work" "$stage"' EXIT
     if [[ ! -e "$releases_dir/$build_id" ]]; then
         tar -xzf "$archive" -C "$stage" || fail 'Could not unpack the host archive.'
-        [[ -f "$stage/$build_id/bin/plait-host" && -x "$stage/$build_id/bin/plait-host" ]] || fail 'The archive does not contain the expected host.'
+        [[ ! -L "$stage/$build_id/bin/plait-host" && -f "$stage/$build_id/bin/plait-host" && -x "$stage/$build_id/bin/plait-host" ]] || fail 'The archive does not contain the expected host.'
+        if [[ -e "$stage/$build_id/bin/plait" || -L "$stage/$build_id/bin/plait" ]]; then
+            [[ ! -L "$stage/$build_id/bin/plait" && -f "$stage/$build_id/bin/plait" && -x "$stage/$build_id/bin/plait" ]] || fail 'The archive contains an invalid plait command.'
+        fi
         mv -T -- "$stage/$build_id" "$releases_dir/$build_id" || fail 'Could not install the host release.'
     fi
     if "$migration"; then
@@ -219,13 +277,14 @@ print(m.group(1))') || fail 'Could not inspect the running host service.'
         [[ $count =~ ^0+$ ]] || fail "The host has $count active runs. Finish them before replacing the source build."
     fi
     mkdir -p -- "$HOME/.local/bin"
-    ln -sfn -- "$releases_dir/$build_id/bin/plait-host" "$HOME/.local/bin/plait-host"
-    "$releases_dir/$build_id/bin/plait-host" install-service
+    ln -sfn -- "$releases_dir/$build_id/bin/plait-host" "$HOME/.local/bin/plait-host" || fail 'Could not link ~/.local/bin/plait-host.'
+    "$releases_dir/$build_id/bin/plait-host" install-service || fail 'Could not install the host service.'
     if "$migration"; then
         systemctl --user restart plait-host.service || fail 'Could not restart plait-host.service.'
         refresh_linux_listener || printf 'Warning: could not refresh plait-host-tailnet.service.\n' >&2
         printf 'Replaced the source-built host; data in ~/.local/share/plait was kept.\n'
     fi
+    ensure_cli_link "$releases_dir" "$build_id"
     if [[ $(loginctl show-user "${USER:-}" -p Linger 2>/dev/null || true) != Linger=yes ]]; then
         printf 'The host stops at logout unless an administrator runs loginctl enable-linger $USER.\n'
     fi

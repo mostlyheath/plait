@@ -143,7 +143,8 @@ exit 0
 
 def client_preinstall():
     return '#!/bin/bash\nset -euo pipefail\n' + platform_preflight() + '''# Closing the client leaves the independent host and accepted work running.
-if /usr/bin/pgrep -x '[Pp]lait' >/dev/null; then
+# Match only the app bundle's executable so a running `plait` CLI does not block installs.
+if /bin/ps -axww -o comm= | /usr/bin/awk '{ sub(/[[:space:]]+$/, "") } $0 ~ /(^|\\/)[Pp]lait$/ && $0 !~ /\\/bin\\/plait$/ { found = 1 } END { exit !found }'; then
     echo 'Quit the Plait client, then run this client installer again. Do not stop the host.' >&2
     exit 1
 fi
@@ -211,12 +212,14 @@ def copy_runtime_sources(runtime):
 def stage_host(work, version, revision):
     host = work / "host-tree"
     (host / "bin").mkdir(parents=True)
-    shutil.copy2(ROOT / "target/release/plait-host", host / "bin/plait-host")
-    if signing.enabled():
-        signing.sign_code(host / "bin/plait-host")
-    else:
-        run("codesign", "--force", "--sign", "-", "--timestamp=none", host / "bin/plait-host")
-    verify_macho(host / "bin/plait-host")
+    for source, name in (("plait-host", "plait-host"), ("plait-cli", "plait")):
+        destination = host / "bin" / name
+        shutil.copy2(ROOT / "target/release" / source, destination)
+        if signing.enabled():
+            signing.sign_code(destination)
+        else:
+            run("codesign", "--force", "--sign", "-", "--timestamp=none", destination)
+        verify_macho(destination)
     node_version = stage_node(host)
     runtime = host / "runtime"
     copy_runtime_sources(runtime)
@@ -371,6 +374,7 @@ def build_installers(bundle, client_version, host_version, revision, work, stage
                 if item["release"] != (tag[1:] if tag else None):
                     raise ValueError(f"Packaged host release does not match build tag: {component.name}")
                 verify_macho(path.parent / "bin/plait-host")
+                verify_macho(path.parent / "bin/plait")
                 verify_macho(path.parent / "bin/node")
             else:
                 run("codesign", "--verify", "--deep", "--strict", path.parent.parent.parent)

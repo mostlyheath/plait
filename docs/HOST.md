@@ -3761,10 +3761,12 @@ These additive operations are versionless and do not change protocol versions 1â
 ## The plait command
 
 **Status: in progress; agreed on 2026-12-08.** The workspace binary
-`plait-cli` implements the read commands: `status`, `threads`, `show`,
-`watch`, `automations`, and `automation show`. Commands that change host
-state, packaging, and the run environment are planned and not yet built. It
-is the first of the host primitives in
+`plait-cli` implements the read commands (`status`, `threads`, `show`,
+`watch`, `automations`, and `automation show`), and host packaging has
+shipped (`bin/plait` in macOS and Linux host packages, linked on Linux and
+installed on Mac through the **Install the plait command** palette action).
+Commands that change host state and the run environment are planned and not
+yet built. It is the first of the host primitives in
 [The craft lane and the chore lane](CRAFT.md). Four rounds of independent
 review (GPT-6.2 Astra, high, via Codex) shaped this version, and the project
 owner agreed to it, including the binary name below, on 2026-12-08.

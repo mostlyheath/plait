@@ -54,7 +54,7 @@ def generate_reports(root, triple, components, output):
     config = output / f"about-{triple}.toml"
     config.write_text(f"targets = {json.dumps([triple])}\n" + (packaging / "about.toml").read_text())
     for component in components:
-        name = {"plait-host": "host", "plait": "client"}[component]
+        name = {"plait-host": "host", "plait-cli": "cli", "plait": "client"}[component]
         report = output / f"{name}-rust-licenses.txt"
         result = subprocess.run([tools / "bin/cargo-about", "-L", "debug", "generate", "--locked", "--fail",
                                  "--manifest-path", root / f"crates/{component}/Cargo.toml", "--config", config,
@@ -76,7 +76,7 @@ def generate_reports(root, triple, components, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("triple")
-    parser.add_argument("components", nargs="+", choices=("plait", "plait-host"))
+    parser.add_argument("components", nargs="+", choices=("plait", "plait-host", "plait-cli"))
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     generate_reports(root, args.triple, args.components, root / "target")

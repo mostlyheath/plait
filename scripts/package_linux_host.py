@@ -89,7 +89,7 @@ def build_host(revision, tag):
     env.pop("PLAIT_RELEASE_VERSION", None)
     if version is not None:
         env["PLAIT_RELEASE_VERSION"] = version
-    run("cargo", "build", "--release", "--locked", "-p", "plait-host", cwd=ROOT, env=env)
+    run("cargo", "build", "--release", "--locked", "-p", "plait-host", "-p", "plait-cli", cwd=ROOT, env=env)
     return version
 
 
@@ -105,7 +105,9 @@ def package(arch, out, node_archive, allow_dirty, tag=None):
     name = archive_name(version, revision, arch)
     release = build_host(revision, tag)
     binary = ROOT / "target/release/plait-host"
+    cli = ROOT / "target/release/plait-cli"
     check_elf(binary, arch)
+    check_elf(cli, arch)
     reported = json.loads(subprocess.check_output([str(binary), "version"], text=True))
     if reported.get("revision") != revision or reported.get("release") != release:
         raise ValueError("Host build version does not match packaging revision and release")
@@ -114,6 +116,7 @@ def package(arch, out, node_archive, allow_dirty, tag=None):
         host = Path(directory) / "host"
         (host / "bin").mkdir(parents=True)
         shutil.copy2(binary, host / "bin/plait-host")
+        shutil.copy2(cli, host / "bin/plait")
         node_version = stage_node(host, arch, node_archive)
         runtime = host / "runtime"
         copy_runtime_sources(runtime)
@@ -124,7 +127,7 @@ def package(arch, out, node_archive, allow_dirty, tag=None):
         cpu = {"x86_64": "x64", "arm64": "arm64"}[arch]
         prune_runtime(runtime, "linux", cpu)
         triple = {"x86_64": "x86_64", "arm64": "aarch64"}[arch] + "-unknown-linux-gnu"
-        generate_reports(ROOT, triple, ["plait-host"], Path(directory))
+        generate_reports(ROOT, triple, ["plait-host", "plait-cli"], Path(directory))
         notices = host_notices(ROOT, host, node_version, triple, Path(directory))
         (host / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
 

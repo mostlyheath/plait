@@ -20,6 +20,8 @@ class LinuxHostTest(unittest.TestCase):
         with patch("package_linux_host.run") as run, patch.dict(
                 "os.environ", {"PLAIT_RELEASE_VERSION": "stale"}):
             self.assertIsNone(build_host("123456789abc", None))
+            self.assertIn("plait-host", run.call_args.args)
+            self.assertIn("plait-cli", run.call_args.args)
             env = run.call_args.kwargs["env"]
             self.assertEqual(env["PLAIT_BUILD_REVISION"], "123456789abc")
             self.assertNotIn("PLAIT_RELEASE_VERSION", env)
@@ -39,13 +41,17 @@ class LinuxHostTest(unittest.TestCase):
                     run.return_value.stdout = "Used by: example 1.0.0\nLicense texts"
                     run.return_value.stderr = ""
                     with patch("rust_license_report.rust_inventory", return_value="packages\nexample 1.0.0"):
-                        generate_reports(root, triple, ["plait-host"], output)
-                command = run.call_args.args[0]
-                config = command[command.index("--config") + 1]
-                self.assertEqual(tomllib.loads(config.read_text())["targets"], [triple])
-                self.assertIn(root / "crates/plait-host/Cargo.toml", command)
-                self.assertEqual((output / "host-rust-licenses.txt").read_text(), run.return_value.stdout)
-                self.assertIn("--fail", command)
+                        generate_reports(root, triple, ["plait-host", "plait-cli"], output)
+                commands = [call.args[0] for call in run.call_args_list[-2:]]
+                for component, filename, command in (
+                    ("plait-host", "host-rust-licenses.txt", commands[0]),
+                    ("plait-cli", "cli-rust-licenses.txt", commands[1]),
+                ):
+                    config = command[command.index("--config") + 1]
+                    self.assertEqual(tomllib.loads(config.read_text())["targets"], [triple])
+                    self.assertIn(root / f"crates/{component}/Cargo.toml", command)
+                    self.assertEqual((output / filename).read_text(), run.return_value.stdout)
+                    self.assertIn("--fail", command)
 
     def test_missing_inventory_notice_aborts_generation(self):
         root = Path(__file__).resolve().parent.parent
@@ -85,6 +91,7 @@ class LinuxHostTest(unittest.TestCase):
             root = Path(directory)
             (root / "target/release").mkdir(parents=True)
             (root / "target/release/plait-host").touch()
+            (root / "target/release/plait-cli").touch()
             for name in ("crates", "runtime", "LICENSE", "Cargo.lock"):
                 (root / name).symlink_to(source / name)
             for tag, expected in ((None, None), ("v0.1.0-preview.58", "0.1.0-preview.58")):
@@ -92,15 +99,26 @@ class LinuxHostTest(unittest.TestCase):
                     out = root / (tag or "untagged")
                     reported = json.dumps({"revision": revision, "release": expected})
                     with patch("package_linux_host.ROOT", root), patch("package_linux_host.run"), \
-                            patch("package_linux_host.check_elf"), patch("package_linux_host.stage_node", return_value="22"), \
-                            patch("package_linux_host.generate_reports"), patch("package_linux_host.prune_runtime"), \
+                            patch("package_linux_host.check_elf") as check_elf_mock, \
+                            patch("package_linux_host.stage_node", return_value="22"), \
+                            patch("package_linux_host.generate_reports") as reports_mock, \
+                            patch("package_linux_host.prune_runtime"), \
                             patch("package_linux_host.check_host_binaries"), \
                             patch("package_linux_host.host_notices", return_value="notices"), \
                             patch("package_linux_host.subprocess.check_output", side_effect=[revision, "", reported]), \
                             patch.dict("os.environ", {"PLAIT_RELEASE_VERSION": "stale"}):
                         package("x86_64", out, None, False, tag)
+                    self.assertEqual(
+                        [call.args[0].name for call in check_elf_mock.call_args_list],
+                        ["plait-host", "plait-cli"],
+                    )
+                    self.assertEqual(reports_mock.call_args.args[2], ["plait-host", "plait-cli"])
                     archive, = out.glob("*.tar.gz")
                     with tarfile.open(archive) as tar:
+                        names = {Path(item.name).relative_to(Path(item.name).parts[0]).as_posix()
+                                 for item in tar if len(Path(item.name).parts) > 1}
+                        self.assertIn("bin/plait-host", names)
+                        self.assertIn("bin/plait", names)
                         component, = (item for item in tar if Path(item.name).name == "component.json")
                         self.assertEqual(json.load(tar.extractfile(component))["release"], expected)
 

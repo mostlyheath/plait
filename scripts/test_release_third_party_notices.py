@@ -45,7 +45,7 @@ class NoticesTests(unittest.TestCase):
         target = self.host / "target"
         target.mkdir()
         (self.host / "assets").symlink_to(ROOT / "assets")
-        names = ["plait", "plait-host", "normal-crate", "dev-only", "derive-only", "macro-helper"]
+        names = ["plait", "plait-host", "plait-cli", "normal-crate", "dev-only", "derive-only", "macro-helper"]
         (self.host / "Cargo.toml").write_text(
             '[workspace]\nresolver = "3"\nmembers = ' + json.dumps(names))
         for name in names:
@@ -65,6 +65,7 @@ class NoticesTests(unittest.TestCase):
         subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.host, check=True)
         (target / "client-rust-licenses.txt").write_text("Desktop crates")
         (target / "host-rust-licenses.txt").write_text("Host crates")
+        (target / "cli-rust-licenses.txt").write_text("CLI crates")
         (self.host / "component.json").write_text(json.dumps({"node_version": "26.12.0"}))
         output = self.host / "THIRD_PARTY_NOTICES.txt"
         main([str(self.host), str(output)], root=self.host)
@@ -73,7 +74,8 @@ class NoticesTests(unittest.TestCase):
         self.assertNotIn("dev-only", notices)
         self.assertNotIn("derive-only", notices)
         self.assertNotIn("macro-helper", notices)
-        for credit in ("Host crates", "Desktop crates", "Node.js 26.12.0", "Node distribution license",
+        for credit in ("Host crates", "CLI crates", "Rust packages in plait-cli", "Desktop crates",
+                       "Node.js 26.12.0", "Node distribution license",
                        "@vendor/nested 1.2.3", "Nested package license", "Nested attribution",
                        "IBM Plex Sans", "arcticicestudio", "Stillwater", "Lobe Icons"):
             self.assertIn(credit, notices)
@@ -318,6 +320,16 @@ class NoticesTests(unittest.TestCase):
         path.parent.mkdir()
         path.write_bytes(base64.b64encode(b"\0asm"))
         with self.assertRaisesRegex(ValueError, "No recorded binary license"):
+            check_host_binaries(self.host)
+
+    def test_host_binary_license_map_covers_plait_command(self):
+        (self.host / "bin").mkdir()
+        (self.host / "bin/plait").write_bytes(b"\x7fELF")
+        (self.host / "LICENSE").write_text("MIT License")
+        (self.host / "THIRD_PARTY_NOTICES.txt").write_text("CLI notices")
+        check_host_binaries(self.host)
+        (self.host / "THIRD_PARTY_NOTICES.txt").write_text("")
+        with self.assertRaisesRegex(ValueError, "Empty license"):
             check_host_binaries(self.host)
 
     def test_bundle_outside_host_runtime_requires_review(self):

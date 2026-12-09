@@ -71,15 +71,25 @@ require_idle() {
     return 1
 }
 
+# Any process named plait or Plait is a client, wherever it was built, except
+# the packaged command, which always runs from a .../bin/plait path.
+client_running() {
+    /bin/ps -axww -o comm= | /usr/bin/awk '
+        { sub(/[[:space:]]+$/, "") }
+        $0 ~ /(^|\/)[Pp]lait$/ && $0 !~ /\/bin\/plait$/ { found = 1 }
+        END { exit !found }
+    '
+}
+
 quit_client() {
-    /usr/bin/pgrep -x '[Pp]lait' >/dev/null || return 1
+    client_running || return 1
     # Quitting saves drafts and never stops host work.
     /usr/bin/osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
     for _ in $(seq 75); do
-        /usr/bin/pgrep -x '[Pp]lait' >/dev/null || return 0
+        client_running || return 0
         /bin/sleep 0.2
     done
-    fail 'Another Plait client is still running (for example a source build). Quit it and try again.'
+    fail 'Another Plait client is still running. Quit it and try again.'
 }
 
 # Earlier previews installed system-wide with Installer packages. Remove those
@@ -162,14 +172,123 @@ install_host() {
     /bin/mv "$host_base/installed.json.next" "$host_base/installed.json"
 }
 
-# Keep the installed release and the running one; older releases are unused.
+# Resolve symlinks along a path even when trailing components do not exist.
+resolve_path() {
+    local path=$1 depth=${2:-0} resolved='' part target candidate
+    local -a parts=()
+    [[ $path == /* ]] || path="$PWD/$path"
+    IFS='/' read -r -a parts <<< "$path"
+    for part in "${parts[@]+"${parts[@]}"}"; do
+        case "$part" in
+            ''|'.') continue ;;
+            '..')
+                resolved=${resolved%/*}
+                continue
+                ;;
+        esac
+        candidate="$resolved/$part"
+        if [[ -L $candidate && $depth -lt 40 ]]; then
+            target=$(/usr/bin/readlink "$candidate") || { resolved=$candidate; continue; }
+            [[ $target == /* ]] || target="${resolved:-/}/$target"
+            resolved=$(resolve_path "$target" $((depth + 1)))
+            if [[ $resolved == / ]]; then resolved=''; fi
+        elif [[ -d $candidate ]]; then
+            resolved=$(cd -- "$candidate" 2>/dev/null && pwd -P) || resolved=$candidate
+            if [[ $resolved == / ]]; then resolved=''; fi
+        else
+            resolved=$candidate
+        fi
+    done
+    printf '%s\n' "${resolved:-/}"
+}
+
+# If ~/.local/bin/plait is a symlink whose resolved target lies inside
+# $host_base/releases, print the resolved release directory; otherwise empty.
+# Prints "unknown" when the link cannot be inspected or reaches a release
+# indirectly: then any release could be on its path, so nothing is pruned.
+cli_linked_release() {
+    local link="$HOME/.local/bin/plait" real_releases real_cli rel text
+    if [[ ( -e $HOME/.local && ! -x $HOME/.local ) || ( -e $HOME/.local/bin && ! -x $HOME/.local/bin ) ]]; then
+        printf 'unknown\n'
+        return 0
+    fi
+    [[ -L $link ]] || return 0
+    text=$(/usr/bin/readlink "$link") || { printf 'unknown\n'; return 0; }
+    # A relative link could pass through any directory.
+    [[ $text == /* ]] || { printf 'unknown\n'; return 0; }
+    real_releases=$(resolve_path "$host_base/releases")
+    case "$text" in
+        "$host_base/releases/"*)
+            # Only the exact text <releases>/<id>/bin/plait is a direct link.
+            rel=${text#"$host_base/releases/"}
+            if [[ $rel =~ ^[^/]+/bin/plait$ && ${rel%%/*} != . && ${rel%%/*} != .. ]]; then
+                printf '%s\n' "$real_releases/${rel%%/*}"
+            else
+                printf 'unknown\n'
+            fi
+            return 0
+            ;;
+    esac
+    # Elsewhere, it matters only if it reaches the releases another way.
+    real_cli=$(resolve_path "$link")
+    case "$real_cli" in
+        "$real_releases/"*) printf 'unknown\n' ;;
+    esac
+}
+
+# If the person linked ~/.local/bin/plait to a Plait host release, follow the
+# newly activated release before older releases are pruned. Never create it here.
+refresh_cli_link() {
+    local build_id=$1 link="$HOME/.local/bin/plait" target real_target real_cli staged linked_release
+    linked_release=$(cli_linked_release)
+    [[ -n $linked_release ]] || return 0
+    [[ -L $link ]] || return 0
+    target="$host_base/releases/$build_id/bin/plait"
+    if [[ -f $target && -x $target && ! -L $target ]]; then
+        real_cli=$(resolve_path "$link")
+        real_target=$(resolve_path "$target")
+        # Only the direct path counts as current; an indirect one is rewritten.
+        if [[ $(/usr/bin/readlink "$link") == "$target" ]]; then return 0; fi
+        if [[ -d $link ]]; then
+            if ! /bin/ln -sfn "$target" "$link" 2>/dev/null; then
+                printf 'Warning: could not update %s.\n' "$link" >&2
+            fi
+            return 0
+        fi
+        if ! staged=$(/usr/bin/mktemp -d "$HOME/.local/bin/.plait-link.XXXXXXXX" 2>/dev/null); then
+            printf 'Warning: could not update %s.\n' "$link" >&2
+            return 0
+        fi
+        if /bin/ln -s "$target" "$staged/plait" 2>/dev/null && /bin/mv -f "$staged/plait" "$link" 2>/dev/null; then
+            /bin/rm -rf "$staged" 2>/dev/null || true
+        else
+            /bin/rm -rf "$staged" 2>/dev/null || true
+            printf 'Warning: could not update %s.\n' "$link" >&2
+        fi
+    else
+        if ! /bin/rm -f "$link" 2>/dev/null; then
+            printf 'Warning: could not remove stale %s link.\n' "$link" >&2
+        fi
+    fi
+}
+
+# Keep the installed release, the running one, and any release ~/.local/bin/plait resolves into.
 prune_hosts() {
-    local keep running release
+    local keep running cli_release release real_release
     keep=$(field build_id "$host_base/installed.json")
     running=$(active_program)
+    cli_release=$(cli_linked_release)
+    if [[ $cli_release == unknown ]]; then
+        printf 'Warning: kept older host releases; could not tell which one ~/.local/bin/plait uses.\n' >&2
+        return 0
+    fi
     for release in "$host_base"/releases/*; do
         [[ -d $release ]] || continue
         [[ ${release##*/} == "$keep" || $running == "$release/"* ]] && continue
+        if [[ -n $cli_release ]]; then
+            real_release=$(resolve_path "$release")
+            if [[ $real_release == "$cli_release" ]]; then continue; fi
+        fi
         /bin/chmod -R u+w "$release" && /bin/rm -rf "$release"
     done
 }
@@ -202,6 +321,7 @@ activate_host() {
     write_agent "$executable"
     if [[ $(active_program) == "$executable" ]]; then
         printf 'Host %s is already active.\n' "$build_id"
+        refresh_cli_link "$build_id"
         prune_hosts
         return
     fi
@@ -216,6 +336,7 @@ activate_host() {
     for _ in $(seq 100); do
         if "$executable" status >/dev/null 2>&1; then
             printf 'Host %s is active.\n' "$build_id"
+            refresh_cli_link "$build_id"
             prune_hosts
             return
         fi

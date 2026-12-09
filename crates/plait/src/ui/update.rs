@@ -85,6 +85,31 @@ impl Plait {
         .detach();
     }
 
+    pub(super) fn install_plait_command(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            self.cli_notice = Some((
+                "No home directory to link ~/.local/bin/plait into.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { install::install_cli_command(&home) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cli_notice = Some(match result {
+                    Ok(message) => (message, false),
+                    Err(error) => (error, true),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn update_available(&self) -> bool {
         matches!(self.updates, UpdateState::Available(_))
     }

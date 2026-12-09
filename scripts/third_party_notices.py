@@ -25,7 +25,11 @@ def rust_inventory(root, component, triple):
 
 
 def rust_notices(root, component, triple="aarch64-apple-darwin", report_dir=None):
-    report = "host-rust-licenses.txt" if component == "plait-host" else "client-rust-licenses.txt"
+    report = {
+        "plait-host": "host-rust-licenses.txt",
+        "plait-cli": "cli-rust-licenses.txt",
+        "plait": "client-rust-licenses.txt",
+    }[component]
     directory = report_dir or root / "target"
     return rust_inventory(root, component, triple) + "\n\n" + read_package_file(directory, directory / report)
 
@@ -253,6 +257,7 @@ def npm_notices(runtime):
 
 def host_notices(root, host, node_version, triple="aarch64-apple-darwin", report_dir=None):
     sections = [rust_notices(root, "plait-host", triple, report_dir),
+                rust_notices(root, "plait-cli", triple, report_dir),
                 f"Node.js {node_version}", (host / "NODE_LICENSE.txt").read_text()]
     sections.extend(npm_notices(host / "runtime"))
     return "\n\n".join(sections) + "\n"
