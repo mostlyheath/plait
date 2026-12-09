@@ -64,7 +64,6 @@ import { CodexRun } from './codex/run.ts';
 import { CLAUDE_MODES, CLAUDE_PROVIDER, ClaudeHarness } from './claude/harness.ts';
 import { sandboxRunPath } from './command/macos.ts';
 import { hostComponent, hostRelease, hostSocket, onPath } from './run-context.ts';
-import { preparePrivateProcess } from './host-process.ts';
 import type { RunContextFacts, RunEnvironmentSpec, RunStarter } from './run-context.ts';
 import { ClaudeRun } from './claude/run.ts';
 import { sdkDirectory } from './claude/sdk.ts';
@@ -165,10 +164,6 @@ export class Runtime {
     return result;
   }
   constructor(directory: string, models: Models, authenticated: Set<string>, socket = hostSocket(directory)) {
-    // Credential helpers and other request-time child processes inherit
-    // process.env. Keep host-private values available only at Plait's own
-    // launch boundaries instead of in that environment.
-    preparePrivateProcess();
     this.directory = directory; this.models = models; this.authenticated = authenticated; this.socket = socket;
     this.runnerRegistry = new RunnerRegistry(directory);
     this.store = new Store(directory);
