@@ -22,8 +22,8 @@ import { Workspace, WORKSPACE_TOPIC } from './workspace.ts';
 import { Folders } from './folders.ts';
 import { LinearService } from './linear/service.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import { clampThinkingLevel, createModels, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
@@ -62,6 +62,11 @@ import { ExternalEntries, transcriptPath } from './external/entries.ts';
 import { ExternalHarnesses, type ExternalRun } from './external/registry.ts';
 import { CodexRun } from './codex/run.ts';
 import { CLAUDE_MODES, CLAUDE_PROVIDER, ClaudeHarness } from './claude/harness.ts';
+import { hostAccount, loginEnvironment } from './command/login-environment.ts';
+import { sandboxRunPath } from './command/macos.ts';
+import { hostComponent, hostRelease, hostSocket, onPath } from './run-context.ts';
+import { preparePrivateProcess } from './host-process.ts';
+import type { RunContextFacts, RunEnvironmentSpec, RunStarter } from './run-context.ts';
 import { ClaudeRun } from './claude/run.ts';
 import { sdkDirectory } from './claude/sdk.ts';
 
@@ -121,6 +126,8 @@ export class Runtime {
   private runnerRegistry: RunnerRegistry;
   models: Models;
   directory: string;
+  /** The host socket runs use for PLAIT_SOCKET and the `plait` command. */
+  socket: string;
   authenticated: Set<string>;
   // Provider sign-in operations; a reload replaces `models` and `authenticated` together.
   providers?: Providers;
@@ -158,10 +165,18 @@ export class Runtime {
     void tail.then(() => { if (this.gates.get(id) === tail) this.gates.delete(id); });
     return result;
   }
-  constructor(directory: string, models: Models, authenticated: Set<string>) {
-    this.directory = directory; this.models = models; this.authenticated = authenticated;
+  constructor(directory: string, models: Models, authenticated: Set<string>, socket = hostSocket(directory)) {
+    // Credential helpers and other request-time child processes inherit
+    // process.env. Keep host-private values available only at Plait's own
+    // launch boundaries instead of in that environment.
+    preparePrivateProcess();
+    this.directory = directory; this.models = models; this.authenticated = authenticated; this.socket = socket;
     this.runnerRegistry = new RunnerRegistry(directory);
     this.store = new Store(directory);
+    this.store.automationOrigin = (thread, request) => {
+      const name = this.automations?.originName(thread, request);
+      return name === undefined ? undefined : { kind: 'automation', name };
+    };
     this.agents = new ThreadAgents(this.store);
     this.agents.recover();
     const runtime = this;
@@ -514,14 +529,7 @@ export class Runtime {
     if (op === 'host_info' || op === 'drain_for_update' || op === 'cancel_drain') {
       if (Array.isArray(input) || Object.keys(input as object).some(key => key !== 'op')) fail('invalid_request', 'Unknown operation or field.');
       if (op === 'host_info') {
-        let release: string | null = null, build_id: string | null = null;
-        try {
-          const metadata = JSON.parse(readFileSync(join(dirname(dirname(process.env.PLAIT_HOST_EXE ?? '')), 'component.json'), 'utf8'));
-          if (metadata.component === 'host') {
-            release = typeof metadata.release === 'string' ? metadata.release : null;
-            build_id = typeof metadata.build_id === 'string' ? metadata.build_id : null;
-          }
-        } catch { /* Development hosts have no packaged metadata. */ }
+        const { release, build_id } = hostComponent();
         return { schema: 1, release, build_id, protocol_min: PROTOCOL_VERSIONS[0], protocol_max: PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1], capabilities: ['drain_v1', 'checkout_identity_v1', 'project_fingerprint_v1', 'guarded_discard_v1', 'build_cache_v1', 'thread_pins_v1', 'thread_agents_v1'], storage_schema: 1 };
       }
       if (op === 'drain_for_update') {
@@ -1122,6 +1130,10 @@ export class Runtime {
       // accepted, one whose credential here depends on the login shell, so it never runs with another.
       const problem = await this.providers?.detachedRunProblem(snapshot.model.provider);
       if (problem) fail('model_unavailable', problem);
+      const startedBy = this.store.requestOrigin(snapshot.id, requestId);
+      const machine = this.workspace.identity().name;
+      const release = hostRelease();
+      const socket = this.socket;
       return this.startDetached(snapshot, requestId, mode, accept, (root, vcs) => {
         const policy = commandPolicy(this.store, snapshot.checkout, root);
         return {
@@ -1138,6 +1150,10 @@ export class Runtime {
           approval_mode: mode === 'auto' ? 'auto' : 'manual',
           ...(policy ? { command_policy: policy } : {}),
           root_identity: root,
+          started_by: startedBy,
+          machine,
+          release,
+          socket,
         };
       });
     }
@@ -1269,6 +1285,7 @@ export class Runtime {
       this.usable(current);
       await this.store.refreshRootIdentity(id, current.checkout);
       if (this.graph || this.automations) current = this.snapshot(id);
+      let startedBy: RunStarter = { kind: 'message' };
       if (request.expect) {
         const actual: Record<string, unknown> = {
           command_policy: commandPolicy(this.store, current.checkout, this.store.rootIdentity(id)),
@@ -1279,7 +1296,8 @@ export class Runtime {
         const { claim, ...settings } = request.expect;
         if (claim) {
           if (!this.automations) fail('conflict', 'Automation service is unavailable.');
-          this.automations.checkSubmission(id, claim, approval);
+          const name = this.automations.checkSubmission(id, claim, approval);
+          startedBy = { kind: 'automation', name };
         }
         for (const [key, expected] of Object.entries(settings)) {
           if (actual[key] !== expected) fail('queue_settings_changed', `Checkout setting ${key} changed before submission.`);
@@ -1290,7 +1308,7 @@ export class Runtime {
       const result = { thread_id: id, request_id: request.request_id, accepted: true };
       this.admitWork();
       const firstMessage = !current.title && !current.messages.length && !current.renamed;
-      this.notify(id,this.store.enqueue(request.request_id,request.text,result,{mode:'follow_up',approval},current,images,true));
+      this.notify(id,this.store.enqueue(request.request_id,request.text,result,{mode:'follow_up',approval},current,images,true,startedBy));
       if (firstMessage) this.naming.accepted(id, request.request_id, request.text);
       this.changed('#'); this.drainCheckout(current.checkout); return result;
     });
@@ -1408,6 +1426,48 @@ export class Runtime {
   createTurnSink(snapshot: Snapshot, phase: () => void, finish: () => void): TurnSink {
     return new InProcessSink(snapshot, this.store, head => this.save(snapshot, head), phase, finish);
   }
+  /** The facts a run states about itself, from the harness it actually runs. */
+  private async runFacts(session: Session, selected: ReturnType<ExternalHarnesses['resolveHarness']>, startedBy: RunStarter): Promise<RunContextFacts> {
+    const snapshot = session.snapshot;
+    const release = hostRelease();
+    const machine = this.workspace.identity().name;
+    if (selected.kind === 'pi') {
+      const commandPolicy = session.commandPolicy ?? 'sandboxed';
+      let path: string | undefined;
+      if (commandPolicy === 'trusted') {
+        const login = session.loginEnvironment ??= loginEnvironment(hostAccount(), session.authorization.signal);
+        path = (await login.catch(() => undefined))?.env.PATH;
+      } else {
+        path = await sandboxRunPath(snapshot.checkout).catch(() => undefined);
+      }
+      return {
+        threadId: snapshot.id, machine, release, startedBy,
+        harness: { id: 'pi', approval: snapshot.approval_mode === 'auto' ? 'auto' : 'ask', commandPolicy },
+        plaitOnPath: await onPath('plait', path, snapshot.checkout),
+      };
+    }
+    if (selected.kind !== 'external') {
+      return {
+        threadId: snapshot.id, machine, release, startedBy,
+        harness: { id: 'claude', modeId: '', mode: '', modeDetail: '' },
+        plaitOnPath: false,
+      };
+    }
+    const modeId = snapshot.harness?.mode ?? (selected.id === 'codex' ? this.codex.defaultMode() : this.claude.defaultMode());
+    const modes = selected.id === 'codex' ? CODEX_MODES : CLAUDE_MODES;
+    const mode = modes.find(candidate => candidate.id === modeId);
+    return {
+      threadId: snapshot.id, machine, release, startedBy,
+      harness: {
+        id: selected.id,
+        modeId,
+        mode: mode?.label ?? modeId,
+        modeDetail: mode?.detail ?? '',
+      },
+      // The external run methods check the environment their harness uses.
+      plaitOnPath: false,
+    };
+  }
   async run(session: Session, requestId: string, text: string): Promise<void> {
     const snapshot = session.snapshot;
     let interruption: Snapshot['error'] = null;
@@ -1433,25 +1493,32 @@ export class Runtime {
         record = session.sink ? await session.sink.emit({ type: 'record_before', capacity: this.capacity, records: this.records, dev: session.rootIdentity.dev, requestId, signal: session.authorization.signal, lease: session.lease }) : await capture();
       }
       if (session.authorization.signal.aborted) return;
-      const header = await runHeader(snapshot.checkout, vcs);
       const selected = this.external.resolveHarness(snapshot);
-      switch (selected.kind) {
-        case 'unknown': return unsupportedHarness();
-        case 'external':
-          interruption = (selected.id === 'codex'
-            ? await this.runCodex(session, requestId, text, header)
-            : await this.runClaude(session, requestId, text, header)) ?? null;
-          return;
-        case 'pi': break;
+      if (selected.kind === 'unknown') return unsupportedHarness();
+      const startedBy = this.store.origin(session.runId);
+      const facts = await this.runFacts(session, selected, startedBy);
+      if (selected.kind === 'external') {
+        const socket = this.socket;
+        interruption = (selected.id === 'codex'
+          ? await this.runCodex(session, requestId, text, facts, { socket, release: facts.release })
+          : await this.runClaude(session, requestId, text, facts, {
+            socket, release: facts.release, threadId: snapshot.id, startedBy: startedBy.kind,
+          })) ?? null;
+        return;
       }
+      const header = await runHeader(snapshot.checkout, vcs, facts);
       const executor = session.executor!;
       // The registry is built from the session itself.
       session.automationDrafts = this.automations?.offersDrafts(snapshot.id) ?? false;
+      const runEnvironment: RunEnvironmentSpec = {
+        socket: this.socket, release: facts.release, threadId: snapshot.id, startedBy: startedBy.kind,
+      };
+      session.runEnvironment = runEnvironment;
       const input: PiTurnInput = { sessionFile: join(this.directory, `${snapshot.id}.sqlite`), checkout: snapshot.checkout,
         model: { provider: snapshot.model.provider, modelId: snapshot.model.model_id }, maxTurns: this.maxTurns,
         vcs, priorOwned: this.store.owned(snapshot.id), directory: this.directory, threadId: snapshot.id,
         baseline: session.baseline, protected: session.protected, rootIdentity: session.rootIdentity, commandPolicy: session.commandPolicy,
-        trusted: session.commandPolicy === 'trusted', header,
+        trusted: session.commandPolicy === 'trusted', header, runEnvironment,
         automationDrafts: session.automationDrafts,
         mcpSettings: Object.fromEntries(this.store.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'mcp_server:%'").all().map(row => [String(row.key), String(row.value)])) };
       await executor.prepare(input, session);
@@ -1520,12 +1587,23 @@ export class Runtime {
     }
   }
   /** A Codex thread's run: one Codex turn, under Codex's own sandbox and Plait's approvals. */
-  private async runCodex(session: Session, requestId: string, text: string, instructions: string) {
+  private async runCodex(session: Session, requestId: string, text: string, facts: RunContextFacts, shared: { socket: string; release: string }) {
     const snapshot = session.snapshot;
     const id = snapshot.id;
     // Shown on edit approvals only; Codex does not honor Plait's guard on these files.
     const dirty = await approvalDirtyPaths(snapshot.checkout, threadKind(this.store, snapshot.id));
-    const lease = await this.codex.acquire();
+    const lease = await this.codex.acquire(shared);
+    let instructions: string;
+    try {
+      instructions = await runHeader(snapshot.checkout, session.vcs ?? 'git', {
+        ...facts,
+        plaitOnPath: await onPath('plait', lease.env.PATH, snapshot.checkout),
+      });
+    } catch (error) {
+      // The session does not own the lease until the header succeeds.
+      lease.release();
+      throw error;
+    }
     session.external = { harness: 'codex', supportsSteer: this.codex.supportsSteer, lease, close() { this.run?.close(); this.entries?.close(); this.lease?.release(); } };
     const model = lease.models.find(candidate => candidate.id === snapshot.model.model_id);
     if (!model) fail('model_unavailable', 'This Codex model is no longer offered by your Codex. Choose another.');
@@ -1554,12 +1632,16 @@ export class Runtime {
     return turn;
   }
   /** A Claude Code thread's run: one Claude Code process, in the thread's mode, with Plait's approvals. */
-  private async runClaude(session: Session, requestId: string, text: string, instructions: string) {
+  private async runClaude(session: Session, requestId: string, text: string, facts: RunContextFacts, runEnvironment: RunEnvironmentSpec) {
     const snapshot = session.snapshot;
     const id = snapshot.id;
     // Shown on edit approvals only; Claude Code does not honor Plait's guard on these files.
     const dirty = await approvalDirtyPaths(snapshot.checkout, threadKind(this.store, snapshot.id));
     const launch = await this.claude.launch();
+    const instructions = await runHeader(snapshot.checkout, session.vcs ?? 'git', {
+      ...facts,
+      plaitOnPath: await onPath('plait', launch.env.PATH, snapshot.checkout),
+    });
     const mode = snapshot.harness?.mode ?? this.claude.defaultMode();
     snapshot.harness = { ...snapshot.harness, id: 'claude', version: launch.install.version ?? null, mode };
     const entries = await this.gate(id, async () => new ExternalEntries(transcriptPath(this.directory, id, 'claude')));
@@ -1580,6 +1662,7 @@ export class Runtime {
         changed: path => this.store.recordWrite(id, path),
         initialized: init => this.claude.observe(launch, init),
         opened: () => void this.steer(session),
+        runEnvironment,
       });
       session.external.run = run;
       session.external.setMode = mode => run.setMode(mode);

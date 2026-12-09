@@ -8,6 +8,7 @@ import { Runtime } from '../src/runtime.ts';
 import { models } from './support/record-runtime.ts';
 import { until } from './support/host.ts';
 import { setup } from './support/safety.ts';
+import { hostExecutable } from '../src/host-process.ts';
 
 async function fixture(t: TestContext) {
   const { root, base } = await setup(t);
@@ -175,7 +176,7 @@ test('a journal read error preserves an applied Undo until recovery can index it
 
 test('live Undo with a lost helper reply and unreadable journal reports possible effects', async t => {
   const h = await fixture(t);
-  const host = process.env.PLAIT_HOST_EXE!;
+  const host = hostExecutable()!;
   await symlink(host, join(h.base, 'host'));
   const wrapper = join(h.base, 'lose-reply');
   await writeFile(wrapper, `#!/bin/sh

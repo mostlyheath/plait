@@ -18,7 +18,8 @@ const version = process.env.FAKE_CLAUDE_VERSION ?? '2.1.326';
 const KNOWN_SESSION = '6f1c2a4e-0000-4000-8000-000000000001';
 const record = (value: object) => { if (log) appendFileSync(log, `${JSON.stringify(value)}\n`); };
 const argv = process.argv.slice(2);
-record({ argv });
+const plait = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('PLAIT_')));
+record({ argv, plait });
 /** Exits once stdout is flushed; pipe writes are asynchronous on macOS. */
 const exit = (code: number): never => { process.stdout.write('', () => process.exit(code)); return undefined as never; };
 

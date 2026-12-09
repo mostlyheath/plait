@@ -16,6 +16,7 @@ import type { Snapshot } from './protocol.ts';
 import type { Store } from './store.ts';
 import { acquireCheckout, checkRoot } from './safety.ts';
 import type { LeaseHandle } from './safety.ts';
+import { hostExecutable, inheritedLockFd } from './host-process.ts';
 
 /** Records are kept this long, those of archived threads included. */
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -41,7 +42,7 @@ export type Made = {
 
 /** Runs one `plait-host` record helper: JSON in on stdin, JSON out on stdout. */
 export function helper<T>(operation: 'record' | 'prune' | 'undo' | 'review', input: unknown, lease?: LeaseHandle | number, timeout = RECORD_TIMEOUT_MS): Promise<T> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) return Promise.reject(new Error('Host record helper is not configured.'));
   const writerFd = typeof lease === 'number' ? lease : lease?.fd;
   const lifecycleFd = typeof lease === 'number' ? undefined : lease?.lifecycleFd;
@@ -51,7 +52,7 @@ export function helper<T>(operation: 'record' | 'prune' | 'undo' | 'review', inp
     // timeout stop the sandboxed copy it starts as well.
     const child = spawn(executable, [operation], {
       env: { ...process.env, PLAIT_CLEANUP_RECEIPT_FD: '8' },
-      stdio: ['pipe', 'pipe', 'pipe', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore', writerFd ?? 'ignore',
+      stdio: ['pipe', 'pipe', 'pipe', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore', writerFd ?? 'ignore',
         'ignore', 'ignore', lifecycleFd ?? 'ignore', 'pipe'],
       detached: true,
     });

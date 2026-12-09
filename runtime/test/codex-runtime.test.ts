@@ -281,6 +281,26 @@ test('an acknowledged Codex turn refusal releases the checkout without quarantin
   await lease.close();
 });
 
+test('a Codex header failure releases the app-server lease', async t => {
+  const h = await host(t);
+  let released = 0;
+  h.runtime.codex = {
+    supportsSteer: true,
+    close: async () => {},
+    acquire: async () => ({
+      env: { PATH: '' }, models: [], install: { version: null },
+      release() { released++; },
+    }),
+  } as unknown as typeof h.runtime.codex;
+  const session = {
+    snapshot: { id: 'missing-thread', checkout: join(h.store, 'missing-checkout'), model: { provider: 'codex', model_id: 'gpt-fake' } },
+    vcs: 'git',
+  };
+  const facts = { threadId: 'missing-thread', machine: 'test', harness: { id: 'codex', modeId: 'ask', mode: 'Ask', modeDetail: 'Ask' }, release: '', startedBy: { kind: 'message' }, plaitOnPath: false };
+  await assert.rejects((h.runtime as any).runCodex(session, 'request', 'text', facts, { socket: '', release: '' }));
+  assert.equal(released, 1);
+});
+
 test('a Codex interruption counts toward drain until cleanup finishes and holds the follow-up', async t => {
   const h = await host(t, 'interrupt-ignored');
   const { id } = await h.create();

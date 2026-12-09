@@ -26,6 +26,7 @@ import { ClaudeAgents, type AgentChanges } from './agents.ts';
 import { ClaudeSession } from './session.ts';
 import { ClaudeTranscript, isTurnEnd } from './transcript.ts';
 import type { Applied } from '../external/entries.ts';
+import type { RunEnvironmentSpec } from '../run-context.ts';
 
 const VIEW_ENTRIES = 100;
 const PUBLISH_MS = 16;
@@ -61,6 +62,8 @@ export type ClaudeRunContext = {
   initialized(init: SDKControlInitializeResponse): void;
   /** The run's message is sent, so steering messages can join. */
   opened(): void;
+  /** Fixed PLAIT_ values for this run's Claude Code process and its commands. */
+  runEnvironment?: RunEnvironmentSpec;
 };
 
 export class ClaudeRun {
@@ -136,6 +139,7 @@ export class ClaudeRun {
       cleanup: this.context.cleanup, query: launch.sdk.query, path: launch.install.path, env: launch.env, cwd: snapshot.checkout,
       model: this.context.model, modelInfo: known, level: this.context.level, mode: claudeMode(this.context.mode),
       resume, instructions: this.context.instructions, canUseTool: canUseToolFrom(ask),
+      runEnvironment: this.context.runEnvironment,
     });
     this.session = session;
     const stop = () => void this.interrupt();

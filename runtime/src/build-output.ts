@@ -5,6 +5,7 @@ import { fail, HostError } from './protocol.ts';
 import { rootIdentity, type FileIdentity } from './safety.ts';
 import type { Store } from './store.ts';
 import type { Managed } from './worktrees.ts';
+import { hostExecutable, inheritedLockFd } from './host-process.ts';
 
 export type Counts = { files: number; links: number; skipped: number; bytes: number; elapsed_ms: number; notes: string[] };
 export type Outcome = { warm: boolean; reason: string; directories: string[]; counts: Counts };
@@ -15,10 +16,10 @@ const cold = (reason: string): Outcome => ({ warm: false, reason, directories: [
 
 export function buildHelper<T>(input: unknown, signal?: AbortSignal, progress?: (counts: Counts) => void): Promise<T> {
   if (signal?.aborted) return Promise.reject(new HostError('cancelled', 'Build output cloning was skipped.'));
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Build output helper is not configured.');
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, ['build-output'], { env: { ...process.env, PLAIT_BUILD_LIFETIME_FD: '4' }, stdio: ['pipe', 'pipe', 'pipe', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore', 'pipe'] });
+    const child = spawn(executable, ['build-output'], { env: { ...process.env, PLAIT_BUILD_LIFETIME_FD: '4' }, stdio: ['pipe', 'pipe', 'pipe', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore', 'pipe'] });
     let pending = ''; let value: T | undefined; let error: string | undefined;
     const stop = () => { child.kill('SIGKILL'); };
     const timeout = setTimeout(stop, 150_000);

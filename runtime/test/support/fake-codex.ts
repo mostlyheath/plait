@@ -10,6 +10,7 @@ import { stdinLines } from './stdin-lines.ts';
 type Frame = { id?: string | number; method?: string; params?: any; result?: any; error?: any };
 const scenario = process.env.FAKE_CODEX_SCENARIO ?? 'turn';
 const log = process.env.FAKE_CODEX_LOG;
+const plait = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('PLAIT_')));
 
 if (process.argv[2] === '--version') {
   if (scenario === 'no-version') process.stdout.write('codex (unknown build)\n');
@@ -202,10 +203,19 @@ async function handle(frame: Frame) {
   }
 }
 
+let loggedPlait = false;
 stdinLines(line => {
-  if (log) appendFileSync(log, `${line}\n`);
   let frame: Frame;
   try { frame = JSON.parse(line); } catch { return; }
+  if (log) {
+    // Startup tests compare the first two frames. Record the environment once
+    // before the first later request, where it cannot change that handshake.
+    if (!loggedPlait && frame.method !== 'initialize' && frame.method !== 'initialized') {
+      appendFileSync(log, `${JSON.stringify({ plait })}\n`);
+      loggedPlait = true;
+    }
+    appendFileSync(log, `${line}\n`);
+  }
   handle(frame);
 }, () => process.exit(0));
 if (scenario === 'stderr') process.stderr.write(Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n') + '\n');

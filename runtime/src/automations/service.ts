@@ -323,13 +323,14 @@ export class Automations {
       if (r.op !== 'list_automations' && r.op !== 'get_automation') this.arm();
     });
   }
-  checkSubmission(thread: string, claim: { id: string; revision: number }, approval: string) {
+  checkSubmission(thread: string, claim: { id: string; revision: number }, approval: string): string {
     const row = this.db.prepare(`SELECT a.definition FROM automation_claims c
       JOIN automations a ON a.id=c.automation_id AND a.revision=c.revision
       WHERE c.id=? AND c.revision=? AND a.thread_id=? AND NOT EXISTS
       (SELECT 1 FROM automation_occurrences WHERE automation_id=a.id AND request_id=c.id)`).get(claim.id, claim.revision, thread);
     if (!row || JSON.parse(String(row.definition)).approval !== approval)
       fail('conflict', 'Automation changed before submission.');
+    return String((JSON.parse(String(row.definition)) as { name?: unknown }).name ?? '');
   }
   /**
    * Bind a Run now click to one claim, in one transaction, before anything is
@@ -360,6 +361,17 @@ export class Automations {
   }
   private receipt(automation: string, id: string) {
     return this.db.prepare('SELECT * FROM automation_occurrences WHERE automation_id=? AND request_id=?').get(automation, id);
+  }
+  /** The automation that owns a request in this thread, for requests saved before origins were columns. */
+  originName(threadId: string, requestId: string): string | undefined {
+    const row = this.db.prepare(`SELECT a.definition FROM automation_occurrences o
+      JOIN automations a ON a.id=o.automation_id
+      WHERE a.thread_id=? AND o.request_id=? ORDER BY o.due DESC LIMIT 1`).get(threadId, requestId) as { definition?: unknown } | undefined;
+    if (typeof row?.definition !== 'string') return undefined;
+    try {
+      const definition = JSON.parse(row.definition) as { name?: unknown };
+      return typeof definition.name === 'string' && definition.name.trim() ? definition.name : undefined;
+    } catch { return undefined; }
   }
   private reconcileAccepted(a: Automation, id: string, due: number, revision: number) {
     if (!this.accepted(a.thread_id, id)) return false;

@@ -36,6 +36,7 @@ import type { CommandOutputs } from './tool-output.ts';
 import type { LoginEnvironment } from './command/login-environment.ts';
 import type { CommandPolicy } from './command/policy.ts';
 import type { SkillEntry } from './skills.ts';
+import type { RunEnvironmentSpec } from './run-context.ts';
 
 export type PiTurnInput = {
   sessionFile: string; checkout: string; model: { provider: string; modelId: string };
@@ -43,6 +44,8 @@ export type PiTurnInput = {
   baseline?: string[]; protected?: FileIdentity[]; rootIdentity?: FileIdentity; commandPolicy?: CommandPolicy; skills?: SkillEntry[]; approvalMode?: 'auto' | 'manual';
   directory: string; threadId: string; trusted: boolean; header: string; mcpSettings: Record<string, string>; agentDir?: string;
   automationDrafts?: boolean;
+  /** Fixed PLAIT_ values for every command this run starts. */
+  runEnvironment?: RunEnvironmentSpec;
 };
 
 export type PiTurnResources = {
@@ -60,6 +63,7 @@ export function toolStateFor(input: PiTurnInput, resources: PiTurnResources, con
     baseline: input.baseline ?? [], protected: input.protected ?? [], rootIdentity: input.rootIdentity,
     authorization: context.authorization ?? new RunAuthorization(input.approvalMode === 'auto' ? automaticApproval : context.approval),
     mcpApproval: context.approval, commandPolicy: input.commandPolicy, skills: input.skills, automationDrafts: input.automationDrafts,
+    runEnvironment: input.runEnvironment,
     ...resources, owned: new Map(input.priorOwned.map(image => [pathKey(image.path), image])),
     record: image => context.sink.emit({ type: 'postimage', image }),
     forget: path => context.sink.emit({ type: 'forget', path }),

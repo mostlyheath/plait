@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { homedir, userInfo } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { fail } from '../protocol.ts';
+import { withoutPlait } from '../run-context.ts';
+import { hostExecutable } from '../host-process.ts';
 
 export type Account = { home: string; shell: string; user: string };
 export type LoginEnvironment = { env: Record<string, string>; source: 'login-shell' | 'fallback' };
@@ -30,8 +32,11 @@ function baseEnvironment(account: Account): Record<string, string> {
   const env: Record<string, string> = {
     HOME: account.home, USER: account.user, LOGNAME: account.user, SHELL: account.shell, PATH: SYSTEM_PATH,
   };
+  // The host's own PLAIT_ values are private. Never let one enter a login
+  // shell, and therefore never let one reach a command through this path.
+  const host = withoutPlait(process.env);
   for (const key of INHERITED) {
-    const value = process.env[key];
+    const value = host[key];
     if (value) env[key] = value;
   }
   return env;
@@ -63,7 +68,7 @@ function parse(output: string, marker: string): Record<string, string> | undefin
 
 /** Runs the login shell under the guardian so it also ends with Stop or host death. */
 function capture(account: Account, signal: AbortSignal, timeoutMs: number): Promise<Record<string, string> | undefined> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   const node = process.execPath;
   // Startup files may print anything; only text between the markers is read.
   const marker = `plait-env-${randomUUID()}`;
@@ -106,7 +111,9 @@ export async function loginEnvironment(account: Account, signal: AbortSignal, ti
   const captured = await capture(account, signal, timeoutMs);
   if (signal.aborted) fail('permission_denied', 'Run stopped.');
   if (!captured?.PATH) return fallbackEnvironment(account);
-  const env = { ...baseEnvironment(account), ...captured };
+  // A person's startup files may export PLAIT_ values too. They are not the
+  // run's values; the runtime adds those after this environment is complete.
+  const env = { ...baseEnvironment(account), ...withoutPlait(captured) };
   for (const key of [...HOST_PRIVATE, ...SHELL_STATE]) delete env[key];
   return { env, source: 'login-shell' };
 }

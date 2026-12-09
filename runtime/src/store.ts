@@ -12,6 +12,7 @@ import { CommandOutputs } from './tool-output.ts';
 import { LinearCache } from './linear/cache.ts';
 import { checkRoot } from './safety.ts';
 import type { FileIdentity, Postimage } from './safety.ts';
+import type { RunStarter } from './run-context.ts';
 
 type Row = Record<string, unknown>;
 /** An input placed in the conversation store. `text` is absent for an input saved without its text. */
@@ -25,11 +26,15 @@ const columns = [
   ['threads', 'pinned_at', 'INTEGER'], ['threads', 'pin_changed_at', 'INTEGER NOT NULL DEFAULT 0'],
   ['threads', 'created_at', 'INTEGER'], ['threads', 'updated_at', 'INTEGER'],
   ['requests', 'state', 'TEXT'], ['requests', 'queue', 'TEXT'],
+  ['requests', 'started_by', 'TEXT'], ['requests', 'automation_name', 'TEXT'],
   // Null for Pi, so threads saved before version 4 need no backfill.
   ['threads', 'harness', 'TEXT'],
   ['threads', 'records_revision', 'INTEGER NOT NULL DEFAULT 0'],
   ['records', 'undoes', 'TEXT'],
   ['runs', 'outcome', 'TEXT'],
+  // Who started a run, so a later recovery can say the same words.
+  ['runs', 'started_by', 'TEXT'],
+  ['runs', 'automation_name', 'TEXT'],
 ];
 const summary = (row: Row): Summary => ({
   id: String(row.id), checkout: String(row.checkout), model: JSON.parse(String(row.model)), status: String(row.status),
@@ -49,6 +54,8 @@ export class Store {
   images: Images;
   linear: LinearCache;
   waiters: CheckoutQueue;
+  /** Resolves requests written before their origin columns existed. */
+  automationOrigin?: (threadId: string, requestId: string) => RunStarter | undefined;
   private txDepth = 0;
   constructor(directory: string) {
     this.db = new DatabaseSync(join(directory, 'host.sqlite'));
@@ -201,8 +208,33 @@ export class Store {
     return owner ? String(owner.run_request) : undefined;
   }
   createRun(runId: string, threadId: string, requestId: string, harness: string): void {
-    this.db.prepare('INSERT OR IGNORE INTO runs (run_id,thread_id,request_id,harness,state,last_seq,created_at) VALUES (?,?,?,?,?,0,?)')
-      .run(runId, threadId, requestId, harness, 'preparing', Date.now());
+    const origin = this.requestOrigin(threadId, requestId);
+    this.db.prepare('INSERT OR IGNORE INTO runs (run_id,thread_id,request_id,harness,state,last_seq,created_at,started_by,automation_name) VALUES (?,?,?,?,?,0,?,?,?)')
+      .run(runId, threadId, requestId, harness, 'preparing', Date.now(), origin.kind,
+        origin.kind === 'automation' ? origin.name : null);
+  }
+  /** Who started a queued request; direct submissions have no row here. */
+  requestOrigin(threadId: string, requestId: string): RunStarter {
+    const row = this.db.prepare('SELECT started_by,automation_name FROM requests WHERE scope=? AND id=?').get(threadId, requestId) as Row | undefined;
+    if (row?.started_by === 'automation' && typeof row.automation_name === 'string') {
+      return { kind: 'automation', name: row.automation_name };
+    }
+    if (row && row.started_by == null) {
+      // Before the origin columns were additive, an automation occurrence was
+      // the durable record that tied a request back to its automation. Request
+      // IDs are unique only inside a thread, so match both.
+      const origin = this.automationOrigin?.(threadId, requestId);
+      if (origin) return origin;
+    }
+    return { kind: 'message' };
+  }
+  /** Who started the run; older rows and messages default to the person. */
+  origin(runId: string): RunStarter {
+    const row = this.db.prepare('SELECT started_by,automation_name FROM runs WHERE run_id=?').get(runId) as Row | undefined;
+    if (row?.started_by === 'automation' && typeof row.automation_name === 'string') {
+      return { kind: 'automation', name: row.automation_name };
+    }
+    return { kind: 'message' };
   }
   run(runId: string): { run_id: string; thread_id: string; request_id: string; harness: string; state: string; last_seq: number; created_at: number; finished_at: number | null } | undefined {
     const row = this.db.prepare('SELECT run_id,thread_id,request_id,harness,state,last_seq,created_at,finished_at FROM runs WHERE run_id=?').get(runId);
@@ -364,12 +396,13 @@ export class Store {
   }
   private refreshQueue(snapshot: Snapshot) { snapshot.queued = this.queue(snapshot.id).map(queuedView); }
   /** Accepts an input behind the active run. It joins the conversation only when it starts. */
-  enqueue(id: string, text: string, result: unknown, queued: NonNullable<InputRecord['queued']>, snapshot: Snapshot, images: string[] = [], checkoutWait = false) {
+  enqueue(id: string, text: string, result: unknown, queued: NonNullable<InputRecord['queued']>, snapshot: Snapshot, images: string[] = [], checkoutWait = false, startedBy?: RunStarter) {
     const bytes = Buffer.byteLength(text) + this.images.refs(snapshot.id, images).reduce((n, image) => n + image.size, 0);
     this.waiters.check(snapshot, bytes);
     return this.transaction(() => {
-      this.db.prepare("INSERT INTO requests (scope,id,hash,result,input,anchor,state,queue) VALUES (?,?,?,?,?,?,'queued',?)")
-        .run(snapshot.id, id, digest(images.length ? { text, images } : text), JSON.stringify(result), JSON.stringify(text), this.head(snapshot.id), JSON.stringify(queued));
+      this.db.prepare("INSERT INTO requests (scope,id,hash,result,input,anchor,state,queue,started_by,automation_name) VALUES (?,?,?,?,?,?,'queued',?,?,?)")
+        .run(snapshot.id, id, digest(images.length ? { text, images } : text), JSON.stringify(result), JSON.stringify(text), this.head(snapshot.id), JSON.stringify(queued),
+          startedBy?.kind ?? 'message', startedBy?.kind === 'automation' ? startedBy.name : null);
       this.images.attach(snapshot.id, id, images);
       this.waiters.add(snapshot, id, queued.approval, checkoutWait ? 'checkout' : 'follow_up', bytes);
       if (checkoutWait) {
