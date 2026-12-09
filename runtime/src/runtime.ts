@@ -62,7 +62,6 @@ import { ExternalEntries, transcriptPath } from './external/entries.ts';
 import { ExternalHarnesses, type ExternalRun } from './external/registry.ts';
 import { CodexRun } from './codex/run.ts';
 import { CLAUDE_MODES, CLAUDE_PROVIDER, ClaudeHarness } from './claude/harness.ts';
-import { hostAccount, loginEnvironment } from './command/login-environment.ts';
 import { sandboxRunPath } from './command/macos.ts';
 import { hostComponent, hostRelease, hostSocket, onPath } from './run-context.ts';
 import { preparePrivateProcess } from './host-process.ts';
@@ -1435,8 +1434,11 @@ export class Runtime {
       const commandPolicy = session.commandPolicy ?? 'sandboxed';
       let path: string | undefined;
       if (commandPolicy === 'trusted') {
-        const login = session.loginEnvironment ??= loginEnvironment(hostAccount(), session.authorization.signal);
-        path = (await login.catch(() => undefined))?.env.PATH;
+        // Starting the login shell is running a command, which must wait for
+        // the run's first approved one. Use its PATH only if already loaded;
+        // otherwise the block leaves out the plait line.
+        const loaded = session.loginEnvironment?.catch(() => undefined);
+        path = loaded ? (await Promise.race([loaded, Promise.resolve(undefined)]))?.env.PATH : undefined;
       } else {
         path = await sandboxRunPath(snapshot.checkout).catch(() => undefined);
       }

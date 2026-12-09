@@ -155,7 +155,8 @@ test('the full host-supplied block stays below 2 KiB with long realistic values'
 test('the worst-case block shortens only variable values and keeps long automation names distinct', async t => {
   const { base } = await setup(t);
   let deep = base;
-  for (const part of ['a', 'b', 'c', 'd', 'e']) deep = join(deep, part.repeat(180));
+  // Long, but the branch's ref file must stay under macOS's 1024-byte path limit.
+  for (const part of ['a', 'b', 'c', 'd']) deep = join(deep, part.repeat(160));
   await mkdir(deep, { recursive: true });
   await exec('/usr/bin/git', ['init', '-q', deep]);
   await writeFile(join(deep, 'tracked.txt'), 'base\n');
