@@ -414,6 +414,48 @@ fn activate(
     }
     Ok(())
 }
+/// Activates `new` and points `bin/plait-host` at it. The link is staged
+/// before activation, so only its final rename can fail afterwards, and then
+/// the previous release is switched back so the service and the command agree.
+fn activate_and_link(
+    new: &Path,
+    old: &Path,
+    directory: &Path,
+    systemctl: &Path,
+    bin: &Path,
+    ready: impl Fn() -> bool,
+) -> Result<(), Error> {
+    fs::create_dir_all(bin)?;
+    let staged = bin.join(format!(".plait-host.{}", unique()));
+    symlink(new, &staged)?;
+    if let Err(error) = activate(new, old, directory, systemctl, ready) {
+        return Err(with_leftover(error, &staged));
+    }
+    let Err(error) = fs::rename(&staged, bin.join("plait-host")) else {
+        return Ok(());
+    };
+    let error = match switch(old, directory, systemctl) {
+        Ok(()) => Error::Unsupported(format!(
+            "Could not link ~/.local/bin/plait-host: {error}. Previous release was restarted."
+        )),
+        Err(rollback) => Error::Unsupported(format!(
+            "Could not link ~/.local/bin/plait-host: {error}. Rollback failed: {rollback}"
+        )),
+    };
+    Err(with_leftover(error, &staged))
+}
+
+/// Removes the staged link; if that fails too, says where it was left.
+fn with_leftover(error: Error, staged: &Path) -> Error {
+    match fs::remove_file(staged) {
+        Ok(()) => error,
+        Err(removal) => Error::Unsupported(format!(
+            "{error} Could not remove {}: {removal}",
+            staged.display()
+        )),
+    }
+}
+
 /// Whether the host on `socket` answers `host_info` as `build` before `limit`.
 /// The restart stopped the previous process, so an answer from the old build
 /// means the service did not switch.
@@ -493,17 +535,10 @@ pub fn apply(home: &Path, old: &Path, release: &HostRelease) -> Result<PathBuf, 
         idle(home, old)?;
         let directory = systemd_user_directory()?;
         let socket = home.join(".local/share/plait/host.sock");
-        activate(&new, old, &directory, Path::new("systemctl"), || {
+        let bin = home.join(".local/bin");
+        activate_and_link(&new, old, &directory, Path::new("systemctl"), &bin, || {
             answers_as(&socket, &release.build_id, Duration::from_secs(20))
         })?;
-        let bin = home.join(".local/bin");
-        fs::create_dir_all(&bin)?;
-        let link = bin.join(format!(".plait-host.{}", unique()));
-        symlink(&new, &link)?;
-        if let Err(error) = fs::rename(&link, bin.join("plait-host")) {
-            let _ = fs::remove_file(link);
-            return Err(error.into());
-        }
         ensure_cli_link(home, &release.build_id);
         let releases = base.join("releases");
         prune_releases(&releases, &release.build_id, &bin.join("plait"))?;
@@ -814,6 +849,52 @@ mod tests {
         }
         assert!(activate(&new, &old, &root, &systemctl, || false).is_err());
         assert_eq!(fs::read_to_string(log).unwrap(), "old\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_host_link_after_activation_restarts_the_previous_release() {
+        let root = scratch();
+        let old = root.join("old");
+        let new = root.join("new");
+        let systemctl = root.join("systemctl");
+        let log = root.join("log");
+        for (path, body) in [
+            (
+                &old,
+                format!("#!/bin/sh\necho old >> '{}'\n", log.display()),
+            ),
+            (
+                &new,
+                format!("#!/bin/sh\necho new >> '{}'\n", log.display()),
+            ),
+            (&systemctl, "#!/bin/sh\nexit 0\n".into()),
+        ] {
+            install_script(path, &body);
+        }
+        // A non-empty directory where the link goes makes the rename fail.
+        let bin = root.join("bin");
+        fs::create_dir_all(bin.join("plait-host/keep")).unwrap();
+        let error = activate_and_link(&new, &old, &root, &systemctl, &bin, || true).unwrap_err();
+        assert!(
+            error.to_string().contains("Previous release was restarted"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), "new\nold\n");
+        // The staged link is removed and the directory is left as it was.
+        let names: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["plait-host"]);
+
+        // With nothing in the way, the link points at the new release.
+        fs::remove_dir_all(bin.join("plait-host")).unwrap();
+        fs::write(&log, "").unwrap();
+        activate_and_link(&new, &old, &root, &systemctl, &bin, || true).unwrap();
+        assert_eq!(fs::read_link(bin.join("plait-host")).unwrap(), new);
+        assert_eq!(fs::read_to_string(&log).unwrap(), "new\n");
         fs::remove_dir_all(root).unwrap();
     }
 
