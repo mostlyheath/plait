@@ -129,9 +129,16 @@ export class TurnExecutor implements AuthorizationPolicy {
   }
   async watch(root: Conversation, sink: TurnSink, inputs: () => Promise<InputRecord[]>, contextWindow: () => number | null) {
     const watch = await root.watch(context);
+    // A failure already recorded when the watch attaches belongs to an earlier
+    // run, such as one recovery aborted. Pi keeps it until the next run starts,
+    // and a view published before then must not mark the new run as failed.
+    let earlier: unknown;
+    let first = true;
     watch.start(async call => {
       if (call.kind !== 'value') return;
-      sink.emit({ type: 'live', projection: call.value, inputs: await inputs(), contextWindow: contextWindow() });
+      if (first) { earlier = failureTask(call.value); first = false; }
+      const projection = earlier !== undefined && failureTask(call.value) === earlier ? withoutFailure(call.value) : call.value;
+      sink.emit({ type: 'live', projection, inputs: await inputs(), contextWindow: contextWindow() });
       sink.emit({ type: 'commit', head: Math.max(0, ...call.value.entries.map(entry => Number(entry.id))) });
     });
     return watch;
@@ -350,4 +357,13 @@ export class InProcessSink implements TurnSink {
       case 'finished': this.flush(); this.finished = true; this.finish(); break;
     }
   }
+}
+
+type LiveDoc = { runFailure?: { taskId?: unknown } };
+function failureTask(view: { docs: Record<string, unknown> }): unknown {
+  return (view.docs['pi.live'] as LiveDoc | undefined)?.runFailure?.taskId;
+}
+function withoutFailure<T extends { docs: Record<string, unknown> }>(view: T): T {
+  const { runFailure: _earlier, ...live } = view.docs['pi.live'] as LiveDoc;
+  return { ...view, docs: { ...view.docs, 'pi.live': live } };
 }
