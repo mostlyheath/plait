@@ -10,7 +10,9 @@ import { createPiTurn } from '../src/runner/pi-runner.ts';
 import { acquireCheckout } from '../src/safety.ts';
 import { loginEnvironment } from '../src/command/login-environment.ts';
 import { HostError } from '../src/protocol.ts';
-import { runEnvironment, runContextDetails, runContextOpening, MAX_RUN_CONTEXT_BYTES } from '../src/run-context.ts';
+// hostRelease reads the same component.json as the host under test: empty for a
+// development build, the packaged release in the installed-layout release check.
+import { hostRelease, runEnvironment, runContextDetails, runContextOpening, MAX_RUN_CONTEXT_BYTES } from '../src/run-context.ts';
 import type { RunContextFacts } from '../src/run-context.ts';
 import { rootIdentity, runHeader } from '../src/safety.ts';
 import { sandboxCommandPath, sandboxRunPath } from '../src/command/macos.ts';
@@ -263,7 +265,7 @@ for (const policy of ['trusted', 'sandboxed'] as const) {
     assert.match(contexts[0], new RegExp(`Command policy: ${policy}`));
     checkPlait(tool.output, {
       PLAIT_RUN: '1', PLAIT_THREAD_ID: id, PLAIT_SOCKET: join(h.store, 'host.sock'),
-      PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: '',
+      PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: hostRelease(),
     });
   });
 }
@@ -275,7 +277,7 @@ test('a Codex app-server gets only the shared run variables, not the thread or i
   await h.finish(thread.id);
   const frames = (await readFile(join(h.store, 'frames.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const env = frames.filter(frame => frame.plait).at(-1)?.plait;
-  assert.deepEqual(env, { PLAIT_RUN: '1', PLAIT_SOCKET: join(h.store, 'host.sock'), PLAIT_RELEASE: '' });
+  assert.deepEqual(env, { PLAIT_RUN: '1', PLAIT_SOCKET: join(h.store, 'host.sock'), PLAIT_RELEASE: hostRelease() });
   const instructions = frames.find(frame => frame.method === 'thread/start')?.params.developerInstructions;
   assert.match(instructions, new RegExp(`Thread ID: ${thread.id}`));
   assert.match(instructions, /Harness: Codex/);
@@ -291,7 +293,7 @@ test('a Claude Code process gets all five run variables and the words name its m
   const env = frames.filter(frame => frame.plait && frame.argv?.includes('stream-json')).at(-1)?.plait;
   assert.deepEqual(env, {
     PLAIT_RUN: '1', PLAIT_THREAD_ID: thread.id, PLAIT_SOCKET: join(h.store, 'host.sock'),
-    PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: '',
+    PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: hostRelease(),
   });
 });
 
@@ -475,7 +477,7 @@ test('a RunnerSupervisor launch gives a detached Pi command exactly the five run
   assert.equal(tool?.status, 'done', JSON.stringify(runtime.snapshot(id).error));
   checkPlait(tool!.output, {
     PLAIT_RUN: '1', PLAIT_THREAD_ID: id, PLAIT_SOCKET: join(store, 'host.sock'),
-    PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: '',
+    PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: hostRelease(),
   });
 });
 
