@@ -107,8 +107,9 @@ if [ -L "$cli_link" ]; then
 fi
 if [ ! -L "$cli_target" ] && [ -f "$cli_target" ] && [ -x "$cli_target" ]; then
   if [ "$ours" != yes ] && [ ! -e "$cli_link" ] && [ ! -L "$cli_link" ]; then
-    # Create in place: ln fails rather than overwrite anything that appeared since.
-    ln -sT -- "$cli_target" "$cli_link" 2>/dev/null || echo "Warning: could not link $cli_link." >&2
+    # Create in place: ln fails rather than overwrite a file that appeared since.
+    # Plain -s, since the script's tests also run under BSD ln.
+    ln -s -- "$cli_target" "$cli_link" 2>/dev/null || echo "Warning: could not link $cli_link." >&2
   elif [ "$ours" = yes ]; then
     if cli_stage=$(mktemp -d "$HOME/.local/bin/.plait-link.XXXXXX" 2>/dev/null); then
       if ln -s -- "$cli_target" "$cli_stage/plait" 2>/dev/null && (mv -T -- "$cli_stage/plait" "$cli_link" 2>/dev/null || mv -f -- "$cli_stage/plait" "$cli_link" 2>/dev/null); then
