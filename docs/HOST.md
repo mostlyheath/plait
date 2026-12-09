@@ -3762,7 +3762,6 @@ These additive operations are versionless and do not change protocol versions 1â
 
 ## The plait command
 
-**Status: in progress; agreed on 2026-12-08.** The workspace binary
 **Status: built; agreed on 2026-12-08.** Every part of this section is
 built: the read and write commands in `plait-cli`, host packaging (`bin/plait`
 in macOS and Linux host packages, linked on Linux and installed on Mac through
