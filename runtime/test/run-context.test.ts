@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
@@ -476,4 +477,25 @@ test('a RunnerSupervisor launch gives a detached Pi command exactly the five run
     PLAIT_RUN: '1', PLAIT_THREAD_ID: id, PLAIT_SOCKET: join(store, 'host.sock'),
     PLAIT_STARTED_BY: 'message', PLAIT_RELEASE: '',
   });
+});
+
+test('constructing a Runtime leaves the process’s own PLAIT_ variables alone', async t => {
+  // Only the host's entry points strip private values. A Runtime made inside
+  // a test process must not remove what that process needs, such as
+  // PLAIT_HOST_BINARY, which the installed-layout release check depends on.
+  const before = { PLAIT_HOST_BINARY: process.env.PLAIT_HOST_BINARY, PLAIT_HOST_EXE: process.env.PLAIT_HOST_EXE };
+  process.env.PLAIT_HOST_BINARY = '/kept/plait-host';
+  process.env.PLAIT_HOST_EXE = '/kept/plait-host';
+  t.after(() => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'plait-runtime-env-')));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const runtime = new Runtime(directory, createModels(), new Set());
+  try {
+    assert.equal(process.env.PLAIT_HOST_BINARY, '/kept/plait-host');
+    assert.equal(process.env.PLAIT_HOST_EXE, '/kept/plait-host');
+  } finally { await runtime.close(); }
 });
