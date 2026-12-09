@@ -7,6 +7,7 @@ import { fail, failure, HostError, HARNESSES, THINKING_LEVELS } from './protocol
 import type { Snapshot, HarnessId, ThinkingLevel, ApprovalMode, Failure } from './protocol.ts';
 import type { Store } from './store.ts';
 import type { FileIdentity } from './safety.ts';
+import { hostExecutable, inheritedLockFd } from './host-process.ts';
 
 export type Parent = { root: string; identity: FileIdentity; main: string; main_identity: FileIdentity; common: string; common_identity: FileIdentity; base: string };
 export type Create = { op: 'create_worktree_thread'; request_id: string; parent: Parent; harness: HarnessId; provider: string; model_id: string; thinking?: ThinkingLevel; mode?: string; approval: ApprovalMode };
@@ -65,10 +66,10 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 export function worktreeHelper<T>(input: unknown): Promise<T> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Host worktree helper is not configured.');
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, ['worktree'], { detached: true, stdio: ['pipe', 'pipe', 'pipe', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore'] });
+    const child = spawn(executable, ['worktree'], { detached: true, stdio: ['pipe', 'pipe', 'pipe', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore'] });
     let output = '';
     const stop = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { child.kill('SIGKILL'); } };
     const timer = setTimeout(stop, 160_000);

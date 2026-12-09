@@ -36,6 +36,7 @@ import type { CommandOutputs } from './tool-output.ts';
 import type { LoginEnvironment } from './command/login-environment.ts';
 import type { CommandPolicy } from './command/policy.ts';
 import type { SkillEntry } from './skills.ts';
+import type { RunEnvironmentSpec } from './run-context.ts';
 
 export type PiTurnInput = {
   sessionFile: string; checkout: string; model: { provider: string; modelId: string };
@@ -43,6 +44,8 @@ export type PiTurnInput = {
   baseline?: string[]; protected?: FileIdentity[]; rootIdentity?: FileIdentity; commandPolicy?: CommandPolicy; skills?: SkillEntry[]; approvalMode?: 'auto' | 'manual';
   directory: string; threadId: string; trusted: boolean; header: string; mcpSettings: Record<string, string>; agentDir?: string;
   automationDrafts?: boolean;
+  /** Fixed PLAIT_ values for every command this run starts. */
+  runEnvironment?: RunEnvironmentSpec;
 };
 
 export type PiTurnResources = {
@@ -60,6 +63,7 @@ export function toolStateFor(input: PiTurnInput, resources: PiTurnResources, con
     baseline: input.baseline ?? [], protected: input.protected ?? [], rootIdentity: input.rootIdentity,
     authorization: context.authorization ?? new RunAuthorization(input.approvalMode === 'auto' ? automaticApproval : context.approval),
     mcpApproval: context.approval, commandPolicy: input.commandPolicy, skills: input.skills, automationDrafts: input.automationDrafts,
+    runEnvironment: input.runEnvironment,
     ...resources, owned: new Map(input.priorOwned.map(image => [pathKey(image.path), image])),
     record: image => context.sink.emit({ type: 'postimage', image }),
     forget: path => context.sink.emit({ type: 'forget', path }),
@@ -125,9 +129,16 @@ export class TurnExecutor implements AuthorizationPolicy {
   }
   async watch(root: Conversation, sink: TurnSink, inputs: () => Promise<InputRecord[]>, contextWindow: () => number | null) {
     const watch = await root.watch(context);
+    // A failure already recorded when the watch attaches belongs to an earlier
+    // run, such as one recovery aborted. Pi keeps it until the next run starts,
+    // and a view published before then must not mark the new run as failed.
+    let earlier: unknown;
+    let first = true;
     watch.start(async call => {
       if (call.kind !== 'value') return;
-      sink.emit({ type: 'live', projection: call.value, inputs: await inputs(), contextWindow: contextWindow() });
+      if (first) { earlier = failureTask(call.value); first = false; }
+      const projection = earlier !== undefined && failureTask(call.value) === earlier ? withoutFailure(call.value) : call.value;
+      sink.emit({ type: 'live', projection, inputs: await inputs(), contextWindow: contextWindow() });
       sink.emit({ type: 'commit', head: Math.max(0, ...call.value.entries.map(entry => Number(entry.id))) });
     });
     return watch;
@@ -346,4 +357,13 @@ export class InProcessSink implements TurnSink {
       case 'finished': this.flush(); this.finished = true; this.finish(); break;
     }
   }
+}
+
+type LiveDoc = { runFailure?: { taskId?: unknown } };
+function failureTask(view: { docs: Record<string, unknown> }): unknown {
+  return (view.docs['pi.live'] as LiveDoc | undefined)?.runFailure?.taskId;
+}
+function withoutFailure<T extends { docs: Record<string, unknown> }>(view: T): T {
+  const { runFailure: _earlier, ...live } = view.docs['pi.live'] as LiveDoc;
+  return { ...view, docs: { ...view.docs, 'pi.live': live } };
 }

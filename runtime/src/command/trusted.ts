@@ -8,6 +8,8 @@ import { trustedPlatform } from './platform.ts';
 import { runGuardian, COMMAND_TIMEOUT_MS } from './supervisor.ts';
 import { hostAccount, loginEnvironment } from './login-environment.ts';
 import type { Account, LoginEnvironment } from './login-environment.ts';
+import { runEnvironment } from '../run-context.ts';
+import type { RunEnvironmentSpec } from '../run-context.ts';
 
 /** The parts of a run that a trusted command reads and reconciles. */
 export type TrustedRun = {
@@ -19,6 +21,8 @@ export type TrustedRun = {
   record?: (image: Postimage) => void;
   forget?: (path: string) => void;
   loginEnvironment?: Promise<LoginEnvironment>;
+  /** The fixed PLAIT_ values for this run, added after the login environment. */
+  runEnvironment?: RunEnvironmentSpec;
 };
 export type TrustedOptions = { account?: Account; timeoutMs?: number; capture?: (chunk: string) => void };
 
@@ -129,9 +133,12 @@ export async function trustedCommand(run: TrustedRun, text: string, signal: Abor
     ? 'Plait: the login-shell environment could not be read; using a minimal PATH.\n' : '';
   const before = await dirtyStamps(root, run.baseline);
   await dropDrifted(run);
+  // Never mutate the cached login environment: MCP and later commands share
+  // it. Each command gets the same fixed run values over a clean copy.
+  const env = runEnvironment(environment.env, run.runEnvironment);
   let result = ''; let failure: unknown;
   try {
-    result = await runGuardian({ root, text, cleanup: run.lease?.cleanup, env: environment.env, checkoutFd: run.lease?.fd, lifecycleFd: run.lease?.lifecycleFd, trusted: true },
+    result = await runGuardian({ root, text, cleanup: run.lease?.cleanup, env, checkoutFd: run.lease?.fd, lifecycleFd: run.lease?.lifecycleFd, trusted: true },
       signal, output, options.timeoutMs ?? COMMAND_TIMEOUT_MS, options.capture);
   } catch (error) { failure = error ?? new Error('Command failed.'); }
   // Reconcile after success, failure, and Stop alike: a killed command still ran.

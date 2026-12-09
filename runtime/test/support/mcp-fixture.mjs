@@ -99,6 +99,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     let text = name === 'large' ? 'big-data-'.repeat(25000) : `${message.params.arguments.text ?? 'hello'} ${process.env.FIXTURE_SECRET ?? ''} ${process.env.FIXTURE_EXPANDED ?? ''} ${process.env.FIXTURE_COMMAND ?? ''}`;
     if (mode === 'sockets') text = await sockets();
     if (mode === 'environment') text = `Found 12 results; ${JSON.stringify(Object.fromEntries(['PATH', 'SHLVL', 'USER', 'HOME', 'LANG', 'TERM'].map(key => [key, process.env[key]])))}; ${process.argv.slice(4).join(' ')}; ${process.env.SHORT}`;
+    if (mode === 'plait-environment') text = JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('PLAIT_'))));
     if (name === 'inspect') {
       const read = path => { try { return readFileSync(path, 'utf8'); } catch { return 'denied'; } };
       const write = path => { try { writeFileSync(path, 'changed'); return 'allowed'; } catch { return 'denied'; } };

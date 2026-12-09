@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { fail, HostError } from './protocol.ts';
 import type { LeaseHandle } from './safety.ts';
+import { hostExecutable } from './host-process.ts';
 
 export type CleanupState = { token: string; reason: string; process?: { group: number; command: string; can_stop: boolean } };
 export type CleanupReply = { checkout: string; cleanup: CleanupState | null };
@@ -78,7 +79,7 @@ export function guardianProof(child: ChildProcess): Promise<void> {
 
 export function cleanupHelper(action: 'read' | 'begin' | 'mark' | 'finish' | 'resolve' | 'stop', root: string,
   token?: string, reason?: string, lease?: LeaseHandle): Promise<CleanupReply> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Host cleanup helper is not configured.');
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['cleanup', action, root], {

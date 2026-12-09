@@ -15,6 +15,8 @@ import { fail as failWith, THINKING_LEVELS } from './protocol.ts';
 import type { HarnessId, HarnessMode, ThinkingLevel } from './protocol.ts';
 import type { ApprovalsReviewer, AskForApproval, SandboxMode, SandboxPolicy } from './codex/protocol.ts';
 import type { Store } from './store.ts';
+import { runEnvironment } from './run-context.ts';
+import type { RunEnvironmentSpec } from './run-context.ts';
 
 /** `setup_required`: the harness needs a one-time download the person starts (Claude Code's Agent SDK). */
 export type HarnessState = 'ready' | 'not_installed' | 'unsupported_version' | 'signed_out' | 'unavailable' | 'setup_required';
@@ -103,10 +105,14 @@ type Check = { install: CodexInstall; env: NodeJS.ProcessEnv; models: CodexModel
 export type Route = { notify(method: string, params: any): void; request(method: string, params: any): Promise<unknown> };
 export type Lease = {
   server: AppServer; install: CodexInstall; models: CodexModel[];
+  /** The environment the shared app-server, and therefore its commands, runs with. */
+  env: NodeJS.ProcessEnv;
   /** Sends this Codex thread's notifications and requests to `route` until the returned function is called. */
   route(thread: string, route: Route): () => void;
   release(): void;
 };
+/** Only the values every Codex thread shares may enter the shared app-server. */
+export type SharedRunEnvironment = Pick<RunEnvironmentSpec, 'socket' | 'release'>;
 export type CodexDependencies = {
   find: typeof findCodex;
   environment(): Promise<NodeJS.ProcessEnv>;
@@ -125,7 +131,7 @@ const defaults: CodexDependencies = {
 };
 
 type Probe = { install: CodexInstall; env: NodeJS.ProcessEnv; at: number };
-type Shared = { server: Promise<{ server: AppServer; check: Check }>; ready?: AppServer; users: number; idle?: NodeJS.Timeout };
+type Shared = { server: Promise<{ server: AppServer; check: Check; env: NodeJS.ProcessEnv }>; ready?: AppServer; users: number; idle?: NodeJS.Timeout };
 
 /** Finds and checks Codex, and keeps one app-server while any Codex thread runs. */
 export class CodexHarness {
@@ -185,9 +191,9 @@ export class CodexHarness {
     return input ? input.includes('image') ? 'yes' : 'no' : 'unknown';
   }
   /** The shared app-server for one run; `release` when the run ends. */
-  async acquire(): Promise<Lease> {
+  async acquire(run?: SharedRunEnvironment): Promise<Lease> {
     if (!this.shared) {
-      const shared: Shared = { server: this.launch(), users: 0 };
+      const shared: Shared = { server: this.launch(run), users: 0 };
       this.shared = shared;
       // A failed start or an exit leaves no server behind for the next run to reuse.
       shared.server.then(({ server }) => {
@@ -206,28 +212,31 @@ export class CodexHarness {
       shared.idle.unref?.();
     };
     try {
-      const { server, check } = await shared.server;
+      const { server, check, env } = await shared.server;
       const route = (thread: string, handlers: Route) => {
         this.routes.set(thread, handlers);
         return () => { if (this.routes.get(thread) === handlers) this.routes.delete(thread); };
       };
-      return { server, install: check.install, models: check.models, route, release };
+      return { server, install: check.install, models: check.models, env, route, release };
     } catch (error) { release(); throw error; }
   }
   async close() { if (this.shared) await this.closeShared(this.shared); }
   /** Starts the shared server. Without a recent check, the check is made over this server. */
-  private async launch(): Promise<{ server: AppServer; check: Check }> {
+  private async launch(run?: SharedRunEnvironment): Promise<{ server: AppServer; check: Check; env: NodeJS.ProcessEnv }> {
     const recent = this.latest && this.deps.now() - this.latest.at < CHECK_TTL_MS ? this.latest : undefined;
     const probe = recent ?? await this.probe();
     if (probe.install.state !== 'ready' || !probe.install.path) {
       const check = this.remember(this.unready(probe));
       fail(check.entry.note ?? 'Codex is not ready.');
     }
-    const server = await this.deps.start(probe.install.path, probe.env);
+    // The app-server is shared by threads: it gets only the values every run
+    // shares, never a thread ID or who started a particular run.
+    const env = runEnvironment(probe.env, run ? { socket: run.socket, release: run.release } : undefined);
+    const server = await this.deps.start(probe.install.path, env);
     this.dispatch(server);
     const check = recent ?? this.remember(await this.describe(probe, server));
     if (check.entry.state !== 'ready') { await server.close(); fail(check.entry.note ?? 'Codex is not ready.'); }
-    return { server, check };
+    return { server, check, env };
   }
   /** Each message goes to the run of the Codex thread it names; nothing else is answered. */
   private dispatch(server: AppServer) {

@@ -4,6 +4,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { hostExecutable } from '../host-process.ts';
 
 export type Manifest = { run_id: string; thread_id: string; request_id: string; checkout: string; harness: string; build_id: string; cleanup_token?: string; lease?: { root: string; identity: { dev: string; ino: string } } };
 export type RunnerEntry = { manifest: Manifest; status: 'live' | 'finished' | 'dead'; receipt?: unknown };
@@ -19,9 +20,10 @@ function manifest(value: unknown): Manifest {
   return value as Manifest;
 }
 export function helper(fd: number, operation: string, signal?: AbortSignal): Promise<boolean> {
-  if (!process.env.PLAIT_HOST_EXE) throw new Error('PLAIT_HOST_EXE is required');
+  const executable = hostExecutable();
+  if (!executable) throw new Error('PLAIT_HOST_EXE is required');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.PLAIT_HOST_EXE!, [operation], { stdio: ['ignore', 'ignore', 'pipe', fd], signal });
+    const child = spawn(executable, [operation], { stdio: ['ignore', 'ignore', 'pipe', fd], signal });
     let error = ''; child.stderr!.on('data', chunk => { error += String(chunk); });
     child.once('error', reject);
     child.once('close', code => { if (code === 0) resolve(true); else if (operation === 'runner-lock-fd' && error.includes('runner lock busy')) resolve(false); else reject(new Error(error || `${operation} failed`)); });

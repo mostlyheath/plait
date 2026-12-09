@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
@@ -7,6 +8,7 @@ import type { Conversation, ConversationRetryPolicy, ConversationWatch, Harness,
 import type { Models } from '@earendil-works/pi-ai';
 import { RunAuthorization } from '../authorization.ts';
 import { NEVER } from '../cleanup.ts';
+import { sandboxRunPath } from '../command/macos.ts';
 import type { CommandPolicy } from '../command/policy.ts';
 import type { ImageData, ImageRef } from '../images.ts';
 import { fingerprint, nameKey } from '../mcp/tools.ts';
@@ -14,6 +16,8 @@ import { piProviders } from '../pi-providers.ts';
 import { failure, steersRun, type InputRecord, type Snapshot, type ThinkingLevel } from '../protocol.ts';
 import { capture, RECORD_FAILED, type Made } from '../records.ts';
 import { resourceFailure } from '../run-capacity.ts';
+import { hostRelease, hostSocket, onPath } from '../run-context.ts';
+import type { RunContextFacts, RunEnvironmentSpec, RunStarter } from '../run-context.ts';
 import { gitCheckout, runHeader, type FileIdentity, type Postimage } from '../safety.ts';
 import { discover, expandInput } from '../skills.ts';
 import type { TemplateEntry } from '../templates.ts';
@@ -39,6 +43,11 @@ export type PiTurnStartPayload = {
   command_policy?: CommandPolicy;
   root_identity: FileIdentity;
   agent_dir?: string;
+  /** Host-supplied run facts; absent in older runner test payloads. */
+  machine?: string;
+  release?: string;
+  socket?: string;
+  started_by?: RunStarter;
 };
 
 type PlacedEntry = { request_id: string; entry: number };
@@ -415,7 +424,30 @@ export function createPiTurn(): RunnerTurn {
         const provider = await loadPiModels(store, payload.agent_dir, authorization.signal);
         if (authorization.signal.aborted) return { status: 'stopped' };
 
-        const header = await runHeader(payload.checkout, payload.vcs);
+        const startedBy: RunStarter = payload.started_by?.kind === 'automation' && typeof payload.started_by.name === 'string'
+          ? { kind: 'automation', name: payload.started_by.name }
+          : { kind: 'message' };
+        const release = payload.release ?? hostRelease();
+        const socket = payload.socket ?? hostSocket(store);
+        const commandPolicy = payload.command_policy ?? 'sandboxed';
+        // Starting a trusted run's login shell is running a command, which
+        // waits for the run's first approved one, so its PATH is unknown here
+        // and the block leaves out the plait line.
+        const runPath = commandPolicy === 'trusted'
+          ? undefined
+          : await sandboxRunPath(payload.checkout).catch(() => undefined);
+        const facts: RunContextFacts = {
+          threadId,
+          machine: payload.machine ?? hostname(),
+          harness: { id: 'pi', approval: payload.approval_mode === 'auto' ? 'auto' : 'ask', commandPolicy },
+          release,
+          startedBy,
+          plaitOnPath: await onPath('plait', runPath, payload.checkout),
+        };
+        const header = await runHeader(payload.checkout, payload.vcs, facts);
+        const runEnvironment: RunEnvironmentSpec = {
+          socket, release, threadId, startedBy: startedBy.kind,
+        };
         const turnInput: PiTurnInput = {
           sessionFile: join(store, `${threadId}.sqlite`),
           checkout: payload.checkout,
@@ -434,6 +466,7 @@ export function createPiTurn(): RunnerTurn {
           header,
           mcpSettings: hostState.mcpSettings,
           agentDir: payload.agent_dir,
+          runEnvironment,
         };
 
         state = toolStateFor(turnInput, {

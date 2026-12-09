@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from './operations.ts';
 import type { Store } from './store.ts';
 import { fail } from './protocol.ts';
+import { hostExecutable, inheritedLockFd } from './host-process.ts';
 
 /** Raw bytes per page; base64 makes that 800 KiB, under the reply limit. */
 export const PAGE = 600 * 1024;
@@ -128,13 +129,13 @@ export class GitReads {
 }
 
 function runHelper(input: unknown, operation: 'git-read' | 'git-write'): Promise<Buffer> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) return Promise.reject(new Error('Host helper is not configured.'));
   return new Promise<Buffer>((resolve, reject) => {
     // The store lock travels with the helper, as with every helper. Its own
     // process group lets a timeout stop Git as well.
     const child = spawn(executable, [operation], {
-      stdio: ['pipe', 'pipe', 'ignore', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore'],
+      stdio: ['pipe', 'pipe', 'ignore', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore'],
       detached: true,
     });
     const chunks: Buffer[] = []; let size = 0;

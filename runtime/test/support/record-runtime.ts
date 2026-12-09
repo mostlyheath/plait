@@ -42,7 +42,7 @@ export function pairs(db: DatabaseSync): Pair[] {
 export const models = () => { const models = createModels(); models.setProvider(fauxProvider().provider); return models; };
 
 /** A runtime whose Codex is the fake, writing a file in the checkout as each turn starts. */
-export async function codex(t: Context, scenario = 'turn', writeCwd = false) {
+export async function codex(t: Context, scenario = 'turn', writeCwd = false, extraEnv: Record<string, string> = {}) {
   const { root, base } = await setup(t);
   const store = join(base, 'store');
   await mkdir(store, { recursive: true });
@@ -50,7 +50,7 @@ export async function codex(t: Context, scenario = 'turn', writeCwd = false) {
   const open = async () => {
     const runtime = new Runtime(store, models(), new Set(['faux'])); await runtime.recover();
     runtime.codex = new CodexHarness(runtime.store, {
-      environment: async () => codexEnv({ FAKE_CODEX_SCENARIO: scenario, FAKE_CODEX_LOG: log, ...(writeCwd ? { FAKE_CODEX_WRITE_CWD: '1' } : { FAKE_CODEX_WRITE: root }) }),
+      environment: async () => codexEnv({ FAKE_CODEX_SCENARIO: scenario, FAKE_CODEX_LOG: log, ...(writeCwd ? { FAKE_CODEX_WRITE_CWD: '1' } : { FAKE_CODEX_WRITE: root }), ...extraEnv }),
       find: async () => ({ state: 'ready', path: FAKE_CODEX, version: '0.169.0', message: 'ready' }),
       start: (path, env) => AppServer.start(path, { env, requestTimeoutMs: 10_000 }),
       idleMs: 50,
@@ -66,7 +66,7 @@ export async function codex(t: Context, scenario = 'turn', writeCwd = false) {
 }
 
 /** A runtime whose Claude Code is the fake, writing a file in the checkout as each turn starts. */
-export async function claude(t: Context, scenario = 'turn', mode = 'auto') {
+export async function claude(t: Context, scenario = 'turn', mode = 'auto', extraEnv: Record<string, string> = {}) {
   const { root, base } = await setup(t);
   const store = join(base, 'store');
   const sessions = join(store, 'fake-sessions');
@@ -78,7 +78,7 @@ export async function claude(t: Context, scenario = 'turn', mode = 'auto') {
     });
     runtime.claude = new ClaudeHarness(runtime.store, {
       sdk: DEV_SDK, cwd: store,
-      environment: async () => claudeEnv({ FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_LOG: join(store, 'claude-images.jsonl'), FAKE_CLAUDE_STATE: sessions, FAKE_CLAUDE_WRITE: '1' }),
+      environment: async () => claudeEnv({ FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_LOG: join(store, 'claude-images.jsonl'), FAKE_CLAUDE_STATE: sessions, FAKE_CLAUDE_WRITE: '1', ...extraEnv }),
       find: async () => ({ state: 'ready', path: FAKE_CLAUDE, version: '2.1.326', message: 'ready' }),
       fetch: (async () => { throw new Error('No test downloads anything.'); }) as unknown as typeof fetch,
     });

@@ -8,6 +8,9 @@ import { constants, close as closeFd, fstat } from 'node:fs';
 import { promisify } from 'node:util';
 import { fail, HostError } from './protocol.ts';
 import type { CleanupProof } from './cleanup.ts';
+import { fitUtf8, MAX_RUN_CONTEXT_BYTES, runContextDetails, runContextOpening } from './run-context.ts';
+import type { RunContextFacts } from './run-context.ts';
+import { hostExecutable, inheritedLockFd } from './host-process.ts';
 
 const execute = promisify(execFile);
 const gitEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
@@ -187,7 +190,7 @@ export type CommonMetadataLease = {
 type PreparedLock = { root: string; dev: string; ino: string; lock_path: string; lock_dev: string; lock_ino: string };
 
 async function prepareLease(kind: 'checkout' | 'common', path: string): Promise<PreparedLock> {
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Host lease helper is not configured.');
   return await new Promise<PreparedLock>((resolve, reject) => {
     const child = spawn(executable, ['lease-prepare', kind, path], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -266,7 +269,7 @@ export async function acquireCheckout(root: string, mode: LeaseClass = 'writer')
       const stdio: ('ignore' | 'pipe' | number)[] = writer
         ? ['ignore', 'ignore', 'pipe', lifecycle.fd, writer.fd, owner?.fd ?? 'ignore']
         : ['ignore', 'ignore', 'pipe', lifecycle.fd];
-      const child = spawn(process.env.PLAIT_HOST_EXE!, ['lock-fd', mode, canonical, ...(owner ? ['owner'] : [])], { stdio });
+      const child = spawn(hostExecutable()!, ['lock-fd', mode, canonical, ...(owner ? ['owner'] : [])], { stdio });
       let err = '';
       child.stderr!.setEncoding('utf8').on('data', chunk => { err = (err + chunk).slice(-4096); });
       child.once('error', reject);
@@ -353,7 +356,7 @@ export async function acquireCommonMetadata(root: string, timeoutMs = 5000): Pro
   const handle = await open(prepared.lock_path, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.env.PLAIT_HOST_EXE!, ['lock-fd', 'common', prepared.root, String(Math.max(0, Math.trunc(timeoutMs)))], {
+      const child = spawn(hostExecutable()!, ['lock-fd', 'common', prepared.root, String(Math.max(0, Math.trunc(timeoutMs)))], {
         stdio: ['ignore', 'ignore', 'pipe', handle.fd],
       });
       let err = '';
@@ -377,11 +380,11 @@ export async function acquireCommonMetadata(root: string, timeoutMs = 5000): Pro
 
 export async function fileAction<T = FileResult>(root: string, action: string, path: string, input?: unknown, checkoutFd?: number, identity?: FileIdentity, lifecycleFd?: number) {
   safePath(path);
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Host file helper is not configured.');
   try {
     const child = spawn(executable, ['file', action, root, path, ...(identity ? [identity.dev, identity.ino] : [])], {
-      stdio: ['pipe', 'pipe', 'pipe', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore', checkoutFd ?? 'ignore',
+      stdio: ['pipe', 'pipe', 'pipe', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore', checkoutFd ?? 'ignore',
         ...(lifecycleFd !== undefined ? ['ignore', 'ignore', lifecycleFd] as const : [])],
     });
     child.stdin!.on('error', () => {});
@@ -420,8 +423,12 @@ export async function fileAction<T = FileResult>(root: string, action: string, p
 }
 
 /** Metadata only: no working-tree filters, project hooks, or optional locks. */
-export async function runHeader(root: string, vcs: ProjectVcs = 'git'): Promise<string> {
-  if (vcs === 'folder') return `Plait run context (host supplied):\nWorking directory: ${JSON.stringify(root)}\nThis folder is not a Git repository. Nothing in it is protected or can be undone.\n`;
+export async function runHeader(root: string, vcs: ProjectVcs = 'git', context?: RunContextFacts): Promise<string> {
+  const opening = context ? runContextOpening(context) : '';
+  const details = context ? runContextDetails(context) : '';
+  if (vcs === 'folder') {
+    return fitRunContext(path => `Plait run context (host supplied):\n${opening}Working directory: ${JSON.stringify(path)}\nThis folder is not a Git repository. Nothing in it is protected or can be undone.\n${details}`, [root]);
+  }
   const branch = (await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(error => {
     if ((error as { code?: number }).code === 1) return '(detached)'; throw error;
   })).trim();
@@ -429,5 +436,30 @@ export async function runHeader(root: string, vcs: ProjectVcs = 'git'): Promise<
     if ((error as { code?: number }).code === 128) return '(unborn)'; throw error;
   })).trim();
   const shared = await sharedGitDir(root);
-  return `Plait run context (host supplied):\nWorking directory: ${JSON.stringify(root)}\nBranch: ${JSON.stringify(branch)}\nBase at run start: ${base}\nCheckout: ${shared ? 'isolated linked worktree' : 'project checkout'}. Execution capability: writer; one Plait writer owns this checkout for this run. External tools and people may still change observations. Pre-existing dirty files belong to the person; do not present them as your work. Worktrees start from a committed base; original uncommitted files and build outputs are not copied. Use only the private build locations supplied by this harness; do not share mutable output with another checkout. A refused write is an error or approval request, never permission to bypass the harness. Plait manages worktrees; do not create, remove, or move them yourself. Return work by commits, push, and pull request. Project instructions remain in effect.\n`;
+  const checkout = `${shared ? 'isolated linked worktree' : 'project checkout'}. Execution capability: writer; one Plait writer owns this checkout for this run. External tools and people may still change observations. Pre-existing dirty files belong to the person; do not present them as your work. Worktrees start from a committed base; original uncommitted files and build outputs are not copied. Use only the private build locations supplied by this harness; do not share mutable output with another checkout. A refused write is an error or approval request, never permission to bypass the harness. Plait manages worktrees; do not create, remove, or move them yourself. Return work by commits, push, and pull request. Project instructions remain in effect.`;
+  return fitRunContext((path, branchName, baseCommit) =>
+    `Plait run context (host supplied):\n${opening}Working directory: ${JSON.stringify(path)}\nBranch: ${JSON.stringify(branchName)}\nBase at run start: ${baseCommit}\nCheckout: ${checkout}\n${details}`,
+  [root, branch, base]);
+}
+
+/**
+ * Keep the complete block below its byte cap. Every fixed fact stays intact;
+ * only the unbounded path, branch, and commit values share a common budget.
+ * If even empty values cannot fit, the fixed text itself is too large.
+ */
+function fitRunContext(render: (...values: string[]) => string, values: string[]): string {
+  const full = render(...values);
+  if (Buffer.byteLength(full) < MAX_RUN_CONTEXT_BYTES) return full;
+  let low = 0, high = Math.max(0, ...values.map(value => Buffer.byteLength(value)));
+  let best: string | undefined;
+  while (low <= high) {
+    const limit = Math.floor((low + high) / 2);
+    const candidate = render(...values.map(value => fitUtf8(value, limit)));
+    if (Buffer.byteLength(candidate) < MAX_RUN_CONTEXT_BYTES) {
+      best = candidate;
+      low = limit + 1;
+    } else high = limit - 1;
+  }
+  if (best !== undefined) return best;
+  throw new Error('The fixed run context exceeds its byte limit.');
 }

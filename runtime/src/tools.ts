@@ -7,6 +7,7 @@ import { trustedCommand } from './command/trusted.ts';
 import { TRUSTED_COMMAND_DESCRIPTION } from './command/policy.ts';
 import type { CommandPolicy } from './command/policy.ts';
 import type { LoginEnvironment } from './command/login-environment.ts';
+import type { RunEnvironmentSpec } from './run-context.ts';
 import type { FileIdentity, LeaseHandle, Postimage } from './safety.ts';
 import type { BuildCache } from './build-cache.ts';
 import { fail, HostError } from './protocol.ts';
@@ -33,6 +34,8 @@ export type ToolState = {
   skills?: SkillEntry[];
   forget?(path: string): void;
   loginEnvironment?: Promise<LoginEnvironment>;
+  /** Fixed PLAIT_ values for this run's commands, sandboxed or trusted. */
+  runEnvironment?: RunEnvironmentSpec;
   mcp?: McpRun;
   mcpApproval?: AuthorizationPolicy;
   /** Offer draft_automation: automations are on and this is not an automation's own thread. */
@@ -107,7 +110,7 @@ export function registry(state: ToolState) {
               ? await trustedCommand(state, args.command, signal, output, { capture: log.append })
               : await command(state.snapshot.checkout, args.command, state.baseline,
                 signal, output, state.lease?.fd, state.rootIdentity, state.buildCache, log.append,
-                readableFolders(state.skills ?? []), state.lease?.lifecycleFd, state.lease?.cleanup);
+                readableFolders(state.skills ?? []), state.lease?.lifecycleFd, state.lease?.cleanup, state.runEnvironment);
           } catch (error) { failure = error; text = ''; }
           const reference = log.finish();
           if (failure instanceof HostError) throw new HostError(failure.code, outputTail(failure.message) + reference);

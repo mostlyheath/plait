@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { fail, HostError } from '../protocol.ts';
 import { GUARDIAN_ENV, writeEnvironment } from './environment.ts';
 import { clipTail } from '../text.ts';
+import { hostExecutable, inheritedLockFd } from '../host-process.ts';
 
 export const COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
 // A request is either a Seatbelt profile or the explicit trusted entry, never both.
@@ -19,14 +20,14 @@ type GuardianCommand = {
 // Only platform policy preparation may supply a production guardian request.
 export async function runGuardian(command: GuardianCommand, signal: AbortSignal, output: (chunk: string) => void, timeoutMs = COMMAND_TIMEOUT_MS, capture?: (chunk: string) => void): Promise<string> {
   if (signal.aborted) fail('permission_denied', 'Run stopped.');
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) fail('internal', 'Host command guardian is not configured.');
   return await new Promise<string>((resolve, reject) => {
     const args = 'trusted' in command ? ['trusted-command', command.root, command.text]
       : ['command', command.root, command.policy, command.text];
     const stdio: ('pipe' | 'ignore' | number)[] = [
       'pipe', 'pipe', 'pipe',
-      process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore',
+      inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore',
       command.checkoutFd ?? 'ignore',
     ];
     if (command.isolateEnvironment || command.lifecycleFd !== undefined) {

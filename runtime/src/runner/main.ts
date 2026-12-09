@@ -6,6 +6,7 @@ import { RunnerServer } from './socket.ts';
 import { receiptEvents, type Command, type Event, type RunnerState } from './protocol.ts';
 import { createPiTurn } from './pi-runner.ts';
 import { importTestSupport } from './test-support.ts';
+import { preparePrivateProcess } from '../host-process.ts';
 
 export type RunnerTurnContext = {
   store: string;
@@ -35,7 +36,8 @@ async function createTurnForKind(kind: unknown): Promise<RunnerTurn> {
 }
 
 async function main(): Promise<void> {
-  const store = process.env.PLAIT_RUNNER_STORE; const id = process.env.PLAIT_RUNNER_ID;
+  const startup = preparePrivateProcess();
+  const store = startup.runnerStore; const id = startup.runnerId;
   if (!store || !id) throw new Error('Runner store and id are required');
   const registry = new RunnerRegistry(store);
   const manifest = JSON.parse(await readFile(registry.path(id, '.json'), 'utf8')) as Manifest;

@@ -1,5 +1,6 @@
 import { Socket } from 'node:net';
 import type { Writable } from 'node:stream';
+import { inheritedNotifyFd } from './host-process.ts';
 
 export type ChangeSource = { subscribe?: (listener: (id: string) => void) => () => void };
 
@@ -37,7 +38,7 @@ export function forwardChanges(source: ChangeSource, output: Writable): () => vo
 }
 
 export function notificationChannel(source: ChangeSource, ready?: () => void): () => void {
-  const value = process.env.PLAIT_NOTIFY_FD;
+  const value = inheritedNotifyFd();
   if (value === undefined) return () => {};
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 3) {
     throw new Error('Invalid notification descriptor');

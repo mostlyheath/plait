@@ -1644,8 +1644,10 @@ access. The run shares its existing lazy login-environment lookup with commands.
 Thread-owned files are checked before and reconciled after trusted calls.
 Configured `${VAR}`, `$VAR`, escaping (`$$`, `$!`), and `!command` values in env
 and headers resolve only on first search, against the policy's server environment,
-never against the sidecar's environment or host-private plumbing. All eligible
-entries finish credential preparation before any server connects or offers tools.
+never against the sidecar's environment or host-private plumbing. After resolution,
+the server environment drops every configured `PLAIT_` name before Plait adds the
+five fixed run values last. All eligible entries finish credential preparation
+before any server connects or offers tools.
 A failed entry remains a problem while the other entries continue. Credential
 commands run under a
 guardian and the same project policy, with a 10-second deadline, and produce no
@@ -3760,13 +3762,11 @@ These additive operations are versionless and do not change protocol versions 1â
 
 ## The plait command
 
-**Status: in progress; agreed on 2026-12-08.** The workspace binary
-`plait-cli` implements the read commands (`status`, `threads`, `show`,
-`watch`, `automations`, and `automation show`), and host packaging has
-shipped (`bin/plait` in macOS and Linux host packages, linked on Linux and
-installed on Mac through the **Install the plait command** palette action).
-Commands that change host state and the run environment are planned and not
-yet built. It is the first of the host primitives in
+**Status: built; agreed on 2026-12-08.** Every part of this section is
+built: the read and write commands in `plait-cli`, host packaging (`bin/plait`
+in macOS and Linux host packages, linked on Linux and installed on Mac through
+the **Install the plait command** palette action), and
+[How a run knows it is in Plait](#how-a-run-knows-it-is-in-plait). It is the first of the host primitives in
 [The craft lane and the chore lane](CRAFT.md). Four rounds of independent
 review (GPT-6.2 Astra, high, via Codex) shaped this version, and the project
 owner agreed to it, including the binary name below, on 2026-12-08.
@@ -3874,6 +3874,8 @@ work they start, is decided with [siblings](CRAFT.md#the-core) and the
 
 ### How a run knows it is in Plait
 
+**Status: built.** The runtime supplies the words and environment below.
+
 Today every harness gets one block of text from the host at the start of a run,
 headed "Plait run context (host supplied)": the working directory, branch, base
 commit, the kind of checkout, and the rules for working in it. Claude Code gets
@@ -3899,8 +3901,9 @@ Three additions, the same for every harness:
 - What started the run: `message` or `automation NAME`. This is which host
   operation started it, not who is watching. For an automation, the block says
   that no one may be watching, so finish without waiting on an answer and end
-  with a summary of what was done. Later starts, such as a chore run, are added
-  here.
+  with a summary of what was done. A run queued by an automation before this
+  release and resumed after it may be labeled `message` in these words and in
+  `PLAIT_STARTED_BY`. Later starts, such as a chore run, are added here.
 - How to ask the person: today, in the reply; once waits exist, with the
   harness's own question tool.
 - When `plait` is on the run's `PATH`: one line saying so, and that
@@ -3911,8 +3914,8 @@ whether facts that change from run to run, such as the base commit, should
 move out of the system prompt so a harness's prompt cache lasts the whole
 thread.
 
-**Environment.** These are set for each command a run executes, sandboxed or
-not:
+**Environment.** Plait sets fixed run values on each process it starts for a
+run. Plait adds these values after every other environment source:
 
 | Variable | Value |
 | --- | --- |
@@ -3922,20 +3925,38 @@ not:
 | `PLAIT_STARTED_BY` | `message` or `automation` |
 | `PLAIT_RELEASE` | The host's release, or empty for an untagged build |
 
-They are a fixed list, added after every other source. Today only three host
-variables are removed from the login-shell environment a trusted command gets;
-the command's environment drops every `PLAIT_` variable from the login shell
-and from the host's own environment first, then adds these. The host's
-private variables, such as descriptor numbers, never reach a child.
+The complete five-value list goes to trusted and sandboxed Pi commands, to Pi
+MCP servers, to the Claude Code process, and to commands started by a detached
+Pi runner. A command run by a detached Pi runner gets the same values as the
+same command run in the host. The detached runner process itself also gets its
+private runner ID and store path so it can find its socket and lease; Plait
+removes these values before it starts a command.
 
-Per-thread values need a per-thread place to go. Pi's commands and Claude
-Code's processes are started per run, so the host sets them there. Codex may
-serve several threads from one app-server process, so its process environment
-cannot carry a thread ID. Agreed for the first version (2026-12-06): Codex commands get only the values every Codex thread shares:
-`PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears only
-in the words. A later version may find a per-thread route in Codex's
-thread parameters. Because every process the Codex app-server starts belongs to a
-run, `PLAIT_RUN` is still true for each of them.
+Codex may serve several threads from one app-server process, so its process
+environment cannot carry a thread ID. The Codex app-server gets only the shared
+values: `PLAIT_RUN`, `PLAIT_SOCKET`, and `PLAIT_RELEASE`. The thread ID appears
+only in the run context words. A later version may find a per-thread route in
+Codex thread parameters.
+
+Every environment source first loses all `PLAIT_` names, and then Plait adds the
+fixed values. This applies to the login shell, the sandbox, configured Pi MCP
+server env, and the host's own environment. A configured MCP `PLAIT_` value
+therefore cannot replace the run's identity. The runtime also removes
+host-private `PLAIT_` names from the sidecar process at startup. Pi credential
+`!command` keys and headers inherit that process environment, so they cannot
+read descriptor numbers, runner identity or store paths, or other host-private
+values. `PLAIT_LEASE_DIR` is a configuration value, not a private one. Host
+helpers read it, so Plait leaves it in the process environment, and a child
+process may still see it. Plait keeps the private values internally for its own
+helper and runner launches; it does not clear the whole process environment
+around a model request.
+
+These values are a contract for the processes Plait starts directly. They are
+not a contract for grandchildren of a harness. What Codex or Claude Code pass
+to their own children is harness-controlled. Plait does not patch Codex
+configuration (`shell_environment_policy` or MCP server env) or Claude Code
+configuration to change that behavior. Plait also does not promise that a
+command run inside either harness sees `PLAIT_RUN`.
 
 **The skill.** How to use the command is taught by a planned skill, not by
 the block. The block says only that the command exists.
@@ -4046,8 +4067,10 @@ does no work at startup beyond reading its arguments and environment.
   repeating returns the original receipt, against a test host.
 - Version negotiation: a host without `host_info`, a host below a command's
   minimum, and a host without automations.
-- Inside a run of each harness, Codex included, `new`, `send`, `stop`, and
-  `automation run` exit with code 6.
-- For each harness, a command a run executes sees exactly the listed
-  `PLAIT_` variables, a login-shell `PLAIT_` value never reaches it, and the
-  run context block stays under 2 KiB.
+- Where the command receives `PLAIT_RUN`, inside a run of each harness, Codex
+  included, `new`, `send`, `stop`, and `automation run` exit with code 6.
+- A process Plait starts for Pi, Pi MCP, Claude Code, or a detached Pi runner
+  sees exactly the five `PLAIT_` variables; Codex's app-server sees exactly the
+  three shared values. A login-shell or configured `PLAIT_` value never reaches
+  a child, and the run context block stays under 2 KiB. Harness descendants are
+  covered only to the extent that the harness passes these values on.

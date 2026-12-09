@@ -12,6 +12,7 @@ import { runGuardian } from '../command/supervisor.ts';
 import { checkRoot } from '../safety.ts';
 import { readableFolders } from '../skills.ts';
 import { expand, Secrets } from './secrets.ts';
+import { runEnvironment } from '../run-context.ts';
 
 export const MCP_START_TIMEOUT_MS = 10_000;
 export const MCP_CALL_TIMEOUT_MS = 60_000;
@@ -34,7 +35,7 @@ export async function transport(entry: Entry, state: ToolState, secrets: Secrets
   else commandPlatform();
   if (!trusted && unsafeLoaderEnvironment(config)) throw new Error('MCP loader environment is not allowed in a sandboxed project.');
   let scratch: string | undefined;
-  let env: NodeJS.ProcessEnv;
+  let baseEnv: NodeJS.ProcessEnv;
   let policy = 'trusted';
   const cleanup = async () => { if (scratch) await rm(scratch, { recursive: true, force: true }); };
   try {
@@ -43,28 +44,31 @@ export async function transport(entry: Entry, state: ToolState, secrets: Secrets
     const needsProcess = 'command' in config || Object.values(values ?? {}).some(value => value.startsWith('!'));
     const needsEnvironment = needsProcess || Object.values(values ?? {}).some(value => /\$(?:[A-Za-z_]|\{)/.test(value));
     if (trusted && needsEnvironment) {
-      env = (await (state.loginEnvironment ??= loginEnvironment(hostAccount(), signal))).env;
+      baseEnv = (await (state.loginEnvironment ??= loginEnvironment(hostAccount(), signal))).env;
     } else if (!trusted && needsEnvironment) {
       const platform = commandPlatform();
       scratch = await realpath(await mkdtemp(platform.scratchPrefix));
       const prepared = await platform.prepare(root, scratch, signal, state.buildCache, readableFolders(state.skills ?? []));
-      env = prepared.env;
+      baseEnv = prepared.env;
       // Same filesystem permissions as commands; network is the explicit MCP exception.
       policy = prepared.policy + MCP_NETWORK_POLICY;
-    } else env = {};
+    } else baseEnv = {};
+    // Credential commands get the same fixed run values, but not the
+    // configured server values that the commands below resolve.
+    const commandEnv = runEnvironment(baseEnv, state.runEnvironment);
     const resolved: Record<string, string> = Object.create(null);
     for (const [key, value] of Object.entries(values ?? {})) {
       if (value.startsWith('!')) {
         // Neither the command nor its output enters a transcript or a command log.
         try {
           let bytes = 0;
-          resolved[key] = (await runGuardian({ root, text: `{\n${value.slice(1)}\n} 2>/dev/null`, env, isolateEnvironment: true, checkoutFd: state.lease?.fd, lifecycleFd: state.lease?.lifecycleFd,
+          resolved[key] = (await runGuardian({ root, text: `{\n${value.slice(1)}\n} 2>/dev/null`, env: commandEnv, isolateEnvironment: true, checkoutFd: state.lease?.fd, lifecycleFd: state.lease?.lifecycleFd,
             ...(trusted ? { trusted: true as const } : { policy }) }, signal, () => {}, MCP_START_TIMEOUT_MS)).trim();
           bytes = Buffer.byteLength(resolved[key]);
           if (bytes >= 16000) throw new Error();
         } catch { throw new Error('An MCP credential command failed.'); }
         if (!resolved[key] || resolved[key] === 'Command completed.') throw new Error('An MCP credential command returned no value.');
-      } else resolved[key] = expand(value, env);
+      } else resolved[key] = expand(value, commandEnv);
       secrets.add(resolved[key]);
     }
     if ('url' in config) {
@@ -75,10 +79,14 @@ export async function transport(entry: Entry, state: ToolState, secrets: Secrets
       });
       return { connection, cleanup, stderr: () => '', failure: () => undefined };
     }
+    // A project can configure any PLAIT_ name, but Plait's fixed values are
+    // the final word for the server process. Preserve the old trusted/sandbox
+    // ordering for every non-PLAIT name.
+    const serverEnv = runEnvironment(trusted ? { ...baseEnv, ...resolved } : { ...resolved, ...baseEnv }, state.runEnvironment);
     let failure: string | undefined;
     const connection = new PipeTransport({ maxMessageBytes: MCP_MESSAGE_BYTES, maxStderrBytes: 8192, closeTimeoutMs: 0,
       open: async handlers => guardianPipe(resolve(root, home(config.cwd ?? '.')), policy, home(config.command), (config.args ?? []).map(home),
-        trusted ? { ...env, ...resolved } : { ...resolved, ...env }, state, handlers, signal, message => { failure = message; }),
+        serverEnv, state, handlers, signal, message => { failure = message; }),
     });
     return { connection, cleanup, stderr: () => connection.stderr, failure: () => failure };
   } catch (error) { await cleanup(); throw error; }

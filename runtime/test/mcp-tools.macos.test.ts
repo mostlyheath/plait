@@ -128,6 +128,31 @@ test('ordinary login environment, arguments and short configured values are not 
   assert.doesNotMatch(text, /\[redacted\]/);
 });
 
+for (const policy of ['trusted', 'sandboxed'] as const) {
+  test(`${policy} MCP servers get the fixed PLAIT_ values and no configured PLAIT_ values`, { skip: policy === 'sandboxed' && process.platform !== 'darwin' }, async t => {
+    const f = await rig(t, policy, 'auto', 'plait-environment', {
+      PLAIT_RUN: 'configured', PLAIT_THREAD_ID: 'configured', PLAIT_SOCKET: '/configured.sock',
+      PLAIT_STARTED_BY: 'configured', PLAIT_RELEASE: 'configured', PLAIT_EXTRA: 'configured',
+      PLAIT_HOST_EXE: '/configured/host', PLAIT_LOCK_FD: '3', PLAIT_NOTIFY_FD: '4',
+      PLAIT_RUNNER_STORE: '/configured/store', PLAIT_RUNNER_ID: 'configured',
+    });
+    f.state.runEnvironment = { socket: '/run.sock', release: '1.2.3', threadId: 'run-thread', startedBy: 'automation' };
+    await f.search();
+    const pending = f.call();
+    // A sandboxed call needs interactive approval even in auto mode.
+    if (policy === 'sandboxed') {
+      await waitFor(() => !!f.snapshot.pending_approval);
+      f.interactive.answer(f.snapshot.pending_approval!.id, true);
+    }
+    const result = await pending;
+    const text = JSON.parse(result.output![0].type === 'text' ? result.output![0].text.split('\n[Command output:')[0] : '').content[0].text;
+    assert.deepEqual(JSON.parse(text), {
+      PLAIT_RUN: '1', PLAIT_THREAD_ID: 'run-thread', PLAIT_SOCKET: '/run.sock',
+      PLAIT_STARTED_BY: 'automation', PLAIT_RELEASE: '1.2.3',
+    });
+  });
+}
+
 test('unsafe names and credentials in tool names, titles or schema keys refuse only those tools', async t => {
   const f = await rig(t, 'trusted', 'auto', 'bad-metadata'); const search = await f.search();
   const tools = f.registry.snapshot().tools().slice(1).map(item => item.tool);

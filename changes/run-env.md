@@ -1,0 +1,2 @@
+Added
+Agents now know they are running in Plait. Each run tells its agent which thread, machine, harness and release it is, how its calls are approved, and whether a message or an automation started it, so an automation's agent knows no one may be watching. Commands a run starts get `PLAIT_RUN`, `PLAIT_THREAD_ID`, `PLAIT_SOCKET`, `PLAIT_STARTED_BY` and `PLAIT_RELEASE`, so a script can tell it is running inside Plait. Codex commands get `PLAIT_RUN`, `PLAIT_SOCKET` and `PLAIT_RELEASE`.

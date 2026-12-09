@@ -13,6 +13,8 @@ import type {
 import type { ThinkingLevel } from '../protocol.ts';
 import type { ClaudeModel } from './install.ts';
 import type { QueryFunction } from './sdk.ts';
+import { runEnvironment } from '../run-context.ts';
+import type { RunEnvironmentSpec } from '../run-context.ts';
 
 /** Claude Code's permission modes that Plait offers; `dontAsk` can only come from the person's settings. */
 export type ClaudeModeId = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
@@ -59,6 +61,8 @@ export type ClaudeSessionOptions = {
   canUseTool: CanUseTool;
   /** Claude Code's stderr; it can quote the machine or the account, so it is for local logs only. */
   stderr?: (text: string) => void;
+  /** Fixed PLAIT_ values for this run's Claude Code process and its commands. */
+  runEnvironment?: RunEnvironmentSpec;
 };
 
 /** Messages for the SDK to send, queued until it asks for the next one. */
@@ -102,8 +106,12 @@ export class ClaudeSession {
   constructor(options: ClaudeSessionOptions) {
     this.sessionId = options.resume ?? randomUUID();
     const model = options.model && options.model !== 'default' ? options.model : undefined;
-    // The SDK edits the object it is given; the caller's stays as it was.
-    const env: NodeJS.ProcessEnv = { ...options.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'plait' };
+    // The SDK edits the object it is given; the caller's stays as it was. A
+    // Claude Code process belongs to one run, so it gets all five values.
+    const env: NodeJS.ProcessEnv = runEnvironment(
+      { ...options.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'plait' },
+      options.runEnvironment,
+    );
     // Plait never re-runs an interrupted turn on its own, so Claude Code must not either.
     delete env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN;
     const sdkOptions: Options = {

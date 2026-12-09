@@ -4,6 +4,7 @@ import type { Writable } from 'node:stream';
 import type { McpPipeHandlers } from '@earendil-works/pi-mcp';
 import type { ToolState } from '../tools.ts';
 import { GUARDIAN_ENV, writeEnvironment } from '../command/environment.ts';
+import { hostExecutable, inheritedLockFd } from '../host-process.ts';
 
 // A token bucket bounds both parsing work and raw output, including stderr.
 export const MCP_PIPE_BYTES = 32 * 1024 * 1024;
@@ -28,11 +29,11 @@ export class PipeBudget {
 export function guardianPipe(root: string, policy: string, program: string, args: string[], env: NodeJS.ProcessEnv,
   state: ToolState, handlers: McpPipeHandlers, signal: AbortSignal, failed: (message: string) => void = () => {}) {
   state.authorization.check(signal);
-  const executable = process.env.PLAIT_HOST_EXE;
+  const executable = hostExecutable();
   if (!executable) throw new Error('MCP guardian is unavailable.');
   const child = spawn(executable, ['mcp-server', root, policy, program, ...args], {
     cwd: root, env: { ...GUARDIAN_ENV, PLAIT_CLEANUP_RECEIPT_FD: '8' },
-    stdio: ['pipe', 'pipe', 'pipe', process.env.PLAIT_LOCK_FD ? Number(process.env.PLAIT_LOCK_FD) : 'ignore', state.lease?.fd ?? 'ignore', 'pipe', 'pipe',
+    stdio: ['pipe', 'pipe', 'pipe', inheritedLockFd() ? Number(inheritedLockFd()) : 'ignore', state.lease?.fd ?? 'ignore', 'pipe', 'pipe',
       state.lease?.lifecycleFd ?? 'ignore', 'pipe'],
   });
   state.lease?.cleanup?.track(guardianProof(child), 'The MCP guardian did not confirm its process group stopped.');
